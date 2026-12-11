@@ -17,6 +17,7 @@ public sealed record MediaPreview(IReadOnlyList<Bitmap> Frames, float[] Peaks) :
 
 public interface IMediaBackend
 {
+    bool SupportsVideoComposition => false;
     IMediaTransport CreateTransport(bool video);
     Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation);
     Task<MediaPreview> AnalyzeAsync(string path, MediaAsset asset, CancellationToken cancellation);

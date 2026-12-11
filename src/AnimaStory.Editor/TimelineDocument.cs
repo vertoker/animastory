@@ -9,11 +9,23 @@ public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, lo
 
 public sealed record TimelineTrack(Guid Id, MediaKind Kind, int Order);
 
-public sealed record TimelineClip(Guid Id, MediaAsset Asset, long StartMs, long InMs, long LengthMs, Guid TrackId = default)
+public readonly record struct ClipAppearance(double Scale, double X, double Y, double Opacity)
+{
+    public static ClipAppearance Default => new(1, 0, 0, 1);
+    internal bool IsValid => Scale is >= .1 and <= 4 && X is >= -1 and <= 1 && Y is >= -1 and <= 1 && Opacity is >= 0 and <= 1;
+}
+
+public sealed record TimelineClip(Guid Id, MediaAsset Asset, long StartMs, long InMs, long LengthMs, Guid TrackId = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ClipAppearance? Appearance = null)
 {
     [JsonIgnore]
     public long EndMs => StartMs + LengthMs;
+    [JsonIgnore]
+    public ClipAppearance Visual => Appearance ?? ClipAppearance.Default;
     public long SourceTime(long timeMs) => InMs + timeMs - StartMs;
+
+    internal bool SharesTiming(TimelineClip other) => Id == other.Id && Asset == other.Asset && TrackId == other.TrackId &&
+        StartMs == other.StartMs && InMs == other.InMs && LengthMs == other.LengthMs;
 }
 
 public sealed class TimelineDocument
@@ -120,12 +132,20 @@ public sealed class TimelineDocument
         return true;
     }
 
+    public bool SetAppearance(Guid id, ClipAppearance appearance)
+    {
+        var index = clips.FindIndex(clip => clip.Id == id && clip.Asset.Kind == MediaKind.Video);
+        if (index < 0 || !appearance.IsValid) return false;
+        clips[index] = clips[index] with { Appearance = appearance == ClipAppearance.Default ? null : appearance };
+        return true;
+    }
+
     public TimelineClip? Split(Guid id, long timeMs)
     {
         var index = InteriorClip(id, timeMs);
         if (index < 0) return null;
         var left = clips[index];
-        var right = new TimelineClip(Guid.NewGuid(), left.Asset, timeMs, left.SourceTime(timeMs), left.EndMs - timeMs, left.TrackId);
+        var right = left with { Id = Guid.NewGuid(), StartMs = timeMs, InMs = left.SourceTime(timeMs), LengthMs = left.EndMs - timeMs };
         clips[index] = left with { LengthMs = timeMs - left.StartMs };
         clips.Add(right);
         return right;
@@ -206,7 +226,8 @@ public sealed class TimelineDocument
 
     internal static bool IsValid(TimelineClip clip) => IsValid(clip.Asset) && clip.Id != Guid.Empty && clip.LengthMs > 0 &&
         clip.StartMs >= 0 && clip.StartMs <= 1000 * MaxTimeMs - clip.LengthMs && clip.InMs >= 0 &&
-        clip.InMs <= clip.Asset.DurationMs - clip.LengthMs;
+        clip.InMs <= clip.Asset.DurationMs - clip.LengthMs &&
+        (clip.Appearance is null || (clip.Asset.Kind == MediaKind.Video && clip.Visual.IsValid));
 
     private sealed record Snapshot(int Version, IReadOnlyList<TimelineClip> Clips, IReadOnlyList<TimelineTrack>? Tracks);
 }

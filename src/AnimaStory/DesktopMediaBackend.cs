@@ -5,7 +5,6 @@ using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using LibVLCSharp.Avalonia;
 using LibVLCSharp.Shared;
 
 namespace AnimaStory;
@@ -14,6 +13,7 @@ internal sealed class DesktopMediaBackend : IMediaBackend, IDisposable
 {
     private readonly Lazy<LibVLC> engine = new(() => new LibVLC("--no-video-title-show"));
 
+    public bool SupportsVideoComposition => true;
     public IMediaTransport CreateTransport(bool video) => new Transport(engine, video);
 
     public Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation) => RunAsync("ffprobe",
@@ -121,13 +121,24 @@ internal sealed class DesktopMediaBackend : IMediaBackend, IDisposable
         if (engine.IsValueCreated) engine.Value.Dispose();
     }
 
-    private sealed class Transport(Lazy<LibVLC> engine, bool video) : IMediaTransport
+    private sealed class Transport : IMediaTransport
     {
-        private readonly VideoView? view = video ? new VideoView() : null;
+        private readonly Lazy<LibVLC> engine;
+        private readonly DesktopVideoSurface? view;
         private MediaPlayer? player;
         private long position;
+        private long stillRequestedAt;
         private bool wantsPlayback;
         private bool ready;
+        private bool waitingForStill;
+
+        public Transport(Lazy<LibVLC> engine, bool video)
+        {
+            this.engine = engine;
+            if (!video) return;
+            view = new DesktopVideoSurface();
+            view.FramePresented += OnFramePresented;
+        }
 
         public Control? Surface => view;
         public long? PlaybackPositionMs => ready && player is { IsPlaying: true, Time: >= 0 } current ? current.Time : null;
@@ -142,15 +153,20 @@ internal sealed class DesktopMediaBackend : IMediaBackend, IDisposable
                 wantsPlayback = playing;
                 var current = new MediaPlayer(engine.Value);
                 player = current;
-                if (view is not null) view.MediaPlayer = current;
+                view?.Attach(current);
                 current.Mute = true;
                 current.Playing += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
                     if (player != current || ready) return;
                     ready = true;
+                    view?.ReadAspect(current);
                     if (position > 0) current.Time = position;
-                    current.SetPause(!wantsPlayback);
-                    current.Mute = !wantsPlayback;
+                    if (!wantsPlayback && view is not null) RequestStill(current);
+                    else
+                    {
+                        current.SetPause(!wantsPlayback);
+                        current.Mute = !wantsPlayback;
+                    }
                 });
                 current.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
@@ -170,12 +186,33 @@ internal sealed class DesktopMediaBackend : IMediaBackend, IDisposable
         public void Seek(long positionMs)
         {
             position = positionMs;
-            if (ready && player is not null) player.Time = positionMs;
+            if (!ready || player is not { } current) return;
+            current.Time = positionMs;
+            if (!wantsPlayback && view is not null) RequestStill(current);
+        }
+
+        private void RequestStill(MediaPlayer current)
+        {
+            // A paused player needs to decode the new frame before it can hold it.
+            waitingForStill = true;
+            stillRequestedAt = Stopwatch.GetTimestamp();
+            current.Mute = true;
+            current.SetPause(false);
+        }
+
+        private void OnFramePresented()
+        {
+            if (!waitingForStill || wantsPlayback || player is not { } current) return;
+            if (Math.Abs(current.Time - position) > 140 &&
+                Stopwatch.GetElapsedTime(stillRequestedAt) < TimeSpan.FromMilliseconds(450)) return;
+            waitingForStill = false;
+            current.SetPause(true);
         }
 
         public void SetPlaying(bool playing)
         {
             wantsPlayback = playing;
+            waitingForStill = false;
             if (ready && player is not null)
             {
                 player.SetPause(!playing);
@@ -186,11 +223,12 @@ internal sealed class DesktopMediaBackend : IMediaBackend, IDisposable
         public void Clear()
         {
             ready = false;
+            waitingForStill = false;
             if (player is not { } current) return;
             player = null;
             current.Stop();
-            if (view is not null) view.MediaPlayer = null;
             current.Dispose();
+            view?.Clear();
         }
 
         public void Dispose() => Clear();

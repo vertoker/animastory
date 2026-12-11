@@ -99,7 +99,7 @@ public sealed partial class EditorView
             clips = snapshot.Clips.Select(clip => new
             {
                 clip.Id, trackId = snapshot.TrackFor(clip), assetId = clip.Asset.FileName,
-                name = clip.Asset.Name, clip.StartMs, clip.InMs, clip.LengthMs
+                name = clip.Asset.Name, clip.StartMs, clip.InMs, clip.LengthMs, appearance = clip.Visual
             }),
             media = current.Timeline?.Assets().Select(asset => new
             {

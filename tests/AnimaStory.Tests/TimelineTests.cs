@@ -5,6 +5,32 @@ namespace AnimaStory.Tests;
 public sealed class TimelineTests
 {
     [Fact]
+    public void ClipAppearanceSurvivesSplitAndReopen()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "timeline.json");
+            var timeline = new TimelineDocument();
+            var original = timeline.Append(new MediaAsset("picture.mp4", "Picture", MediaKind.Video, 4000, false));
+            var voice = timeline.Append(new MediaAsset("voice.wav", "Voice", MediaKind.Audio, 4000, true));
+            var appearance = new ClipAppearance(.65, .25, -.1, .4);
+            Assert.Equal(ClipAppearance.Default, original.Visual);
+            Assert.False(timeline.SetAppearance(voice.Id, appearance));
+            Assert.False(timeline.SetAppearance(original.Id, appearance with { Opacity = 1.5 }));
+            Assert.True(timeline.SetAppearance(original.Id, appearance));
+            var split = timeline.Split(original.Id, 1250)!;
+            Assert.Equal(appearance, split.Visual);
+            timeline.Save(path);
+            var reopened = TimelineDocument.Load(path);
+            Assert.All(reopened.Clips.Where(clip => clip.Asset.Kind == MediaKind.Video), clip => Assert.Equal(appearance, clip.Visual));
+            Assert.True(reopened.SetAppearance(split.Id, ClipAppearance.Default));
+            Assert.Null(reopened.Clips.Single(clip => clip.Id == split.Id).Appearance);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void OverlappingTracksKeepTheirTimingAndClipNavigationUsesStartPoints()
     {
         var timeline = new TimelineDocument();

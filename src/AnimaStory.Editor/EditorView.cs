@@ -134,9 +134,9 @@ public sealed partial class EditorView : UserControl
         {
             desktop = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("315,9,*"),
+                ColumnDefinitions = new ColumnDefinitions("315,6,*"),
                 RowDefinitions = new RowDefinitions("*,Auto"),
-                RowSpacing = 9
+                RowSpacing = 6
             };
             desktop.ColumnDefinitions[0].MinWidth = 210;
             desktop.ColumnDefinitions[0].MaxWidth = 530;
@@ -151,14 +151,18 @@ public sealed partial class EditorView : UserControl
             desktop.Children.Add(timeline.Tracks);
             body = desktop;
         }
-        body.Margin = compact ? new Thickness(8, 7, 8, 8) : new Thickness(10, 9, 10, 11);
+        body.Margin = compact ? new Thickness(8, 7, 8, 8) : new Thickness(6);
 
         var workArea = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions(compact ? "*" : "*,Auto"),
             Children = { body, pane }
         };
-        if (!compact) Grid.SetColumn(pane, 1);
+        if (!compact)
+        {
+            Grid.SetColumn(pane, 1);
+            workArea.SizeChanged += (_, args) => timeline.FitDesktopTimeline(args.NewSize.Height);
+        }
         workspaceRoot = new DockPanel { Children = { toolbar, workArea }, IsVisible = false };
         DockPanel.SetDock(toolbar, Dock.Bottom);
         Content = new Grid { Children = { workspaceRoot, projects } };
@@ -237,7 +241,7 @@ public sealed partial class EditorView : UserControl
             if (left.Width.Value > 0) sidebarWidth = left.Width;
             left.MinWidth = showSide ? 210 : 0;
             left.Width = showSide ? sidebarWidth : new GridLength(0);
-            desktop.ColumnDefinitions[1].Width = new GridLength(showSide ? 9 : 0);
+            desktop.ColumnDefinitions[1].Width = new GridLength(showSide ? 6 : 0);
             workspaceDivider.IsVisible = showSide;
             workspaceContent.IsVisible = showSide;
         }
@@ -574,13 +578,14 @@ public sealed partial class EditorView : UserControl
         if (lifetime.IsCancellationRequested) return;
         lifetime.Cancel();
         folderTimer.Stop();
-        timeline.Dispose();
-        await ReleaseReplicaAsync();
+        try { await ReleaseReplicaAsync(); }
+        finally { timeline.Dispose(); }
         lifetime.Dispose();
     }
 
     private async Task ReleaseReplicaAsync()
     {
+        await timeline.FlushAppearancesAsync();
         if (binding is not null)
         {
             binding.Changed -= RefreshDocument;
