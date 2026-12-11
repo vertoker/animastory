@@ -32,7 +32,7 @@ internal static class DesktopFrame
             if (args.Key != Key.F11 || args.KeyModifiers != KeyModifiers.None) return;
             ToggleFullScreen();
             args.Handled = true;
-        }, RoutingStrategies.Tunnel);
+        }, RoutingStrategies.Bubble);
 
         MenuItem Item(string title, Action run)
         {

@@ -25,25 +25,45 @@ public class EditorApp : Application
         Styles.Add(theme);
         EditorMotion.Enabled = MotionEnabled;
         Resources["EditorActionDuration"] = EditorMotion.Duration(80);
-        Resources["CaptionButtonBackground"] = Brush.Parse("#383838");
-        Resources["CaptionButtonBorderBrush"] = Brush.Parse("#555555");
-        Resources["CaptionButtonCloseBackground"] = Brush.Parse("#7D4246");
-        Resources["CaptionButtonCloseBorderBrush"] = Brush.Parse("#6D373B");
+        Resources["EditorCanvas"] = EditorTheme.Canvas;
+        Resources["EditorControl"] = EditorTheme.Surface;
+        Resources["EditorFrame"] = EditorTheme.Frame;
+        Resources["EditorText"] = EditorTheme.Text;
+        Resources["EditorMuted"] = EditorTheme.Muted;
+        Resources["EditorHover"] = EditorTheme.Hover;
+        Resources["EditorSelection"] = EditorTheme.Selection;
+        Resources["EditorPressed"] = EditorTheme.Pressed;
+        Resources["EditorAccent"] = EditorTheme.Accent;
+        Resources["EditorAccentSurface"] = EditorTheme.AccentSurface;
+        Resources["CaptionButtonBackground"] = EditorTheme.Selection;
+        Resources["CaptionButtonBorderBrush"] = EditorTheme.Frame;
+        Resources["CaptionButtonCloseBackground"] = EditorTheme.Danger;
+        Resources["CaptionButtonCloseBorderBrush"] = EditorTheme.Danger;
+        UpdateCaptionStrings();
+        EditorStrings.Changed += UpdateCaptionStrings;
         Styles.Add(new StyleInclude(new Uri("avares://AnimaStory.Editor/"))
         {
             Source = new Uri("avares://AnimaStory.Editor/EditorInteractions.axaml")
         });
         Styles.Add(new Style(selector => selector.OfType<TextBox>())
         {
-            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(8)) }
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)) }
         });
         Styles.Add(new Style(selector => selector.OfType<ComboBox>())
         {
-            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(8)) }
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(6)) }
         });
         Styles.Add(new StyleInclude(new Uri("avares://AnimaStory.Editor/"))
         {
             Source = new Uri("avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml")
         });
+    }
+
+    private void UpdateCaptionStrings()
+    {
+        Resources["EditorCaptionFullScreen"] = EditorStrings.Get("Toggle full screen (F11)");
+        Resources["EditorCaptionMinimize"] = EditorStrings.Get("Minimize");
+        Resources["EditorCaptionMaximize"] = EditorStrings.Get("Maximize or restore");
+        Resources["EditorCaptionClose"] = EditorStrings.Get("Close");
     }
 }

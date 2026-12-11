@@ -11,15 +11,13 @@ public sealed class EditorStringsTests
         var assembly = typeof(EditorStrings).Assembly;
         var english = Load("en");
         Assert.Contains("Choose the application language.", english.Keys);
-        Assert.Contains("ru", EditorStrings.Languages.Select(locale => locale.Code));
+        Assert.Equal(18, EditorStrings.Languages.Count);
         foreach (var (code, _) in EditorStrings.Languages)
         {
             var catalog = Load(code);
-            Assert.Contains("Settings", catalog.Keys);
-            Assert.Contains("Choose the application language.", catalog.Keys);
+            Assert.Equal(english.Keys.Order(), catalog.Keys.Order());
             foreach (var (text, translation) in catalog)
             {
-                Assert.True(english.ContainsKey(text), $"Unknown {code} key: {text}");
                 Assert.False(string.IsNullOrWhiteSpace(translation), $"Empty {code} translation: {text}");
                 Assert.Equal(Placeholders(english[text]), Placeholders(translation));
             }

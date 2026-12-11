@@ -113,7 +113,7 @@ internal sealed class WorkspaceToolbar : Border
     {
         tab.Classes.Set("current", active);
         tab.Background = active ? EditorTheme.AccentSurface : Brushes.Transparent;
-        tab.Foreground = active ? EditorTheme.Accent : EditorTheme.Muted;
+        tab.Foreground = active ? EditorTheme.Text : EditorTheme.Muted;
         tab.BorderBrush = active ? EditorTheme.Accent : Brushes.Transparent;
         AutomationProperties.SetHelpText(tab, active ? "Active" : "Inactive");
     }

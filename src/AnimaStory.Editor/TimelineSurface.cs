@@ -11,11 +11,11 @@ internal sealed class TimelineSurface : Control
 {
     internal const int RulerHeight = 30;
     internal const int TrackHeight = 53;
-    private static readonly IBrush Video = Brush.Parse("#2E424D");
-    private static readonly IBrush Audio = Brush.Parse("#2B413B");
+    private static readonly IBrush Video = EditorTheme.AccentSurface;
+    private static readonly IBrush Audio = EditorTheme.Selection;
     private static readonly IBrush ClipLabelBackground = Brush.Parse("#D9161616");
     private static readonly Pen GridLine = new(EditorTheme.Surface);
-    private static readonly Pen Wave = new(Brush.Parse("#A9D7BB"));
+    private static readonly Pen Wave = new(EditorTheme.Muted);
     private static readonly Pen Playhead = new(EditorTheme.Accent, 2);
     private static readonly Pen Selected = new(EditorTheme.Accent, 2);
     private static readonly Pen Hovered = new(Brush.Parse("#AEBECB"));

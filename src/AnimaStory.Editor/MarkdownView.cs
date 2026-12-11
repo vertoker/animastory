@@ -232,7 +232,7 @@ internal sealed partial class MarkdownView
     private static readonly Skin QuoteSkin = new(Brush.Parse("#232323"), EditorTheme.Frame, "›");
     private static readonly Skin CodeSkin = new(Brush.Parse("#232323"), EditorTheme.Muted, "‹›");
     private static readonly Skin AttentionSkin = new(Brush.Parse("#382D24"), Brush.Parse("#E0A970"), "△");
-    private static readonly Skin SuccessSkin = new(Brush.Parse("#26342B"), EditorTheme.Accent, "✓");
+    private static readonly Skin SuccessSkin = new(Brush.Parse("#26342B"), Brush.Parse("#78BE78"), "✓");
     private static readonly Skin NoteSkin = new(Brush.Parse("#25323B"), Brush.Parse("#96CBEF"), "◇");
     private static readonly Skin SummarySkin = new(Brush.Parse("#263438"), Brush.Parse("#90CAD0"), "≡");
     private static readonly Skin QuestionSkin = new(Brush.Parse("#323043"), Brush.Parse("#C3B3E3"), "?");

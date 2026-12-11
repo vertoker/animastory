@@ -18,6 +18,8 @@ Choose a parent folder during creation or use **Account → Profile → Save to 
 
 The editor uses a private working copy for playback and crash recovery and saves updates to the selected folder while editing, when moving to the background on Android, and when closing the project. On Android, the system picker grants access to the selected folder. The default private working directory is `/data/user/0/net.vertoker.animastory/files/AnimaStory/workspaces/`. A shared subfolder under Documents makes the files available in the Android file manager.
 
+Open an existing folder by selecting its `project.json` manifest. The Projects screen reads the optional `metadata.json` file for the display name and cover image. Workspace folder IDs use portable ASCII names, while the display name and script support Unicode.
+
 Use **Import** in **Video** to add media. Use **+ Track** to add video or audio tracks. In **Media**, select an asset and choose **Add to timeline** to place it at the playhead on a compatible track. **Clip actions** can move a clip to another track or split, trim or remove it. On Android, scroll the tracks below the preview. The previous and next clip buttons jump between clip starts. The uppermost active video fills the preview while audio from all active clips plays together. The editor reads existing version 1 timelines and saves version 2 with separate track definitions.
 
 For collaboration, start [AnimaStory Server](https://github.com/vertoker/animastory-server) and use **Account → Server → Link server** with the same project ID on both devices, plus the server address and token. The active link reconnects after network outages. To link an offline workspace after restarting the app, use **Link server** again. The script, clip links and timeline synchronize first. Source files transfer in the background, resume after a disconnect, and are verified before playback. Imported files stay in the project library even when their last timeline clip is removed. Use the same editor version across devices for multitrack editing.
@@ -74,4 +76,6 @@ For a public server, set `ANIMASTORY_URL` to its HTTPS origin and run `./tests/u
 
 ## Interface languages
 
-Select a language under **Settings → Interface**. The client ships separate UTF-8 catalogs in `src/AnimaStory.Editor/Resources/Strings` and uses English when a translated string is still missing. Project names, media names, Markdown, shortcuts and automation commands retain their original values. Translators should preserve numbered placeholders such as `{0}` and the names of file formats and keyboard keys.
+Select a language under **Settings → Interface**. The client ships 18 separate UTF-8 catalogs in `src/AnimaStory.Editor/Resources/Strings` and uses English when a translated string is still missing. Translators should preserve numbered placeholders such as `{0}` and the names of file formats and keyboard keys.
+
+On desktop, **Settings → Input devices** offers Auto and 26 keyboard profiles. Auto reads the active input layout on Windows and uses the system locale on other platforms. A manual profile changes the geometry and legends in **Controls**. Select a key and modifiers to find shortcuts or use **Test input** to check what the editor receives.

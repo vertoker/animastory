@@ -137,7 +137,7 @@ internal sealed class ProjectsView : UserControl
             new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 7, LineSpacing = 6, Children = { saveDetails, chooseLogo, cancelDetails } }
         } }, new Thickness(16), radius: 12));
         feedback.TextWrapping = TextWrapping.Wrap;
-        feedback.Foreground = Brush.Parse("#FFB4AB");
+        feedback.Foreground = EditorTheme.DangerText;
         var projectsHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 3, 0, 0) };
         projectsHeader.Children.Add(EditorStrings.Title("Your projects", 18));
         var refresh = EditorStrings.Button("Refresh", quiet: true);
@@ -189,7 +189,7 @@ internal sealed class ProjectsView : UserControl
         var title = EditorTheme.Title(metadata.Name, 14);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         var label = EditorTheme.Label(folder ?? "", 11);
-        label.IsVisible = folder is not null;
+        label.IsVisible = folder is not null && !string.Equals(folder, metadata.Name, StringComparison.Ordinal);
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         var details = new StackPanel
         {

@@ -1,6 +1,6 @@
 # Editor refinement
 
-The visual reference is the Malachite Clockworks Unity template. Use its neutral surfaces, compact controls and Settings layout as the starting point, with green reserved for selection and primary actions.
+The visual reference is the Malachite Clockworks Unity template. Use its neutral surfaces, blue accents, compact controls, and Settings layout.
 
 ## Iteration 1 · Window and Script
 
@@ -27,12 +27,14 @@ The visual reference is the Malachite Clockworks Unity template. Use its neutral
 ## Iteration 5 · Theme, Settings, and localization
 
 - [x] Port the template's neutral palette and flat Settings layout with a desktop category sidebar and a compact mobile layout.
-- [x] Add desktop Controls with a key and mouse diagram, modifier filters, grouped shortcut editing and contextual help. Keep desktop keyboard controls out of the phone settings.
-- [ ] Bundle English and 17 translations from DeepSeek Harness as independent UTF-8 resources. Use the template's locale identifiers and the November 2026 Steam language rankings to select the initial 18.
-- [ ] Verify language changes, placeholder integrity and the compact layout with a long translation on Android.
+- [x] Use the original keyboard and mouse artwork in desktop Controls, with clickable keys, modifier filters, and grouped shortcut editing. Put guidance behind the help buttons.
+- [x] Put the interactive diagrams in a single panel with the selected control's actions, a shortcut reset, and a live keyboard and mouse test.
+- [x] Port the template's 26 physical keyboard profiles. Show the Windows input layout in Auto mode and save a manual profile for geometry or layout overrides.
+- [x] Bundle English and 17 translations from DeepSeek Harness as independent UTF-8 resources. Use the template's locale identifiers and the November 2026 Steam language rankings to select the initial 18.
+- [x] Verify language changes, placeholder integrity and the compact layout with a long translation on Android.
 
 ## Acceptance
 
-- [ ] Build Windows and Android. Run automated tests and exercise the changed paths through desktop MCP and on the Android emulator.
-- [ ] Verify the HTTPS deployment separately from the local checkpoint and two-client tests.
-- [ ] Commit and verify the completed changes on master.
+- [x] Build Windows and Android. Run automated tests and exercise the changed paths through desktop MCP and on the Android emulator.
+- [ ] Verify the HTTPS deployment separately from the local checkpoint and two-client tests. The public endpoint currently serves a certificate for another name.
+- [x] Commit the editor changes on master.

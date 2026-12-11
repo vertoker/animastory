@@ -10,15 +10,20 @@ public static class EditorTheme
 {
     public static readonly IBrush Canvas = Brush.Parse("#1A1A1A");
     public static readonly IBrush Panel = Brush.Parse("#1E1E1E");
-    public static readonly IBrush Lane = Brush.Parse("#202020");
-    public static readonly IBrush Surface = Brush.Parse("#252525");
-    public static readonly IBrush Frame = Brush.Parse("#3D3F41");
-    public static readonly IBrush Text = Brush.Parse("#DEE4E6");
-    public static readonly IBrush Muted = Brush.Parse("#AEB4BB");
-    public static readonly Color AccentColor = Color.Parse("#8DD5A4");
+    public static readonly IBrush Surface = Brush.Parse("#252526");
+    public static readonly IBrush Frame = Brush.Parse("#3D3F42");
+    public static readonly IBrush Text = Brush.Parse("#DCE4E5");
+    public static readonly IBrush Muted = Brush.Parse("#9AA0AE");
+    public static readonly IBrush Hover = Brush.Parse("#464646");
+    public static readonly IBrush Selection = Brush.Parse("#3A3A3A");
+    public static readonly IBrush Pressed = Brush.Parse("#006AA4");
+    public static readonly IBrush Danger = Brush.Parse("#502D30");
+    public static readonly IBrush DangerText = Brush.Parse("#FFB9B5");
+    public static readonly IBrush Lane = Panel;
+    public static readonly Color AccentColor = Color.Parse("#8AB5E2");
     public static readonly IBrush Accent = new SolidColorBrush(AccentColor);
-    public static readonly IBrush AccentSurface = Brush.Parse("#2B4134");
-    public static readonly IBrush OnAccent = Brush.Parse("#0E2115");
+    public static readonly IBrush AccentSurface = Brush.Parse("#375A6A");
+    public static readonly IBrush OnAccent = Canvas;
 
     public static Border Card(Control content, Thickness padding = default, int radius = 8) => new()
     {
@@ -52,13 +57,13 @@ public static class EditorTheme
         {
             Content = text,
             Classes = { "editor-action" },
-            Background = primary ? Accent : quiet ? Brushes.Transparent : Surface,
-            Foreground = primary ? OnAccent : quiet ? Muted : Text,
+            Background = primary ? AccentSurface : quiet ? Brushes.Transparent : Surface,
+            Foreground = quiet ? Muted : Text,
             FontWeight = primary ? FontWeight.SemiBold : FontWeight.Medium,
             MinHeight = 42,
             MinWidth = 40,
             Padding = new Thickness(11, 6),
-            BorderBrush = Brushes.Transparent,
+            BorderBrush = quiet ? Brushes.Transparent : Frame,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             HorizontalContentAlignment = HorizontalAlignment.Center,
