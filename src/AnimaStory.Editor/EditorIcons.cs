@@ -44,8 +44,7 @@ internal static class EditorIcons
         [EditorIcon.Back] = Shape("M12,3 L3,12 L12,21 L13.5,19.5 L7,13 H21 V11 H7 L13.5,4.5 Z")
     };
 
-    // A zero-area diagonal establishes the same 24 x 24 bounds without painting pixels.
-    private static Geometry Shape(string path) => Geometry.Parse(path + " M0,0 L24,24");
+    private static Geometry Shape(string path) => Geometry.Parse(path);
 
     public static Geometry Data(EditorIcon icon) => Shapes[icon];
     public static PathIcon Create(EditorIcon icon) => new() { Data = Data(icon), Width = 18, Height = 18 };

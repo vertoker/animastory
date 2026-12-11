@@ -9,18 +9,18 @@ namespace AnimaStory;
 
 public sealed partial class EditorView
 {
-    private readonly Button syncActivity = new()
-    {
-        Background = Brushes.Transparent, Foreground = EditorTheme.Muted,
-        Padding = new Thickness(12, 3), HorizontalContentAlignment = HorizontalAlignment.Left,
-        HorizontalAlignment = HorizontalAlignment.Stretch, IsVisible = false
-    };
+    private readonly Button syncActivity = EditorTheme.Button("", quiet: true);
     private readonly StackPanel syncDetails = new() { Spacing = 8, MinWidth = 240, MaxWidth = 360 };
     private WorkspaceTimeline? observedTransfers;
     private DocumentExchangeActivity? observedExchange;
 
     private void InitializeSyncActivity()
     {
+        syncActivity.IsVisible = false;
+        syncActivity.MinHeight = 32;
+        syncActivity.Padding = new Thickness(12, 3);
+        syncActivity.HorizontalContentAlignment = HorizontalAlignment.Left;
+        syncActivity.HorizontalAlignment = HorizontalAlignment.Stretch;
         syncActivity.Flyout = new Flyout { Content = syncDetails };
         DockPanel.SetDock(syncActivity, Dock.Bottom);
     }

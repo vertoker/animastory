@@ -51,6 +51,7 @@ public sealed partial class EditorView : UserControl
     private readonly bool compact;
     private WorkspaceSection section;
     private Button? panelButton;
+    private readonly Grid editorLayers;
     private TopLevel? host;
     private readonly SessionPanel sessionPanel;
     private readonly TimelineEditor timeline;
@@ -83,9 +84,11 @@ public sealed partial class EditorView : UserControl
                 new StackPanel
                 {
                     Spacing = 3, Margin = new Thickness(0, 0, 0, 6),
-                    Children = { EditorTheme.Title(ProjectActor.PlatformName, 18), status }
+                    Children = { EditorTheme.Title(ProjectActor.PlatformName, 16), status }
                 },
-                EditorTheme.Label("Display name"), displayName, saveFolder, storageNotice
+                EditorTheme.Label("Display name"), displayName,
+                new Separator { Margin = new Thickness(0, 8, 0, 5) },
+                EditorTheme.Title("Project storage", 14), storageNotice, saveFolder
             }
         };
         var server = new StackPanel
@@ -101,7 +104,7 @@ public sealed partial class EditorView : UserControl
 
         scriptPanel = BuildScriptPanel();
 
-        var media = new Grid { RowDefinitions = new RowDefinitions("3*,2*"), RowSpacing = 10 };
+        var media = new Grid { RowDefinitions = new RowDefinitions("4*,2*"), RowSpacing = 8 };
         media.Children.Add(timeline.Library);
         var scriptLinks = Panel("Script links", clipList);
         Grid.SetRow(scriptLinks, 1);
@@ -132,8 +135,10 @@ public sealed partial class EditorView : UserControl
             };
             desktop.ColumnDefinitions[0].MinWidth = 210;
             workspaceDivider = new GridSplitter { ResizeDirection = GridResizeDirection.Columns,
-                ResizeBehavior = GridResizeBehavior.PreviousAndNext, Background = Brushes.Transparent,
+                ResizeBehavior = GridResizeBehavior.PreviousAndNext, Classes = { "workspace-divider" },
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            workspaceDivider.DragStarted += (_, _) => workspaceDivider.Classes.Add("dragging");
+            workspaceDivider.DragCompleted += (_, _) => workspaceDivider.Classes.Remove("dragging");
             Place(desktop, workspaceContent, 0);
             Place(desktop, workspaceDivider, 1);
             Place(desktop, timeline.Preview, 2);
@@ -157,7 +162,10 @@ public sealed partial class EditorView : UserControl
         InitializeSyncActivity();
         workspaceRoot = new DockPanel { Children = { toolbar, syncActivity, workArea }, IsVisible = false };
         DockPanel.SetDock(toolbar, Dock.Bottom);
-        Content = new Grid { Children = { workspaceRoot, projects } };
+        editorLayers = new Grid { Children = { workspaceRoot, projects } };
+        Content = compact
+            ? new InputPaneAwareDecorator { Behavior = InputPaneAwareBehavior.Resize, Child = editorLayers }
+            : editorLayers;
         ApplyScriptDefaults();
         toolbar.SetAccount(actor.Name, null, "On this device", false, false);
         SelectWorkspace(WorkspaceSection.Media);
@@ -219,7 +227,7 @@ public sealed partial class EditorView : UserControl
 
     private void SelectWorkspace(WorkspaceSection next)
     {
-        if (compactInspector?.IsVisible == true && next != WorkspaceSection.Video) ClosePane();
+        if (compactInspector?.IsOpen == true && next != WorkspaceSection.Video) ClosePane(restoreFocus: false);
         if (section == WorkspaceSection.Media && desktop is not null)
             sidebarWidth = desktop.ColumnDefinitions[0].Width;
         section = next;
@@ -253,22 +261,37 @@ public sealed partial class EditorView : UserControl
 
     private void TogglePane(Button origin, string title, Control content)
     {
-        var alreadyOpen = panelButton == origin;
-        ClosePane();
-        if (alreadyOpen) return;
+        if (panelButton == origin)
+        {
+            ClosePane();
+            return;
+        }
+        if (panelButton is { } previous) WorkspaceToolbar.SetActive(previous, false);
         panelButton = origin;
         WorkspaceToolbar.SetActive(origin, true);
         if (compactInspector is not null && origin == toolbar.Inspector)
         {
+            pane.Dismiss(immediate: true);
             SelectWorkspace(WorkspaceSection.Video);
             timeline.Tracks.IsVisible = false;
             compactInspector.Show(title, content);
         }
-        else pane.Show(title, content);
+        else
+        {
+            if (compactInspector?.IsVisible == true)
+            {
+                compactInspector.Dismiss(immediate: true);
+                timeline.Tracks.IsVisible = true;
+            }
+            if (compact) timeline.StopPlayback();
+            pane.Show(title, content);
+        }
         UpdatePreviewVisibility();
     }
 
-    private void ClosePane()
+    private void ClosePane() => ClosePane(restoreFocus: true);
+
+    private void ClosePane(bool restoreFocus)
     {
         if (panelButton is null) return;
         pane.Dismiss();
@@ -277,13 +300,15 @@ public sealed partial class EditorView : UserControl
             compactInspector.Dismiss();
             timeline.Tracks.IsVisible = true;
         }
-        if (panelButton is { } button) WorkspaceToolbar.SetActive(button, false);
+        var button = panelButton;
+        WorkspaceToolbar.SetActive(button, false);
         panelButton = null;
+        if (restoreFocus) button.Focus();
         UpdatePreviewVisibility();
     }
 
     private void UpdatePreviewVisibility() =>
-        timeline.SetVisible(workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && (!compact || (section == WorkspaceSection.Video && !pane.IsVisible)));
+        timeline.SetVisible(workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && (!compact || section == WorkspaceSection.Video));
 
     private async void OnBackRequested(object? sender, RoutedEventArgs args)
     {

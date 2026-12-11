@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -14,6 +15,15 @@ internal static class Program
 
 internal sealed class DesktopApp : EditorApp
 {
+    private const uint GetClientAreaAnimation = 0x1042;
+
+    protected override bool MotionEnabled => !OperatingSystem.IsWindows() ||
+        !SystemParametersInfo(GetClientAreaAnimation, 0, out var animated, 0) || animated != 0;
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

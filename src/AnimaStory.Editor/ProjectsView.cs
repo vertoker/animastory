@@ -166,19 +166,18 @@ internal sealed class ProjectsView : UserControl
 
         var projectGlyph = EditorIcons.Create(EditorIcon.Projects);
         projectGlyph.Width = projectGlyph.Height = 22;
-        projectGlyph.Foreground = EditorTheme.Accent;
+        projectGlyph.Foreground = EditorTheme.Muted;
         projectGlyph.HorizontalAlignment = HorizontalAlignment.Center;
         projectGlyph.VerticalAlignment = VerticalAlignment.Center;
         var visual = new Border
         {
             Width = compact ? 54 : 68, Height = compact ? 54 : 68,
-            Background = EditorTheme.AccentSurface, CornerRadius = new CornerRadius(10),
+            Background = EditorTheme.Surface, CornerRadius = new CornerRadius(10),
             VerticalAlignment = VerticalAlignment.Center,
             Child = projectGlyph
         };
 
-        var button = EditorTheme.Button(id);
-        button.Background = Brushes.Transparent;
+        var button = EditorTheme.Button(id, quiet: true);
         button.Padding = new Thickness(12);
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -191,12 +190,11 @@ internal sealed class ProjectsView : UserControl
         ToolTip.SetTip(button, id);
         button.Click += async (_, _) => await RunAsync(() => editor.OpenFromProjectsAsync(id));
 
-        var more = EditorTheme.Button("Project actions");
+        var more = EditorTheme.Button("Project actions", quiet: true);
         more.Content = EditorIcons.Create(EditorIcon.More);
         more.Width = more.Height = compact ? 44 : 40;
         more.MinWidth = more.MinHeight = compact ? 44 : 40;
         more.Padding = new Thickness(0);
-        more.Background = Brushes.Transparent;
         more.VerticalAlignment = VerticalAlignment.Top;
         AutomationProperties.SetName(more, $"Actions for {id}");
         ToolTip.SetTip(more, "Project actions");

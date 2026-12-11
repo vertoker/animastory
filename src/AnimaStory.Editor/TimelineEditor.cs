@@ -22,6 +22,7 @@ internal sealed class TimelineEditor : IDisposable
     private readonly StackPanel headings = new() { Background = EditorTheme.Surface };
     private readonly ScrollViewer trackScroll;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly DispatcherTimer scrubPreview = new() { Interval = TimeSpan.FromMilliseconds(36) };
     private readonly Stopwatch clock = new();
     private static readonly Geometry PlayIcon = EditorIcons.Data(EditorIcon.Play);
     private static readonly Geometry PauseIcon = EditorIcons.Data(EditorIcon.Pause);
@@ -73,6 +74,9 @@ internal sealed class TimelineEditor : IDisposable
     private long position;
     private long clockStart;
     private long clockCheckAfter;
+    private bool scrubbing;
+    private bool resumeAfterScrub;
+    private long? decodedScrubPosition;
     private double zoom = .080;
     private bool visible = true;
     private bool loading;
@@ -123,6 +127,8 @@ internal sealed class TimelineEditor : IDisposable
             if (track is not null) SelectTrack(track, clip?.Id);
             Seek(time);
         };
+        surface.Scrubbed += ScrubTo;
+        scrubPreview.Tick += (_, _) => DecodeScrubPosition();
 
         viewport.Children.Add(picture);
         viewport.Children.Add(emptyPreview);
@@ -229,7 +235,7 @@ internal sealed class TimelineEditor : IDisposable
         tracksBody.Children.Add(message);
         Tracks = EditorTheme.Card(tracksBody, new Thickness(compact ? 8 : 5), radius: 10);
 
-        libraryList.ItemTemplate = new FuncDataTemplate<LibraryItem>((item, _) => item is null ? null : BuildLibraryItem(item));
+        libraryList.ItemTemplate = new FuncDataTemplate<LibraryItem>((item, _) => item is null ? null : BuildLibraryItem(item, compact));
         ScrollViewer.SetHorizontalScrollBarVisibility(libraryList, ScrollBarVisibility.Disabled);
         insertAsset.IsVisible = insertAsset.IsEnabled = false;
         insertAsset.Click += (_, _) => ShowInsertMenu();
@@ -264,6 +270,7 @@ internal sealed class TimelineEditor : IDisposable
 
     public void SetWorkspace(WorkspaceTimeline? next)
     {
+        CancelScrub();
         Pause();
         if (workspace is not null) workspace.Changed -= OnWorkspaceChanged;
         workspaceLifetime.Cancel();
@@ -332,18 +339,19 @@ internal sealed class TimelineEditor : IDisposable
         insertAsset.IsEnabled = libraryList.SelectedItem is LibraryItem;
     }
 
-    private static Control BuildLibraryItem(LibraryItem item)
+    private static Control BuildLibraryItem(LibraryItem item, bool compact)
     {
         var asset = item.Asset;
         var name = EditorTheme.Title(asset.Name, 13);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         var duration = EditorTheme.Label($"{asset.Kind} · {TimelineSurface.FormatTime(asset.DurationMs, false)}" +
             (item.Available ? "" : " · Waiting for file"), 11);
-        var thumb = new Border { Background = EditorTheme.Lane, Width = 62, Height = 62, CornerRadius = new CornerRadius(12),
+        var size = compact ? 58 : 46;
+        var thumb = new Border { Background = EditorTheme.Lane, Width = size, Height = size, CornerRadius = new CornerRadius(8),
             ClipToBounds = true, Child = item.Thumbnail is { } frame ? new Image { Source = frame, Stretch = Stretch.UniformToFill } :
                 new TextBlock { Text = asset.Kind == MediaKind.Audio ? "Audio" : "Video", FontSize = 10, Foreground = EditorTheme.Muted,
                     VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center } };
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("62,*"), ColumnSpacing = 11 };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10 };
         ToolTip.SetTip(row, asset.Name);
         Place(row, thumb, 0);
         Place(row, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3, Children = { name, duration } }, 1);
@@ -463,6 +471,7 @@ internal sealed class TimelineEditor : IDisposable
         visible = value;
         if (!value)
         {
+            CancelScrub();
             Pause();
             ReleaseTransports();
         }
@@ -562,6 +571,7 @@ internal sealed class TimelineEditor : IDisposable
 
     private void TogglePlayback()
     {
+        if (scrubbing) return;
         if (clock.IsRunning) { Pause(); return; }
         if (document.DurationMs == 0) return;
         if (position == document.DurationMs) Seek(0);
@@ -624,6 +634,45 @@ internal sealed class TimelineEditor : IDisposable
         RefreshPlayback(seek: true);
         RefreshControls();
         FollowPlayhead();
+    }
+
+    private void ScrubTo(long next, bool finished)
+    {
+        if (!visible || document.DurationMs == 0) return;
+        if (!scrubbing)
+        {
+            if (finished) return;
+            scrubbing = true;
+            resumeAfterScrub = clock.IsRunning;
+            if (resumeAfterScrub) Pause();
+            Activated?.Invoke();
+            scrubPreview.Start();
+        }
+
+        position = Math.Clamp(next, 0, document.DurationMs);
+        RefreshPlayhead();
+        if (!finished) return;
+
+        DecodeScrubPosition();
+        var resume = resumeAfterScrub;
+        CancelScrub();
+        if (resume && position < document.DurationMs) TogglePlayback();
+        else RefreshControls();
+    }
+
+    private void DecodeScrubPosition()
+    {
+        if (decodedScrubPosition == position) return;
+        RefreshPlayback(seek: true);
+        decodedScrubPosition = position;
+    }
+
+    private void CancelScrub()
+    {
+        scrubPreview.Stop();
+        scrubbing = false;
+        resumeAfterScrub = false;
+        decodedScrubPosition = null;
     }
 
     private void RefreshPlayback(bool seek)
@@ -698,7 +747,11 @@ internal sealed class TimelineEditor : IDisposable
         display.Opacity = appearance.Opacity;
         var matrix = new Matrix(appearance.Scale, 0, 0, appearance.Scale,
             appearance.X * picture.Bounds.Width, appearance.Y * picture.Bounds.Height);
-        if (display.RenderTransform is not MatrixTransform existing || existing.Matrix != matrix)
+        if (display.RenderTransform is MatrixTransform existing)
+        {
+            if (existing.Matrix != matrix) existing.Matrix = matrix;
+        }
+        else
         {
             display.RenderTransformOrigin = RelativePoint.Center;
             display.RenderTransform = new MatrixTransform(matrix);
@@ -858,9 +911,14 @@ internal sealed class TimelineEditor : IDisposable
             Avalonia.Automation.AutomationProperties.SetName(play, label);
             ToolTip.SetTip(play, label);
         }
+        surface.Selection = selected;
+        RefreshPlayhead();
+    }
+
+    private void RefreshPlayhead()
+    {
         positionLabel.Text = $"{TimelineSurface.FormatTime(position)} / {TimelineSurface.FormatTime(document.DurationMs)}";
         surface.Position = position;
-        surface.Selection = selected;
         surface.InvalidateVisual();
     }
 
@@ -953,6 +1011,7 @@ internal sealed class TimelineEditor : IDisposable
 
     public void Dispose()
     {
+        CancelScrub();
         timer.Stop();
         appearanceTimer.Stop();
         if (workspace is not null) workspace.Changed -= OnWorkspaceChanged;

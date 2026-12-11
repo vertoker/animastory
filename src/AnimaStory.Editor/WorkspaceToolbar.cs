@@ -82,6 +82,7 @@ internal sealed class WorkspaceToolbar : Border
 
     public static void SetActive(Button tab, bool active)
     {
+        tab.Classes.Set("current", active);
         tab.Background = active ? EditorTheme.AccentSurface : Brushes.Transparent;
         tab.Foreground = active ? EditorTheme.Accent : EditorTheme.Muted;
         tab.BorderBrush = active ? EditorTheme.Accent : Brushes.Transparent;
@@ -90,7 +91,7 @@ internal sealed class WorkspaceToolbar : Border
 
     public static Button DockButton(string name, Control icon, bool showLabel = false)
     {
-        var button = EditorTheme.Button(name);
+        var button = EditorTheme.Button(name, quiet: true);
         button.MinHeight = button.MinWidth = 44;
         button.Padding = new Thickness(3);
         button.BorderThickness = new Thickness(1);

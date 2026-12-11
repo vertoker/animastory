@@ -12,6 +12,8 @@ public class EditorApp : Application
 {
     public const string ProductName = "Animastery";
 
+    protected virtual bool MotionEnabled => true;
+
     public static AppBuilder UseEditorFonts(AppBuilder builder) =>
         builder.WithInterFont().With(new FontManagerOptions { DefaultFamilyName = "fonts:Inter#Inter" });
 
@@ -21,6 +23,12 @@ public class EditorApp : Application
         var theme = new FluentTheme();
         theme.Palettes.Add(ThemeVariant.Dark, new ColorPaletteResources { Accent = EditorTheme.AccentColor });
         Styles.Add(theme);
+        EditorMotion.Enabled = MotionEnabled;
+        Resources["EditorActionDuration"] = EditorMotion.Duration(80);
+        Styles.Add(new StyleInclude(new Uri("avares://AnimaStory.Editor/"))
+        {
+            Source = new Uri("avares://AnimaStory.Editor/EditorInteractions.axaml")
+        });
         Styles.Add(new Style(selector => selector.OfType<TextBox>())
         {
             Setters = { new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(8)) }

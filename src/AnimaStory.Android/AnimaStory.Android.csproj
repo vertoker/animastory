@@ -14,7 +14,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="VideoLAN.LibVLC.Android" Version="3.6.5" />
+    <PackageReference Include="VideoLAN.LibVLC.Android" Version="3.7.0-beta" />
     <PackageReference Include="Avalonia.Android" Version="12.2.1" />
     <ProjectReference Include="../AnimaStory.Editor/AnimaStory.Editor.csproj" />
   </ItemGroup>

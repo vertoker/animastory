@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content.PM;
 using Android.Runtime;
 using Android.Views;
+using AndroidSettings = Android.Provider.Settings;
 using Avalonia;
 using Avalonia.Android;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -29,6 +30,9 @@ public class MainActivity : AvaloniaMainActivity
 
 public sealed class AndroidEditorApp : EditorApp
 {
+    protected override bool MotionEnabled => AndroidSettings.Global.GetFloat(
+        global::Android.App.Application.Context.ContentResolver!, AndroidSettings.Global.AnimatorDurationScale, 1) > 0;
+
     internal EditorView? View { get; private set; }
 
     public override void OnFrameworkInitializationCompleted()

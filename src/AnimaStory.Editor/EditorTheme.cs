@@ -8,14 +8,14 @@ namespace AnimaStory;
 
 public static class EditorTheme
 {
-    public static readonly IBrush Canvas = Brush.Parse("#161616");
-    public static readonly IBrush Panel = Brush.Parse("#262626");
-    public static readonly IBrush Lane = Brush.Parse("#202020");
-    public static readonly IBrush Surface = Brush.Parse("#393939");
-    public static readonly IBrush Frame = Brush.Parse("#525252");
-    public static readonly IBrush Text = Brush.Parse("#F4F4F4");
-    public static readonly IBrush Muted = Brush.Parse("#C6C6C6");
-    public static readonly Color AccentColor = Color.Parse("#6FDC8C");
+    public static readonly IBrush Canvas = Brush.Parse("#151719");
+    public static readonly IBrush Panel = Brush.Parse("#21252A");
+    public static readonly IBrush Lane = Brush.Parse("#1B1E22");
+    public static readonly IBrush Surface = Brush.Parse("#2D343B");
+    public static readonly IBrush Frame = Brush.Parse("#3C444D");
+    public static readonly IBrush Text = Brush.Parse("#F0F2F4");
+    public static readonly IBrush Muted = Brush.Parse("#B8C0C9");
+    public static readonly Color AccentColor = Color.Parse("#78DEA0");
     public static readonly IBrush Accent = new SolidColorBrush(AccentColor);
     public static readonly IBrush AccentSurface = Brush.Parse("#21392B");
     public static readonly IBrush OnAccent = Brush.Parse("#0E2115");
@@ -46,20 +46,28 @@ public static class EditorTheme
         VerticalAlignment = VerticalAlignment.Center
     };
 
-    public static Button Button(string text, bool primary = false) => new()
+    public static Button Button(string text, bool primary = false, bool quiet = false)
     {
-        Content = text,
-        Background = primary ? Accent : Surface,
-        Foreground = primary ? OnAccent : Text,
-        FontWeight = primary ? FontWeight.SemiBold : FontWeight.Medium,
-        MinHeight = 42,
-        MinWidth = 40,
-        Padding = new Thickness(11, 6),
-        BorderThickness = new Thickness(0),
-        CornerRadius = new CornerRadius(8),
-        HorizontalContentAlignment = HorizontalAlignment.Center,
-        VerticalContentAlignment = VerticalAlignment.Center
-    };
+        var button = new Button
+        {
+            Content = text,
+            Classes = { "editor-action" },
+            Background = primary ? Accent : quiet ? Brushes.Transparent : Surface,
+            Foreground = primary ? OnAccent : quiet ? Muted : Text,
+            FontWeight = primary ? FontWeight.SemiBold : FontWeight.Medium,
+            MinHeight = 42,
+            MinWidth = 40,
+            Padding = new Thickness(11, 6),
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        button.Classes.Set("primary", primary);
+        button.Classes.Set("quiet", quiet);
+        return button;
+    }
 
     public static Button Circle(string name, Control content)
     {

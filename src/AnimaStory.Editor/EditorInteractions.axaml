@@ -1,0 +1,76 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="GridSplitter.workspace-divider">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="{DynamicResource EditorActionDuration}" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="GridSplitter.workspace-divider:pointerover">
+    <Setter Property="Background" Value="#426052" />
+  </Style>
+  <Style Selector="GridSplitter.workspace-divider.dragging">
+    <Setter Property="Background" Value="#74DE9A" />
+  </Style>
+  <Style Selector="Button.editor-action">
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.editor-action:pressed">
+    <Setter Property="RenderTransform" Value="none" />
+  </Style>
+  <Style Selector="Button.editor-action /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="{DynamicResource EditorActionDuration}" />
+        <BrushTransition Property="BorderBrush" Duration="{DynamicResource EditorActionDuration}" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button.editor-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#3A414A" />
+    <Setter Property="BorderBrush" Value="#59646F" />
+    <Setter Property="Foreground" Value="#F3F4F5" />
+  </Style>
+  <Style Selector="Button.editor-action.quiet:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#303740" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.editor-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#20252B" />
+    <Setter Property="BorderBrush" Value="#667481" />
+    <Setter Property="Foreground" Value="#F3F4F5" />
+  </Style>
+  <Style Selector="Button.editor-action.current:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#294537" />
+    <Setter Property="BorderBrush" Value="#74DE9A" />
+    <Setter Property="Foreground" Value="#98EBB5" />
+  </Style>
+  <Style Selector="Button.editor-action.current:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#193A28" />
+    <Setter Property="BorderBrush" Value="#9AF0B6" />
+    <Setter Property="Foreground" Value="#AEF2C2" />
+  </Style>
+  <Style Selector="Button.editor-action.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#91EAAE" />
+    <Setter Property="BorderBrush" Value="#A7F2BE" />
+    <Setter Property="Foreground" Value="#102418" />
+  </Style>
+  <Style Selector="Button.editor-action.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#53BE7B" />
+    <Setter Property="BorderBrush" Value="#54C67F" />
+    <Setter Property="Foreground" Value="#0E2115" />
+  </Style>
+  <Style Selector="Button.editor-action:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="#B4FBCB" />
+  </Style>
+  <Style Selector="Button.editor-action:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#262A2F" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="#8B949E" />
+  </Style>
+  <Style Selector="Button.editor-action.quiet:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+</Styles>

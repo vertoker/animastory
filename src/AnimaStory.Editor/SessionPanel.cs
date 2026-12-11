@@ -86,8 +86,8 @@ internal sealed class SessionPanel
     {
         var active = IsConnected ? session?.Participants ?? [] : [];
         var offline = (session?.KnownParticipants ?? []).Where(member => !active.Any(person => person.ProfileId == member.Id));
-        var rows = active.Select(person => new ParticipantRow(person.Name, person.Device, person.Activity, true, person.IsLocal))
-            .Concat(offline.Select(member => new ParticipantRow(member.Name, member.Device, null, false, member.Id == session?.LocalActor.Id))).ToArray();
+        var rows = active.Select(person => new ParticipantRow(person.ProfileId, person.Name, person.Device, person.Activity, true, person.IsLocal))
+            .Concat(offline.Select(member => new ParticipantRow(member.Id, member.Name, member.Device, null, false, member.Id == session?.LocalActor.Id))).ToArray();
         overview.Text = rows.Length == 0 ? "Participants" : $"Participants · {active.Count} connected";
         countBadge.IsVisible = active.Count > 0;
         count.Text = active.Count > 9 ? "9+" : active.Count.ToString();
@@ -101,17 +101,22 @@ internal sealed class SessionPanel
             {
                 var name = EditorTheme.Title(person.Name + (person.IsLocal ? " · you" : ""), 13);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
-                var context = person.Name == person.Device && person.Activity is not null ? person.Activity :
-                    person.Device + (person.Activity is null ? "" : " · " + person.Activity);
-                var activity = EditorTheme.Label(context, 11);
+                var matchingDevices = rows.Count(candidate => candidate.Name == person.Name && candidate.Device == person.Device);
+                var device = person.IsLocal ? "This device" : matchingDevices > 1
+                    ? $"{person.Device} · {person.DeviceId[^Math.Min(6, person.DeviceId.Length)..]}"
+                    : person.Device;
+                var context = EditorTheme.Label(device + (person.Activity is null ? "" : " · " + person.Activity), 11);
+                context.TextTrimming = TextTrimming.CharacterEllipsis;
+                var activity = EditorTheme.Label(person.Connected ? "Connected" : "Disconnected", 11);
                 activity.TextTrimming = TextTrimming.CharacterEllipsis;
-                var connection = EditorTheme.Label(person.Connected ? "Connected" : "Disconnected", 11);
-                if (person.Connected) connection.Foreground = EditorTheme.Accent;
-                var entry = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 9 };
-                Grid.SetColumn(connection, 1);
-                entry.Children.Add(new StackPanel { Spacing = 2, Children = { name, activity } });
-                entry.Children.Add(connection);
-                people.Children.Add(new Border { Padding = new Thickness(1, 6), Child = entry });
+                if (person.Connected) activity.Foreground = EditorTheme.Accent;
+                var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
+                    Background = person.Connected ? EditorTheme.Accent : EditorTheme.Muted };
+                var presence = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { dot, activity } };
+                var entry = EditorTheme.Card(new StackPanel { Spacing = 3, Children = { name, context, presence } },
+                    new Thickness(10, 7), radius: 8);
+                entry.Background = EditorTheme.Lane;
+                people.Children.Add(entry);
             }
         }
         var entries = session?.Actions;
@@ -124,7 +129,7 @@ internal sealed class SessionPanel
         history.IsVisible = !emptyHistory.IsVisible;
     }
 
-    private sealed record ParticipantRow(string Name, string Device, string? Activity, bool Connected, bool IsLocal);
+    private sealed record ParticipantRow(string DeviceId, string Name, string Device, string? Activity, bool Connected, bool IsLocal);
 
     private static Control BuildAction(HistoryGraph.Row row)
     {

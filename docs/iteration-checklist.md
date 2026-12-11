@@ -20,6 +20,7 @@
 - [x] Replace inconsistent toolbar and transport glyphs with a shared editor icon set informed by the Bullet Hero assets.
 - [x] Display the name Animastery. Preserve existing project and package identifiers for compatibility.
 - [x] Use the Windows title area for working menus and system caption controls. Check minimize, restore and maximize through Windows window state.
+- [x] Review Projects, Media, Script, Video, Settings, Account, Session and Inspector over three design rounds. Check pointer feedback, fast panel switching, mobile keyboard visibility and the time ruler while dragging.
 
 ## Collaboration
 
@@ -35,8 +36,11 @@
 - [x] Open a linked Markdown note on Android and check script zoom on both platforms.
 - [x] Check the final Projects cards, Settings, menu commands and icon alignment. Verify that a Windows project card opens its folder in Explorer.
 - [x] Run the automated tests and build Windows, Android ARM64 and Android x86-64.
+- [x] Check playback, touch scrubbing, scale, X/Y and opacity on the 16 KiB x86-64 AVD with Android's page-size compatibility mode disabled.
 
-The local `Animastery_QA` AVD uses Android 36.1 x86-64 with Windows Hypervisor Platform. Build its APK with `dotnet build src/AnimaStory.Android -p:RuntimeIdentifier=android-x64` and install the signed APK with `adb install -r`. The Redmi and AVD both use 4 KiB pages. The Android build reports a 16 KiB alignment warning for native LibVLC libraries. Test compatibility on a 16 KiB device or image before releasing that target.
+The local `Animastery_QA` AVD and the Redmi use 4 KiB pages. Use the Android 36 x86-64 **16 KB Page Size** system image for `Animastery_QA_16K` and confirm `adb shell getconf PAGE_SIZE` prints `16384`. Build with `dotnet build src/AnimaStory.Android -p:RuntimeIdentifier=android-x64` for the emulator or `-p:RuntimeIdentifier=android-arm64` for ARM64 devices. Install the signed APK with `adb install -r`.
+
+The Android client uses `VideoLAN.LibVLC.Android` `3.7.0-beta` for 16 KiB ELF alignment. The prior 3.6.5 build triggers Android's compatibility warning. Check the signed APKs with `zipalign -c -P 16 4 <apk>` and verify the ELF LOAD segments as described in the [Android page-size guide](https://developer.android.com/guide/practices/page-sizes).
 
 ## Follow-ups from the reference projects
 
