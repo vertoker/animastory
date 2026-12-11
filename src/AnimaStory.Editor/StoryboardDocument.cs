@@ -34,6 +34,36 @@ public sealed class StoryboardDocument(BcrdtDocument document)
         return id;
     }
 
+    public void Append(string markdown)
+    {
+        if (markdown.Length > 0) Text.Append(markdown);
+    }
+
+    public void ReplaceUnique(string target, string replacement)
+    {
+        using var change = document.BeginTransaction();
+        var index = FindUnique(target);
+        if (!string.Equals(target, replacement, StringComparison.Ordinal))
+            Edit(index, target.Length, replacement);
+    }
+
+    public string AttachUnique(string target, string clipName)
+    {
+        using var change = document.BeginTransaction();
+        return Attach(FindUnique(target), target.Length, clipName);
+    }
+
+    private int FindUnique(string target)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(target);
+        var text = Text.ToString();
+        var index = text.IndexOf(target, StringComparison.Ordinal);
+        if (index < 0) throw new InvalidOperationException("The selected text was not found.");
+        if (text.IndexOf(target, index + 1, StringComparison.Ordinal) >= 0)
+            throw new InvalidOperationException("The selected text is ambiguous. Select a longer, unique passage.");
+        return index;
+    }
+
     public IReadOnlyList<ClipLink> Clips() => document.Transact(_ =>
     {
         var script = Text.ToString();

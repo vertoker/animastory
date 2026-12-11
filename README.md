@@ -17,3 +17,18 @@ The Android host lives in `src/AnimaStory.Android` and uses the .NET Android wor
 Run `dotnet test tests/AnimaStory.Tests` for the text and clip tests. To test real connections, set `ANIMASTORY_URL` and `ANIMASTORY_TOKEN` and run `dotnet run --project tests/AnimaStory.Probe` against a running server.
 
 [Prototype plan](docs/prototype-plan.md)
+
+## Command-line client
+
+Run `dotnet run --project src/AnimaStory.Cli -- help` for the command list. It works against the same collaborative document as the desktop and Android clients, so automation can use it without controlling any windows.
+
+Set `ANIMASTORY_URL` and `ANIMASTORY_TOKEN` in the environment. The CLI writes UTF-8 JSON to stdout and errors to stderr. Commands that edit text return the state observed by a separate server connection.
+
+```sh
+dotnet run --project src/AnimaStory.Cli -- show demo
+printf '%s\n' '# Scene one' | dotnet run --project src/AnimaStory.Cli -- append demo
+printf '%s' 'Opening shot' | dotnet run --project src/AnimaStory.Cli -- replace demo 'Scene one'
+dotnet run --project src/AnimaStory.Cli -- link demo 'Opening shot' 'opening.png'
+```
+
+Publish the Windows CLI with `dotnet publish src/AnimaStory.Cli -c Release -r win-x64 --self-contained true`.

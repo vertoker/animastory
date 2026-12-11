@@ -24,3 +24,7 @@ Publish a ZIP containing `script.md`, `project.json` and ordinary media files. E
 
 The [community video editor reference](https://www.figma.com/design/Hj7uLiQ7loX1T2yvgk1XjC/AI-Based-Video-Editing-Software--Community-?node-id=243-7) informs the desktop work areas: a script and media panel, a preview, and an editing area below. On phones, use top-level Script, Media, and Edit tabs. Edit puts the preview above the clip list. Use green accents, text labels, and controls tied to the current workflow. The next media milestone adds actual video playback, trimming, track controls, and timed placement.
 The reference also informs the media library and later tools. Group project imports, stock video, images and audio under Media; offer text overlays, subtitles, transcripts and stickers where they are used. Place upload, device import and capture in the media workflow, and export in the project toolbar. Add transport controls, a time ruler, track controls and timeline zoom once the real timeline is available.
+
+## Desktop window follow-up
+
+After functional verification, refine the two supplied visual references into an original start screen and editor layout. Tune responsive pane proportions and minimum window dimensions, round the outer corners where the platform supports them, and integrate accessible minimize, maximize/restore, and close controls. Preserve the green theme and keep controls tied to actual features.
