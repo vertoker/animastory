@@ -171,6 +171,9 @@ internal sealed class TimelineEditor : IDisposable
         positionLabel.FontFamily = new FontFamily("monospace");
         positionLabel.FontSize = compact ? 10 : 12;
         Place(transport, positionLabel, 4);
+        if (compact)
+            transport.SizeChanged += (_, args) =>
+                transport.ColumnDefinitions[4].Width = args.NewSize.Width < 360 ? GridLength.Auto : GridLength.Star;
         var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 6, MinHeight = 112 };
         preview.Children.Add(new Border { Background = Brushes.Black, CornerRadius = new CornerRadius(15),
             ClipToBounds = true, Child = viewport });
@@ -219,7 +222,9 @@ internal sealed class TimelineEditor : IDisposable
             }
         }
 
-        var lanes = new Grid { ColumnDefinitions = new ColumnDefinitions(compact ? "56,*" : "84,*"), ClipToBounds = true };
+        var headingWidth = compact ? 56 : 84;
+        var lanes = new Grid { ColumnDefinitions = new ColumnDefinitions { new(headingWidth, GridUnitType.Pixel), new(1, GridUnitType.Star) },
+            ClipToBounds = true };
         Place(lanes, headings, 0);
         Place(lanes, scroll, 1);
         trackScroll = new ScrollViewer
@@ -227,9 +232,23 @@ internal sealed class TimelineEditor : IDisposable
             Content = lanes, MaxHeight = compact ? 223 : 278,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
+        var trackViewport = new Grid { Children = { trackScroll } };
+        trackViewport.Children.Add(new Border
+        {
+            Background = EditorTheme.Surface, Width = headingWidth, Height = TimelineSurface.RulerHeight,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+        });
+        var rulerInput = surface.CreateRulerInput();
+        rulerInput.Margin = new Thickness(headingWidth, 0, 0, 0);
+        trackViewport.Children.Add(rulerInput);
+        trackScroll.ScrollChanged += (_, _) =>
+        {
+            surface.RulerTop = trackScroll.Offset.Y;
+            surface.InvalidateVisual();
+        };
         var tracksBody = new StackPanel { Spacing = 6 };
         if (!compact) tracksBody.Children.Add(tools);
-        tracksBody.Children.Add(new Border { ClipToBounds = true, CornerRadius = new CornerRadius(9), Child = trackScroll });
+        tracksBody.Children.Add(new Border { ClipToBounds = true, CornerRadius = new CornerRadius(9), Child = trackViewport });
         if (compact) tracksBody.Children.Add(tools);
         tracksBody.Children.Add(transferMessage);
         tracksBody.Children.Add(message);
@@ -265,8 +284,10 @@ internal sealed class TimelineEditor : IDisposable
     public Control Tracks { get; }
     public Control Library { get; }
     public Control Inspector { get; }
+    public bool HasSelectedClip => inspectedClip is not null;
     public void FitDesktopTimeline(double height) => trackScroll.MaxHeight = Math.Clamp(height - 300, 125, 278);
     public event Action? Activated;
+    public event Action? ClipSelectionChanged;
 
     public void SetWorkspace(WorkspaceTimeline? next)
     {
@@ -884,6 +905,7 @@ internal sealed class TimelineEditor : IDisposable
         var clip = document.Clips.FirstOrDefault(clip => clip.Id == selected);
         if (inspectedClip != clip || inspectedFields.IsVisible != (clip is not null))
         {
+            var selectionChanged = inspectedClip?.Id != clip?.Id;
             inspectedClip = clip;
             inspectedFields.IsVisible = clip is not null;
             inspectedName.Text = clip?.Asset.Name ?? "No clip selected";
@@ -892,6 +914,7 @@ internal sealed class TimelineEditor : IDisposable
             inspectorAppearance.IsVisible = backend.SupportsVideoComposition && clip?.Asset.Kind == MediaKind.Video;
             if (inspectorAppearance.IsVisible && clip is not null) inspectorAppearance.Set(AppearanceFor(clip));
             if (clip is not null) inspectedStart.Value = clip.StartMs;
+            if (selectionChanged) ClipSelectionChanged?.Invoke();
         }
         var inside = clip is not null && position > clip.StartMs && position < clip.EndMs;
         split.IsEnabled = trimStart.IsEnabled = trimEnd.IsEnabled = inside;

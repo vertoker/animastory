@@ -113,12 +113,13 @@ public sealed partial class EditorView : UserControl
         Control body;
         if (compact)
         {
-            var edit = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 7 };
+            var edit = new Grid { RowDefinitions = new RowDefinitions("*,Auto,Auto"), RowSpacing = 7 };
             compactInspector = new WorkspacePane(compact: true, inline: true);
             compactInspector.Closed += ClosePane;
+            timeline.ClipSelectionChanged += UpdateCompactInspectorTracks;
             edit.SizeChanged += (_, args) => compactInspector.MaxHeight = args.NewSize.Height * 0.53;
             edit.Children.Add(timeline.Preview);
-            Grid.SetRow(timeline.Tracks, 1);
+            Grid.SetRow(timeline.Tracks, 2);
             Grid.SetRow(compactInspector, 1);
             edit.Children.Add(timeline.Tracks);
             edit.Children.Add(compactInspector);
@@ -178,9 +179,10 @@ public sealed partial class EditorView : UserControl
         pane.Closed += ClosePane;
         KeyDown += (_, args) =>
         {
-            if (args.Key == Key.Escape && settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
-            if (args.Key == Key.Escape && projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
-            if (args.Key != Key.Escape || panelButton is null) return;
+            if (args.Key != Key.Escape) return;
+            if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
+            if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
+            if (panelButton is null) return;
             args.Handled = true;
             ClosePane();
         };
@@ -273,8 +275,8 @@ public sealed partial class EditorView : UserControl
         {
             pane.Dismiss(immediate: true);
             SelectWorkspace(WorkspaceSection.Video);
-            timeline.Tracks.IsVisible = false;
             compactInspector.Show(title, content);
+            UpdateCompactInspectorTracks();
         }
         else
         {
@@ -290,6 +292,9 @@ public sealed partial class EditorView : UserControl
     }
 
     private void ClosePane() => ClosePane(restoreFocus: true);
+
+    private void UpdateCompactInspectorTracks() =>
+        timeline.Tracks.IsVisible = compactInspector?.IsOpen != true || !timeline.HasSelectedClip;
 
     private void ClosePane(bool restoreFocus)
     {
@@ -312,6 +317,13 @@ public sealed partial class EditorView : UserControl
 
     private async void OnBackRequested(object? sender, RoutedEventArgs args)
     {
+        if (compact && host?.OpenedPopups.LastOrDefault(popup => popup.IsLightDismissEnabled) is { } popup)
+        {
+            while (popup.OpenedPopups.LastOrDefault() is { } nested) popup = nested;
+            popup.SetCurrentValue(Popup.IsOpenProperty, false);
+            args.Handled = true;
+            return;
+        }
         if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
         if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
         if (!workspaceRoot.IsVisible) return;

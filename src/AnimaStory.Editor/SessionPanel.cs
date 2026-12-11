@@ -26,7 +26,7 @@ internal sealed class SessionPanel
         history = new ListBox
         {
             Background = Brushes.Transparent,
-            ItemTemplate = new FuncDataTemplate<HistoryGraph.Row>((entry, _) => entry is null ? null : BuildAction(entry))
+            ItemTemplate = new FuncDataTemplate<HistoryGraph.Row>((entry, _) => entry is null ? null : BuildAction(entry, compact))
         };
         history.Styles.Add(new Style(selector => selector.OfType<ListBoxItem>())
         {
@@ -131,7 +131,7 @@ internal sealed class SessionPanel
 
     private sealed record ParticipantRow(string DeviceId, string Name, string Device, string? Activity, bool Connected, bool IsLocal);
 
-    private static Control BuildAction(HistoryGraph.Row row)
+    private static Control BuildAction(HistoryGraph.Row row, bool compact)
     {
         var entry = row.Action;
         var title = EditorTheme.Title(entry.Action, 12);
@@ -141,7 +141,8 @@ internal sealed class SessionPanel
         author.TextTrimming = TextTrimming.CharacterEllipsis;
         var when = EditorTheme.Label(entry.Time.ToLocalTime().ToString("HH:mm"), 10);
         var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, author } };
-        var grid = new Grid { Height = 34, ColumnSpacing = 6, ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+        var grid = new Grid { Height = 34, ColumnSpacing = 6, Margin = new Thickness(0, 0, compact ? 12 : 0, 0),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
             Children = { new HistoryGraphCell(row), copy, when } };
         Grid.SetColumn(copy, 1);
         Grid.SetColumn(when, 2);

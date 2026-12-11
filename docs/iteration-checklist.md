@@ -21,6 +21,7 @@
 - [x] Display the name Animastery. Preserve existing project and package identifiers for compatibility.
 - [x] Use the Windows title area for working menus and system caption controls. Check minimize, restore and maximize through Windows window state.
 - [x] Review Projects, Media, Script, Video, Settings, Account, Session and Inspector over three design rounds. Check pointer feedback, fast panel switching, mobile keyboard visibility and the time ruler while dragging.
+- [x] Run a separate three-round Android review on the emulator. Keep the ruler accessible while tracks scroll, keep the tracks available when Inspector has no selection, and fit navigation and script tools on a 320 dp screen.
 
 ## Collaboration
 

@@ -2,6 +2,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -50,6 +51,20 @@ internal sealed class WorkspaceToolbar : Border
         var bar = new Grid { ColumnSpacing = compact ? 3 : 12, ColumnDefinitions = new ColumnDefinitions(compact ? "Auto,*,Auto" : "*,Auto,*"),
             Margin = compact ? new Thickness(5, 5) : new Thickness(12, 6) };
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Account } };
+        if (compact)
+        {
+            var more = DockButton("More workspace actions", EditorIcons.Create(EditorIcon.More));
+            more.IsVisible = false;
+            more.Flyout = new MenuFlyout { ItemsSource = new[] { MenuAction("Projects", Projects), MenuAction("Settings", Settings) } };
+            right.Children.Add(more);
+            SizeChanged += (_, args) =>
+            {
+                var narrow = args.NewSize.Width < 375;
+                Projects.IsVisible = Settings.IsVisible = !narrow;
+                more.IsVisible = narrow;
+                bar.ColumnSpacing = tabs.ColumnSpacing = right.Spacing = narrow ? 0 : 3;
+            };
+        }
         if (!compact)
         {
             project.MaxWidth = 160;
@@ -73,6 +88,13 @@ internal sealed class WorkspaceToolbar : Border
     public Button Projects { get; }
     public Button Settings { get; }
     public event Action<WorkspaceSection>? Selected;
+
+    private static MenuItem MenuAction(string title, Button button)
+    {
+        var item = new MenuItem { Header = title };
+        item.Click += (_, _) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        return item;
+    }
 
     public void SetSection(WorkspaceSection selected)
     {

@@ -34,7 +34,7 @@ public sealed partial class EditorView
         modeButton.Flyout = Menu(new[] { "Live Preview", "Source", "Reading" }.Select(mode => ActionItem(mode, () =>
         {
             SetScriptMode(mode);
-            script.Focus();
+            if (!compact && scriptMode != ScriptMode.Reading) script.Focus();
         })).ToArray());
         var bold = Tool("Bold", EditorIcon.Bold, () => Wrap("**"));
         var italic = Tool("Italic", EditorIcon.Italic, () => Wrap("*"));
@@ -99,8 +99,22 @@ public sealed partial class EditorView
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         var zoomControls = BuildScriptZoom();
+        zoomControls.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(zoomControls, 1);
-        edge.Child = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { scrollTools, zoomControls } };
+        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"), Children = { scrollTools, zoomControls } };
+        if (compact)
+        {
+            edge.SizeChanged += (_, args) =>
+            {
+                var narrow = args.NewSize.Width < 375;
+                Grid.SetColumnSpan(scrollTools, narrow ? 2 : 1);
+                Grid.SetColumn(zoomControls, narrow ? 0 : 1);
+                Grid.SetColumnSpan(zoomControls, narrow ? 2 : 1);
+                Grid.SetRow(zoomControls, narrow ? 1 : 0);
+            };
+        }
+        edge.Child = toolLayout;
         var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { edge, script } };
         Grid.SetRow(script, 1);
         script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);

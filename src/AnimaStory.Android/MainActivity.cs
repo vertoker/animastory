@@ -21,6 +21,25 @@ public class AndroidHost(IntPtr handle, JniHandleOwnership ownership)
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
 public class MainActivity : AvaloniaMainActivity
 {
+    public override bool DispatchKeyEvent(KeyEvent? keyEvent)
+    {
+        if (keyEvent?.KeyCode != Keycode.Back || !OperatingSystem.IsAndroidVersionAtLeast(24))
+            return base.DispatchKeyEvent(keyEvent);
+        if (keyEvent.Action != KeyEventActions.Up || keyEvent.IsCanceled) return true;
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(30) && Window is { } window &&
+            window.DecorView.RootWindowInsets?.IsVisible(WindowInsets.Type.Ime()) == true)
+        {
+            window.InsetsController?.Hide(WindowInsets.Type.Ime());
+            return true;
+        }
+
+        // Route physical Back through Android navigation without also sending Escape to Avalonia.
+        if (OperatingSystem.IsAndroidVersionAtLeast(33)) OnBackPressedDispatcher.OnBackPressed();
+        else base.OnBackPressed();
+        return true;
+    }
+
     protected override void OnPause()
     {
         if (Avalonia.Application.Current is AndroidEditorApp app) app.View?.PauseMedia();

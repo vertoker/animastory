@@ -37,8 +37,17 @@ internal sealed class TimelineSurface : Control
     public double PixelsPerMs { get; set; } = .08;
     public double ViewStart { get; set; }
     public double ViewWidth { get; set; }
+    public double RulerTop { get; set; }
     public event Action<long, TimelineClip?, TimelineTrack?>? Picked;
     public event Action<long, bool>? Scrubbed;
+
+    public Control CreateRulerInput() => new RulerInput(this)
+    {
+        Background = Brushes.Transparent,
+        Height = RulerHeight,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+        Cursor = ScrubCursor
+    };
 
     public override void Render(DrawingContext context)
     {
@@ -50,14 +59,6 @@ internal sealed class TimelineSurface : Control
         {
             var y = RulerHeight + row * TrackHeight;
             context.DrawLine(GridLine, new Point(left, y), new Point(right, y));
-        }
-
-        var step = RulerSteps.FirstOrDefault(value => value * PixelsPerMs >= 55, RulerSteps[^1]);
-        for (var time = (long)(left / PixelsPerMs / step) * step; time * PixelsPerMs < right; time += step)
-        {
-            var x = time * PixelsPerMs;
-            context.DrawLine(GridLine, new Point(x, 21), new Point(x, RulerHeight));
-            DrawText(context, FormatTime(time, step < 1000), x + 5, 3, EditorTheme.Muted);
         }
 
         foreach (var clip in Document.Clips)
@@ -128,25 +129,39 @@ internal sealed class TimelineSurface : Control
             else if (clip.Id == hoveredClip) context.DrawRectangle(null, Hovered, rect.Deflate(0.5), 6, 6);
         }
 
+        DrawRuler(context, left, right);
         if (hoveredTime is long guideTime && rulerDrag is null)
         {
             var x = guideTime * PixelsPerMs;
-            if (x >= left && x <= right) context.DrawLine(RulerGuide, new Point(x, 0), new Point(x, Bounds.Height));
+            if (x >= left && x <= right) context.DrawLine(RulerGuide, new Point(x, RulerTop), new Point(x, Bounds.Height));
         }
         var playhead = Position * PixelsPerMs;
         if (playhead >= left && playhead <= right)
         {
-            context.DrawLine(Playhead, new Point(playhead, 0), new Point(playhead, Bounds.Height));
+            context.DrawLine(Playhead, new Point(playhead, RulerTop), new Point(playhead, Bounds.Height));
             context.FillRectangle(EditorTheme.Accent,
-                new Rect(Math.Max(0, playhead - 4), 0, 8, rulerDrag is null ? 5 : 8), 2);
+                new Rect(Math.Max(0, playhead - 4), RulerTop, 8, rulerDrag is null ? 5 : 8), 2);
+        }
+    }
+
+    private void DrawRuler(DrawingContext context, double left, double right)
+    {
+        var bottom = RulerTop + RulerHeight;
+        context.FillRectangle(EditorTheme.Lane, new Rect(left, RulerTop, right - left, RulerHeight));
+        context.DrawLine(GridLine, new Point(left, bottom), new Point(right, bottom));
+        var step = RulerSteps.FirstOrDefault(value => value * PixelsPerMs >= 55, RulerSteps[^1]);
+        for (var time = (long)(left / PixelsPerMs / step) * step; time * PixelsPerMs < right; time += step)
+        {
+            var x = time * PixelsPerMs;
+            context.DrawLine(GridLine, new Point(x, RulerTop + 21), new Point(x, bottom));
+            var label = CreateText(FormatTime(time, step < 1000), EditorTheme.Muted);
+            if (x + 5 >= left && x + 5 + label.Width <= right)
+                context.DrawText(label, new Point(x + 5, RulerTop + 3));
         }
     }
 
     private static FormattedText CreateText(string text, IBrush color) =>
         new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 11, color);
-
-    private static void DrawText(DrawingContext context, string text, double x, double y, IBrush color) =>
-        context.DrawText(CreateText(text, color), new Point(x, y));
 
     public static string FormatTime(long ms, bool fractions = true)
     {
@@ -161,37 +176,17 @@ internal sealed class TimelineSurface : Control
         if (!point.Properties.IsLeftButtonPressed || pressedPointer is not null) return;
         pressed = point.Position;
         pressedPointer = e.Pointer;
-        // The scrollbar and the clip lanes remain available for horizontal swipes.
-        if (pressed.Y >= RulerHeight) return;
-        rulerDrag = e.Pointer;
-        e.Pointer.Capture(this);
-        Scrub(pressed.X, finished: false);
-        e.Handled = true;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        var point = e.GetPosition(this);
-        if (e.Pointer == rulerDrag)
-        {
-            Scrub(point.X, finished: false);
-            e.Handled = true;
-        }
-        else if (e.Pointer.Type == PointerType.Mouse) UpdateHover(point);
+        if (e.Pointer.Type == PointerType.Mouse) UpdateHover(e.GetPosition(this));
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         var point = e.GetPosition(this);
-        if (e.Pointer == rulerDrag)
-        {
-            rulerDrag = null;
-            pressedPointer = null;
-            e.Pointer.Capture(null);
-            Scrub(point.X, finished: true);
-            e.Handled = true;
-        }
-        else if (e.Pointer == pressedPointer)
+        if (e.Pointer == pressedPointer)
         {
             pressedPointer = null;
             if (Math.Abs(point.X - pressed.X) < 10 && Math.Abs(point.Y - pressed.Y) < 10) Pick(point);
@@ -202,10 +197,6 @@ internal sealed class TimelineSurface : Control
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         if (e.Pointer == pressedPointer) pressedPointer = null;
-        if (e.Pointer != rulerDrag) return;
-        rulerDrag = null;
-        UpdateHover(new Point(-1, -1));
-        Scrubbed?.Invoke(scrubPosition, true);
     }
 
     protected override void OnPointerExited(PointerEventArgs e) => UpdateHover(new Point(-1, -1));
@@ -214,7 +205,7 @@ internal sealed class TimelineSurface : Control
 
     private TimelineTrack? TrackAt(double y)
     {
-        var row = y < RulerHeight ? -1 : (int)(y - RulerHeight) / TrackHeight;
+        var row = y < RulerTop + RulerHeight ? -1 : (int)(y - RulerHeight) / TrackHeight;
         return row >= 0 && row < Rows.Count ? Rows[row] : null;
     }
 
@@ -228,13 +219,18 @@ internal sealed class TimelineSurface : Control
     {
         var inside = point.X >= 0 && point.X < Bounds.Width && point.Y >= 0 && point.Y < Bounds.Height;
         var time = TimeAt(point.X);
-        long? guide = inside && point.Y < RulerHeight && Document.DurationMs > 0 ? time : null;
         var clip = inside && TrackAt(point.Y) is { } track ? Document.At(track.Id, time)?.Id : null;
-        var cursor = guide.HasValue ? ScrubCursor : clip.HasValue ? SelectCursor : null;
+        var cursor = clip.HasValue ? SelectCursor : null;
         if (Cursor != cursor) Cursor = cursor;
-        if (guide == hoveredTime && clip == hoveredClip) return;
-        hoveredTime = guide;
+        if (clip == hoveredClip) return;
         hoveredClip = clip;
+        InvalidateVisual();
+    }
+
+    private void SetRulerHover(long? time)
+    {
+        if (hoveredTime == time) return;
+        hoveredTime = time;
         InvalidateVisual();
     }
 
@@ -243,5 +239,56 @@ internal sealed class TimelineSurface : Control
         var time = TimeAt(point.X);
         var track = TrackAt(point.Y);
         Picked?.Invoke(time, track is null ? null : Document.At(track.Id, time), track);
+    }
+
+    // Keep ruler touch input outside both ScrollViewers so their pan gestures can't capture a scrub.
+    private sealed class RulerInput(TimelineSurface surface) : Border
+    {
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            var point = e.GetCurrentPoint(this);
+            if (!point.Properties.IsLeftButtonPressed || surface.rulerDrag is not null) return;
+            surface.rulerDrag = e.Pointer;
+            e.Pointer.Capture(this);
+            surface.Scrub(surface.ViewStart + point.Position.X, finished: false);
+            e.Handled = true;
+        }
+
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            var point = e.GetPosition(this);
+            if (e.Pointer == surface.rulerDrag)
+            {
+                surface.Scrub(surface.ViewStart + point.X, finished: false);
+                e.Handled = true;
+            }
+            else if (e.Pointer.Type == PointerType.Mouse) UpdateGuide(point);
+        }
+
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            if (e.Pointer != surface.rulerDrag) return;
+            var point = e.GetPosition(this);
+            surface.rulerDrag = null;
+            e.Pointer.Capture(null);
+            surface.Scrub(surface.ViewStart + point.X, finished: true);
+            if (e.Pointer.Type == PointerType.Mouse) UpdateGuide(point);
+            e.Handled = true;
+        }
+
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            if (e.Pointer != surface.rulerDrag) return;
+            surface.rulerDrag = null;
+            surface.SetRulerHover(null);
+            surface.Scrubbed?.Invoke(surface.scrubPosition, true);
+        }
+
+        protected override void OnPointerExited(PointerEventArgs e) => surface.SetRulerHover(null);
+
+        private void UpdateGuide(Point point) =>
+            surface.SetRulerHover(new Rect(Bounds.Size).Contains(point) && surface.Document.DurationMs > 0
+                ? surface.TimeAt(surface.ViewStart + point.X)
+                : null);
     }
 }
