@@ -39,3 +39,15 @@ Use the [mobile editor reference](https://www.figma.com/design/XPmC0vl5P3lmhHOY2
 - Carry the current clip, playhead and text selection between tabs. Keep touch targets readable and give each tool an English label or a clear accessible name.
 
 Test editing, playback and sync first. Refine panel proportions and visual details once those behaviors work on a physical phone.
+
+## Playback and timeline milestone
+
+- Start with one video lane and one independent audio lane. Import local video and audio, append to the relevant lane, and support seeking, play and pause, moving, splitting, trimming, and removal. Show frames from the imported video and peak envelopes from decoded audio.
+- Store the timeline as versioned UTF-8 JSON with integer millisecond times. Keep source media in separate files. The timeline is available offline and scoped to the current workspace or connected project. Shared script and text links still use the collaboration service. Timeline and media synchronization are a later milestone.
+- Use Android's media APIs for playback and analysis. On desktop use LibVLC for playback and FFmpeg for thumbnails and audio analysis. Verify source offsets, overlapping audio, and persistence with tests, then run import, edit, and playback on the USB-connected Android device.
+
+### Optional project synchronization
+
+Open and edit existing or new workspaces on the device. Connecting a workspace to an optional server links its local replica to the collaborative project. The link can be activated again after editing offline. The script and text-linked clips use the same local replica before and after the link.
+
+Extend the link to the complete project using persistent queues per workspace. Apply editor operations and script edits first, then timeline and asset descriptions. Transfer media in the background using content hashes, resumable downloads, and an asset availability indicator. Retain the local files when the server is unreachable. Use each server as an optional synchronization peer and keep project identity stable across devices.

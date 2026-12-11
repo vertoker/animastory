@@ -11,19 +11,19 @@ namespace AnimaStory;
 
 public sealed class EditorView : UserControl
 {
+    private static readonly string WorkspaceRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "workspaces");
     private readonly TextBox address = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_URL") ?? "http://127.0.0.1:5087", PlaceholderText = "Server address", MinWidth = 210 };
-    private readonly TextBox projectId = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_PROJECT") ?? "demo", PlaceholderText = "Project ID", MinWidth = 100 };
+    private readonly TextBox projectId = new() { Text = ReadLastWorkspace(), PlaceholderText = "Project ID", MinWidth = 100 };
     private readonly TextBox token = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN"), PasswordChar = '●', PlaceholderText = "Access token", MinWidth = 140 };
-    private readonly Button connect = new() { Content = "Connect" };
-    private readonly TextBlock status = new() { Text = "Open a shared project", TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
+    private readonly Button connect = new() { Content = "Link server" };
+    private readonly Button openLocal = new() { Content = "Open local" };
+    private readonly TextBlock status = new() { Text = "Opening workspace…", TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
     private readonly ComboBox mode = new() { ItemsSource = new[] { "Source", "Live Preview", "Reading" }, SelectedIndex = 1 };
     private readonly TextBox clipName = new() { PlaceholderText = "Clip name", MaxLength = 200 };
     private readonly Button attach = new() { Content = "Link selected text", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ListBox clipList = new();
-    private readonly ListBox editClips = new();
-    private readonly TextBlock previewTitle = new() { Text = "Select a linked clip", FontSize = 20, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold };
-    private readonly TextBlock previewQuote = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
     private TabControl? workspaceTabs;
     private readonly CancellationTokenSource lifetime = new();
     private readonly MarkdownView markdown;
@@ -31,30 +31,35 @@ public sealed class EditorView : UserControl
     private ProjectConnection? connection;
     private IReadOnlyList<ClipLink> clips = [];
     private bool rendering;
-    private Control? connectionForm;
+    private bool switching;
+    private string? currentId;
+    private readonly Expander connectionForm;
+    private readonly TimelineEditor timeline;
 
-    public EditorView(bool compact = false)
+    public EditorView(IMediaBackend mediaBackend, bool compact = false)
     {
         if (compact) address.Text = "https://animastory.vertoker.net";
-
-
-
-
+        timeline = new TimelineEditor(mediaBackend);
         Background = new SolidColorBrush(Color.Parse("#131C19"));
 
         connect.Classes.Add("accent");
         attach.Classes.Add("accent");
         markdown = new MarkdownView(script.TextArea.TextView);
-        var connectionBar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,145,180,Auto"), ColumnSpacing = 8 };
-        Place(connectionBar, address, 0);
-        Place(connectionBar, projectId, 1);
+        var connectionBar = new Grid { ColumnDefinitions = new ColumnDefinitions("130,*,160,Auto,Auto"), ColumnSpacing = 8 };
+        Place(connectionBar, projectId, 0);
+        Place(connectionBar, address, 1);
         Place(connectionBar, token, 2);
-        Place(connectionBar, connect, 3);
+        Place(connectionBar, openLocal, 3);
+        Place(connectionBar, connect, 4);
 
         if (compact) connectionBar.Children.Clear();
-        connectionForm = compact
-            ? new StackPanel { Spacing = 6, Children = { address, projectId, token, connect } }
-            : connectionBar;
+        connectionForm = new Expander
+        {
+            Header = "Project",
+            Content = compact
+                ? new StackPanel { Spacing = 6, Children = { projectId, openLocal, address, token, connect } }
+                : connectionBar
+        };
         Avalonia.Automation.AutomationProperties.SetName(script, "Script");
 
         var header = new StackPanel
@@ -96,27 +101,14 @@ public sealed class EditorView : UserControl
         Grid.SetRow(linkBar, 2);
         editorPanel.Children.Add(linkBar);
 
-        var preview = new Border
-        {
-            Background = new SolidColorBrush(Color.Parse("#1D2A24")),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(18),
-            Child = new StackPanel
-            {
-                Spacing = 8,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children = { previewTitle, previewQuote }
-            }
-        };
-        var media = Panel("Media", clipList);
-        var linkedClips = Panel("Linked clips", editClips);
+        var media = Panel("Linked clips", clipList);
         Control body;
         if (compact)
         {
-            var edit = new Grid { RowDefinitions = new RowDefinitions("3*,2*"), RowSpacing = 10 };
-            edit.Children.Add(preview);
-            Grid.SetRow(linkedClips, 1);
-            edit.Children.Add(linkedClips);
+            var edit = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 10 };
+            edit.Children.Add(timeline.Preview);
+            Grid.SetRow(timeline.Tracks, 1);
+            edit.Children.Add(timeline.Tracks);
             workspaceTabs = new TabControl
             {
                 TabStripPlacement = Dock.Top,
@@ -128,6 +120,8 @@ public sealed class EditorView : UserControl
                     new TabItem { Header = "Edit", Content = edit }
                 }
             };
+            timeline.SetVisible(false);
+            workspaceTabs.SelectionChanged += (_, _) => timeline.SetVisible(workspaceTabs.SelectedIndex == 2);
             body = workspaceTabs;
         }
         else
@@ -143,15 +137,15 @@ public sealed class EditorView : UserControl
             var desktop = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("5*,4*"),
-                RowDefinitions = new RowDefinitions("*,170"),
+                RowDefinitions = new RowDefinitions("*,Auto"),
                 ColumnSpacing = 14,
                 RowSpacing = 12
             };
             Place(desktop, workspaceTabs, 0);
-            Place(desktop, preview, 1);
-            Grid.SetRow(linkedClips, 1);
-            Grid.SetColumnSpan(linkedClips, 2);
-            desktop.Children.Add(linkedClips);
+            Place(desktop, timeline.Preview, 1);
+            Grid.SetRow(timeline.Tracks, 1);
+            Grid.SetColumnSpan(timeline.Tracks, 2);
+            desktop.Children.Add(timeline.Tracks);
             body = desktop;
         }
         body.Margin = new Thickness(20, 0, 20, 16);
@@ -160,11 +154,11 @@ public sealed class EditorView : UserControl
         DockPanel.SetDock(header, Dock.Top);
         Content = root;
 
-        connect.Click += Connect;
+        connect.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: true);
+        openLocal.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: false);
         attach.Click += Attach;
         clipName.TextChanged += (_, _) => RefreshActions();
         clipList.SelectionChanged += JumpToClip;
-        editClips.SelectionChanged += (_, _) => ShowPreview(editClips.SelectedIndex);
         mode.SelectionChanged += (_, _) => RefreshPreview();
         script.TextChanged += ScriptChanged;
         script.TextArea.SelectionChanged += (_, _) => TrackSelection();
@@ -177,6 +171,7 @@ public sealed class EditorView : UserControl
             script.TextArea.TextView.Redraw();
         };
         DetachedFromVisualTree += OnClosed;
+        Loaded += async (_, _) => await OpenWorkspaceAsync(linkServer: false);
         RefreshPreview();
     }
 
@@ -207,51 +202,110 @@ public sealed class EditorView : UserControl
         }
     };
 
-    private void ShowPreview(int index)
-    {
-        if (index < 0 || index >= clips.Count) return;
-        previewTitle.Text = clips[index].Name;
-        previewQuote.Text = clips[index].Quote;
-    }
-
     private static void Place(Grid grid, Control control, int column)
     {
         Grid.SetColumn(control, column);
         grid.Children.Add(control);
     }
 
-    private async void Connect(object? sender, RoutedEventArgs args)
+    private async Task OpenWorkspaceAsync(bool linkServer)
     {
-        connect.IsEnabled = false;
-        status.Text = "Connecting…";
+        if (switching || lifetime.IsCancellationRequested) return;
+        var id = projectId.Text?.Trim() ?? "";
+        try { ProjectConnection.ValidateProjectId(id); }
+        catch (ArgumentException error) { status.Text = error.Message; return; }
+        if (!linkServer && connection?.Shared.Sync is null && currentId == id) return;
+        var previousId = currentId;
+        var serverAddress = address.Text ?? "";
+        var accessToken = token.Text ?? "";
+        switching = true;
+        openLocal.IsEnabled = connect.IsEnabled = false;
+        status.Text = linkServer ? "Linking workspace…" : "Opening workspace…";
+        script.IsReadOnly = true;
+        RefreshActions();
+        var directory = Path.Combine(WorkspaceRoot, id);
         try
         {
-            connection = await ProjectConnection.OpenAsync(address.Text ?? "", projectId.Text?.Trim() ?? "",
-                token.Text ?? "", lifetime.Token,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "projects"));
-            binding = new BcrdtTextInputBinding(connection.Shared.Text("script"), action => Dispatcher.UIThread.Post(action));
-            binding.Changed += RefreshDocument;
-            connection.Shared.Crdt.Updated += OnReplicaUpdated;
-            if (connection.Shared.Sync is { } sync)
-            {
-                sync.StatusChanged += OnStatusChanged;
-                sync.Synced += OnSynced;
-            }
-            rendering = true;
-            script.Text = binding.Value;
-            rendering = false;
-            address.IsEnabled = projectId.IsEnabled = token.IsEnabled = false;
-            if (connectionForm is not null) connectionForm.IsVisible = false;
-            RefreshDocument();
+            await ReleaseReplicaAsync();
+            var replica = linkServer
+                ? await ProjectConnection.OpenAsync(serverAddress, id, accessToken, lifetime.Token, workspaceDirectory: directory)
+                : await ProjectConnection.OpenLocalAsync(id, directory, lifetime.Token);
+            await UseReplicaAsync(replica, id);
+            connectionForm.IsExpanded = false;
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
         }
         catch (Exception exception)
         {
+            if (previousId is not null && !lifetime.IsCancellationRequested)
+            {
+                try
+                {
+                    var fallback = await ProjectConnection.OpenLocalAsync(previousId, Path.Combine(WorkspaceRoot, previousId), lifetime.Token);
+                    await UseReplicaAsync(fallback, previousId);
+                }
+                catch (Exception fallback) { status.Text = exception.Message + " " + fallback.Message; return; }
+            }
             status.Text = exception.Message;
-            connect.IsEnabled = true;
         }
+        finally
+        {
+            switching = false;
+            openLocal.IsEnabled = connect.IsEnabled = true;
+            RefreshPreview();
+        }
+    }
+
+    private async Task UseReplicaAsync(ProjectConnection replica, string id)
+    {
+        if (lifetime.IsCancellationRequested)
+        {
+            await replica.DisposeAsync();
+            return;
+        }
+        connection = replica;
+        binding = new BcrdtTextInputBinding(replica.Shared.Text("script"), action => Dispatcher.UIThread.Post(action));
+        binding.Changed += RefreshDocument;
+        replica.Shared.Crdt.Updated += OnReplicaUpdated;
+        if (replica.Shared.Sync is { } sync)
+        {
+            sync.StatusChanged += OnStatusChanged;
+            sync.Synced += OnSynced;
+        }
+        rendering = true;
+        script.Text = binding.Value;
+        script.Document.UndoStack.ClearAll();
+        rendering = false;
+        if (currentId != id) timeline.SetWorkspace(Path.Combine(WorkspaceRoot, id));
+        currentId = id;
+        RememberWorkspace(id);
+        RefreshDocument();
+    }
+
+    private static string ReadLastWorkspace()
+    {
+        var configured = Environment.GetEnvironmentVariable("ANIMASTORY_PROJECT");
+        if (!string.IsNullOrWhiteSpace(configured)) return configured;
+        try
+        {
+            var file = Path.Combine(WorkspaceRoot, "last-workspace.txt");
+            if (File.Exists(file))
+            {
+                var id = File.ReadAllText(file).Trim();
+                ProjectConnection.ValidateProjectId(id);
+                return id;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return "demo";
+    }
+
+    private static void RememberWorkspace(string id)
+    {
+        // A failed preference write must not interrupt editing or saving the current project.
+        try { File.WriteAllText(Path.Combine(WorkspaceRoot, "last-workspace.txt"), id); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     private void OnReplicaUpdated(BcrdtUpdateEventArgs _) => Dispatcher.UIThread.Post(RefreshDocument);
@@ -289,7 +343,6 @@ public sealed class EditorView : UserControl
             {
                 clips = current;
                 clipList.ItemsSource = clips.Select(CreateClipItem).ToArray();
-                editClips.ItemsSource = clips.Select(CreateClipItem).ToArray();
             }
             RefreshPreview();
             RefreshStatus();
@@ -303,9 +356,8 @@ public sealed class EditorView : UserControl
     private void RefreshStatus()
     {
         if (connection is null) return;
-        status.Text = connection.Shared.IsSynced
-            ? "Synced · " + connection.Shared.Id
-            : "Connection: " + connection.Shared.ConnectionStatus;
+        status.Text = connection.Shared.Sync is null ? "Local · " + connection.Shared.Id : connection.Shared.IsSynced
+            ? "Synced · " + connection.Shared.Id : "Local · " + connection.Shared.Id + " · " + connection.Shared.ConnectionStatus;
         RefreshActions();
     }
 
@@ -320,7 +372,7 @@ public sealed class EditorView : UserControl
     {
         markdown.Reading = mode.SelectedIndex == 2;
         markdown.Preview = mode.SelectedIndex != 0;
-        script.IsReadOnly = binding is null || markdown.Reading;
+        script.IsReadOnly = binding is null || switching || markdown.Reading;
         markdown.Update(script.Text, clips);
         RefreshActions();
     }
@@ -333,7 +385,7 @@ public sealed class EditorView : UserControl
     }
 
     private void RefreshActions() => attach.IsEnabled =
-        connection?.Shared.IsSynced == true && !markdown.Reading && script.SelectionLength > 0 &&
+        connection is not null && !switching && !markdown.Reading && script.SelectionLength > 0 &&
         !string.IsNullOrWhiteSpace(clipName.Text);
 
     private void Attach(object? sender, RoutedEventArgs args)
@@ -349,7 +401,6 @@ public sealed class EditorView : UserControl
 
     private void JumpToClip(object? sender, SelectionChangedEventArgs args)
     {
-        ShowPreview(clipList.SelectedIndex);
         if (clipList.SelectedIndex < 0 || clipList.SelectedIndex >= clips.Count ||
             clips[clipList.SelectedIndex].Start is not int start) return;
         if (workspaceTabs is not null) workspaceTabs.SelectedIndex = 0;
@@ -362,22 +413,35 @@ public sealed class EditorView : UserControl
 
     private async void OnClosed(object? sender, EventArgs args) => await CloseProjectAsync();
 
+    public void PauseMedia() => timeline.StopPlayback();
+
     public async Task CloseProjectAsync()
     {
         if (lifetime.IsCancellationRequested) return;
         lifetime.Cancel();
-        binding?.Dispose();
-        if (connection is not null)
+        timeline.Dispose();
+        await ReleaseReplicaAsync();
+        lifetime.Dispose();
+    }
+
+    private async Task ReleaseReplicaAsync()
+    {
+        if (binding is not null)
         {
-            connection.Shared.Crdt.Updated -= OnReplicaUpdated;
-            if (connection.Shared.Sync is { } sync)
+            binding.Changed -= RefreshDocument;
+            binding.Dispose();
+            binding = null;
+        }
+        if (connection is { } closing)
+        {
+            connection = null;
+            closing.Shared.Crdt.Updated -= OnReplicaUpdated;
+            if (closing.Shared.Sync is { } sync)
             {
                 sync.StatusChanged -= OnStatusChanged;
                 sync.Synced -= OnSynced;
             }
-            await connection.DisposeAsync();
-            connection = null;
+            await closing.DisposeAsync();
         }
-        lifetime.Dispose();
     }
 }

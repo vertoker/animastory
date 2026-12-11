@@ -17,7 +17,8 @@ internal sealed class DesktopApp : EditorApp
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var view = new EditorView();
+            var media = new DesktopMediaBackend();
+            var view = new EditorView(media);
             var window = new Window
             {
                 Title = "AnimaStory",
@@ -36,6 +37,7 @@ internal sealed class DesktopApp : EditorApp
                 if (closing) return;
                 closing = true;
                 await view.CloseProjectAsync();
+                media.Dispose();
                 safeToClose = true;
                 window.Close();
             };

@@ -11,6 +11,38 @@ var cancellation = deadline.Token;
 const string Script = "# Animatic\n\n**Lighthouse** — за́мок · مرحبا · नमस्ते · 日本語 · 🎬\n";
 const string Clip = "Lighthouse sketch.png";
 
+if (command == "offline-link")
+{
+    var workspace = Directory.CreateTempSubdirectory();
+    try
+    {
+        await using (var local = await ProjectConnection.OpenLocalAsync(project, workspace.FullName, cancellation))
+        {
+            local.Project.Append(Script);
+            local.Project.AttachUnique("Lighthouse", Clip);
+        }
+        await using (var linked = await ProjectConnection.OpenAsync(address, project, token, cancellation, workspaceDirectory: workspace.FullName))
+        {
+            await using var observer = await ProjectConnection.OpenAsync(address, project, token, cancellation);
+            await Until(() => observer.Shared.IsSynced && observer.Project.Script == Script &&
+                observer.Project.Clips().SingleOrDefault()?.Name == Clip);
+            observer.Project.Append("\nRemote note");
+            await Until(() => linked.Project.Script.EndsWith("Remote note", StringComparison.Ordinal));
+        }
+        await using (var offline = await ProjectConnection.OpenLocalAsync(project, workspace.FullName, cancellation))
+        {
+            Check(offline.Project.Script == Script + "\nRemote note", "Remote edit saved for offline use");
+            offline.Project.Append("\nOffline note");
+        }
+        await using var relinked = await ProjectConnection.OpenAsync(address, project, token, cancellation, workspaceDirectory: workspace.FullName);
+        await using var remote = await ProjectConnection.OpenAsync(address, project, token, cancellation);
+        await Until(() => remote.Project.Script == Script + "\nRemote note\nOffline note");
+        Console.WriteLine("A local project linked, retained its clip, reopened offline, and published its offline edit after linking again.");
+        return;
+    }
+    finally { workspace.Delete(recursive: true); }
+}
+
 if (command == "sync")
 {
     using var denied = new ClientWebSocket();

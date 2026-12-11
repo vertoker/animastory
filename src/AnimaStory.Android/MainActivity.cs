@@ -14,14 +14,23 @@ public class AndroidHost(IntPtr handle, JniHandleOwnership ownership)
 
 [Activity(Label = "AnimaStory", Theme = "@style/Theme.AppCompat.NoActionBar", MainLauncher = true, Exported = true, WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
-public class MainActivity : AvaloniaMainActivity;
+public class MainActivity : AvaloniaMainActivity
+{
+    protected override void OnPause()
+    {
+        if (Avalonia.Application.Current is AndroidEditorApp app) app.View?.PauseMedia();
+        base.OnPause();
+    }
+}
 
 public sealed class AndroidEditorApp : EditorApp
 {
+    internal EditorView? View { get; private set; }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IActivityApplicationLifetime android)
-            android.MainViewFactory = () => new EditorView(compact: true);
+            android.MainViewFactory = () => View = new EditorView(new AndroidMediaBackend(), compact: true);
         base.OnFrameworkInitializationCompleted();
     }
 }

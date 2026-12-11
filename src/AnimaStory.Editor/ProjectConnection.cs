@@ -27,16 +27,14 @@ public sealed class ProjectConnection : IAsyncDisposable
     public BcrdtCollaborativeDocument Shared { get; }
     public StoryboardDocument Project { get; }
 
-    public static async Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null)
+    public static async Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null, string? workspaceDirectory = null)
     {
         if (!Uri.TryCreate(address.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
             || uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0
             || !(uri.Scheme == "https" || (uri.Scheme == "http" && uri.IsLoopback)))
             throw new ArgumentException("Enter an HTTPS origin or a loopback HTTP address for a tunnel.", nameof(address));
 
-        if (id.Length is < 1 or > 63 || !char.IsAsciiLetterOrDigit(id[0]) ||
-            id.Any(ch => ch is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')))
-            throw new ArgumentException("Use lowercase ASCII letters, digits and hyphens for the project ID.", nameof(id));
+        ValidateProjectId(id);
 
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(uri, "api/session/" + id));
@@ -51,12 +49,34 @@ public sealed class ProjectConnection : IAsyncDisposable
         {
             ConnectTimeout = TimeSpan.FromSeconds(10)
         };
-        FileStream? storageLock = null;
-        BcrdtFileSystemDocumentStore? store = null;
-        if (cacheRoot is not null)
+        if (workspaceDirectory is null && cacheRoot is not null)
         {
             var scope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri + "\n" + id + "\n" + token)));
-            var directory = Path.Combine(cacheRoot, scope);
+            workspaceDirectory = Path.Combine(cacheRoot, scope);
+        }
+        return await OpenReplicaAsync(id, transport, workspaceDirectory, cancellationToken);
+    }
+
+    public static Task<ProjectConnection> OpenLocalAsync(string id, string workspaceDirectory, CancellationToken cancellationToken = default)
+    {
+        ValidateProjectId(id);
+        return OpenReplicaAsync(id, null, workspaceDirectory, cancellationToken);
+    }
+
+    internal static void ValidateProjectId(string id)
+    {
+        if (id.Length is < 1 or > 63 || !char.IsAsciiLetterOrDigit(id[0]) ||
+            id.Any(ch => ch is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')))
+            throw new ArgumentException("Use lowercase ASCII letters, digits and hyphens for the project ID.", nameof(id));
+    }
+
+    private static async Task<ProjectConnection> OpenReplicaAsync(string id, IBcrdtTransportFactory? transport,
+        string? directory, CancellationToken cancellationToken)
+    {
+        FileStream? storageLock = null;
+        BcrdtFileSystemDocumentStore? store = null;
+        if (directory is not null)
+        {
             Directory.CreateDirectory(directory);
             try
             {

@@ -1,20 +1,24 @@
 # AnimaStory
 
-An open-source, script-first editor for storyboards and animatics. This prototype provides a shared Markdown script, Source / Live Preview / Reading modes, and text-linked clip cards.
+An open-source, script-first editor for storyboards and animatics. Edit Markdown in Source, Live Preview or Reading mode, link clips to script text, and build a local video and audio timeline.
 
 ## Run
 
-Install the .NET 10 SDK. Start [AnimaStory Server](https://github.com/vertoker/animastory-server), then run:
+Install the .NET 10 SDK. On desktop, install FFmpeg and add `ffmpeg` and `ffprobe` to `PATH`. Windows builds include LibVLC. Install LibVLC separately on other desktops.
 
 ```sh
 dotnet run --project src/AnimaStory
 ```
 
-Open the same server and project ID in two clients. Type Markdown, select a word, enter a clip name and choose **Link selected text**. The prototype synchronizes clip metadata and text. Playback and media uploads are planned separately.
+Use **Project → Open local** to open or create a workspace by its project ID. The editor remembers the last workspace. Type Markdown, select a word, enter a clip name and choose **Link selected text**. The local project stores the script and links, the timeline as UTF-8 `timeline.json`, and the imported source files separately.
+
+Use **Import** in the editing area to add video or audio. On Android this is in **Edit**, below the preview. Tap a lane to select a clip, tap the ruler to set the playhead, and use **Clip actions** to split, trim, move, or remove it. Video and audio play together when they overlap.
+
+For collaboration, start [AnimaStory Server](https://github.com/vertoker/animastory-server) and use **Project → Link server** with an address, token, and project ID. The server merges the script and text links with the local workspace. **Open local** opens the same workspace offline. Use **Link server** again to send local script edits after reconnecting. Timeline and source media synchronization is planned separately.
 
 The Android host lives in `src/AnimaStory.Android` and uses the .NET Android workload. Build a debug APK with `dotnet build src/AnimaStory.Android -c Debug`. For a test server forwarded from the local computer, use `adb reverse` and enter the resulting loopback URL in the app.
 
-Run `dotnet test tests/AnimaStory.Tests` for the text and clip tests. To test real connections, set `ANIMASTORY_URL` and `ANIMASTORY_TOKEN` and run `dotnet run --project tests/AnimaStory.Probe` against a running server.
+Run `dotnet test tests/AnimaStory.Tests` for the script, clip and timeline tests. To test real connections, set `ANIMASTORY_URL` and `ANIMASTORY_TOKEN` and run `dotnet run --project tests/AnimaStory.Probe` against a running server. Pass `-- offline-link` to test linking a previously local project and publishing subsequent offline edits.
 
 [Prototype plan](docs/prototype-plan.md)
 
