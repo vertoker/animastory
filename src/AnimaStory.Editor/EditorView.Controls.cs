@@ -6,7 +6,6 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Threading;
 using InputKey = Avalonia.Input.Key;
 
 namespace AnimaStory;
@@ -423,18 +422,14 @@ public sealed partial class EditorView
         }, RoutingStrategies.Tunnel);
         if (settings.KeyboardLayout == KeyboardProfiles.Auto)
         {
-            var detect = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
-            detect.Tick += (_, _) =>
+            WatchKeyboardLayout(panel, () =>
             {
-                if (!panel.IsEffectivelyVisible) return;
                 var next = KeyboardProfiles.Current().Profile;
                 if (next == profile) return;
                 profile = next;
                 DrawKeyboard();
                 Refresh();
-            };
-            panel.AttachedToVisualTree += (_, _) => detect.Start();
-            panel.DetachedFromVisualTree += (_, _) => detect.Stop();
+            });
         }
         foreach (var button in new[] { reset, test, help }) button.MinHeight = 32;
         var footer = new StackPanel

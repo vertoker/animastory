@@ -5,11 +5,14 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace AnimaStory;
 
 internal static class DesktopFrame
 {
+    private const uint InputLanguageChanged = 0x0051;
+
     public static Control Build(Window window, EditorView editor)
     {
         // Keep the Windows-drawn caption buttons and their native system behavior.
@@ -17,6 +20,13 @@ internal static class DesktopFrame
         window.WindowDecorations = WindowDecorations.Full;
         window.ExtendClientAreaTitleBarHeightHint = 37;
         WindowDrawnDecorations.SetTitleBarDecorations(window, TitleBarDecorations.All & ~TitleBarDecorations.Title);
+        Win32Properties.AddWndProcHookCallback(window, (nint _, uint message, nint wParam, nint lParam, ref bool handled) =>
+        {
+            if (message == InputLanguageChanged)
+                Dispatcher.UIThread.Post(editor.DesktopKeyboardLayoutChanged, DispatcherPriority.Input);
+            return 0;
+        });
+        window.Activated += (_, _) => editor.DesktopKeyboardLayoutChanged();
         var restoreState = WindowState.Normal;
         void ToggleFullScreen()
         {

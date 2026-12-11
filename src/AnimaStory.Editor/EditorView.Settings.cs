@@ -1,6 +1,9 @@
+using System.ComponentModel;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -78,6 +81,37 @@ public sealed partial class EditorView
 {
     private readonly AppSettings settings = AppSettings.Load();
     private Control? settingsScreen;
+    private event Action? KeyboardLayoutChanged;
+
+    public void DesktopKeyboardLayoutChanged() => KeyboardLayoutChanged?.Invoke();
+
+    private void WatchKeyboardLayout(Control control, Action refresh)
+    {
+        control.AttachedToVisualTree += (_, _) =>
+        {
+            KeyboardLayoutChanged += refresh;
+            refresh();
+        };
+        control.DetachedFromVisualTree += (_, _) => KeyboardLayoutChanged -= refresh;
+    }
+
+    private sealed class KeyboardLayoutChoice(string label) : INotifyPropertyChanged
+    {
+        private string text = label;
+        public event PropertyChangedEventHandler? PropertyChanged;
+        public string Text
+        {
+            get => text;
+            set
+            {
+                if (text == value) return;
+                text = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Text)));
+            }
+        }
+
+        public override string ToString() => Text;
+    }
 
     private void ApplyScriptDefaults()
     {
@@ -200,21 +234,30 @@ public sealed partial class EditorView
         Control BuildDevices()
         {
             var profiles = KeyboardProfiles.Names;
+            string AutoLabel() => EditorStrings.Format("Auto ({0})", KeyboardProfiles.Current().Name);
+            var auto = new KeyboardLayoutChoice(AutoLabel());
+            var template = new FuncDataTemplate<KeyboardLayoutChoice>((choice, _) =>
+            {
+                var name = new TextBlock();
+                name.Bind(TextBlock.TextProperty, new Binding(nameof(KeyboardLayoutChoice.Text)) { Source = choice });
+                return name;
+            });
             var items = profiles.Select(profile => new ComboBoxItem
             {
-                Classes = { "keyboard-profile" }, Content = profile
+                Classes = { "keyboard-profile" },
+                Content = profile == KeyboardProfiles.Auto ? auto : new KeyboardLayoutChoice(profile),
+                ContentTemplate = template
             }).ToArray();
             var layout = new ComboBox
             {
                 Classes = { "keyboard-layout" }, ItemsSource = items,
+                SelectionBoxItemTemplate = template,
                 MaxDropDownHeight = 370, HorizontalAlignment = HorizontalAlignment.Stretch,
                 Background = EditorTheme.Surface, BorderBrush = EditorTheme.Frame, Foreground = EditorTheme.Text,
                 SelectedIndex = Math.Max(0, profiles.ToList().IndexOf(settings.KeyboardLayout))
             };
             Avalonia.Automation.AutomationProperties.SetName(layout, L("Keyboard layout"));
-            void Detect() => items[0].Content = EditorStrings.Format("Auto ({0})", KeyboardProfiles.Current().Name);
-            Detect();
-            layout.DropDownOpened += (_, _) => Detect();
+            WatchKeyboardLayout(layout, () => auto.Text = AutoLabel());
             layout.SelectionChanged += (_, _) =>
             {
                 if (layout.SelectedIndex < 0 || layout.SelectedIndex >= profiles.Count) return;
