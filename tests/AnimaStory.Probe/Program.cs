@@ -6,7 +6,7 @@ var address = Environment.GetEnvironmentVariable("ANIMASTORY_URL") ?? "http://12
 var token = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN") ?? throw new InvalidOperationException("Set ANIMASTORY_TOKEN.");
 var command = args.Length > 0 ? args[0] : "sync";
 var project = args.Length > 1 ? args[1] : "smoke-" + Guid.NewGuid().ToString("N");
-using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(command == "usb-project" ? 70 : 45));
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(command == "usb-project" ? 110 : 45));
 var cancellation = deadline.Token;
 const string Script = "# Animatic\n\n**Lighthouse** — за́мок · مرحبا · नमस्ते · 日本語 · 🎬\n";
 const string Clip = "Lighthouse sketch.png";

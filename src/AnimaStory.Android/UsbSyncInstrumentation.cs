@@ -9,6 +9,7 @@ namespace AnimaStory.Mobile;
 public sealed class UsbSyncInstrumentation : Instrumentation
 {
     private string? project;
+    private string? directOrigin;
     private bool fullProject;
 
     public UsbSyncInstrumentation() { }
@@ -19,6 +20,7 @@ public sealed class UsbSyncInstrumentation : Instrumentation
     {
         base.OnCreate(arguments);
         project = arguments?.GetString("project");
+        directOrigin = arguments?.GetString("origin");
         fullProject = arguments?.GetString("full") == "1";
         Start();
     }
@@ -47,11 +49,13 @@ public sealed class UsbSyncInstrumentation : Instrumentation
         var file = Path.Combine(directory, "usb-smoke-token");
         var token = (await File.ReadAllTextAsync(file)).Trim();
         File.Delete(file);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(fullProject ? 80 : 55));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(fullProject ? 125 : 55));
         var cancel = timeout.Token;
         if (fullProject)
         {
-            await VerifyProjectAsync(project, directory, token, cancel);
+            if (directOrigin is not null && (!Uri.TryCreate(directOrigin, UriKind.Absolute, out var address) ||
+                address.Scheme != Uri.UriSchemeHttps || address.IsLoopback)) throw new ArgumentException("Use a direct HTTPS origin.");
+            await VerifyProjectAsync(project, directory, token, directOrigin ?? "http://127.0.0.1:5089", cancel);
             return;
         }
         await using var connection = await ProjectConnection.OpenAsync("http://127.0.0.1:5089", project, token, cancel);
@@ -66,7 +70,7 @@ public sealed class UsbSyncInstrumentation : Instrumentation
             throw new InvalidOperationException("The shared clip did not retain its text.");
     }
 
-    private static async Task VerifyProjectAsync(string id, string directory, string token, CancellationToken cancel)
+    private static async Task VerifyProjectAsync(string id, string directory, string token, string origin, CancellationToken cancel)
     {
         var workspace = Path.Combine(directory, "AnimaStory", "workspaces", id);
         var fixture = Path.Combine(directory, "usb-project-audio.wav");
@@ -82,7 +86,7 @@ public sealed class UsbSyncInstrumentation : Instrumentation
                 throw new InvalidOperationException("Could not trim the offline audio clip.");
         }
 
-        await using var linked = await ProjectConnection.OpenAsync("http://127.0.0.1:5089", id, token, cancel, workspaceDirectory: workspace);
+        await using var linked = await ProjectConnection.OpenAsync(origin, id, token, cancel, workspaceDirectory: workspace);
         var timeline = linked.Timeline!;
         await linked.Session.SetActorAsync(actor, cancel);
         await linked.Session.SetActivityAsync("Script");
@@ -121,6 +125,8 @@ public sealed class UsbSyncInstrumentation : Instrumentation
         await linked.Shared.Sync.InvokeAsync(() => linked.Project.Append("\nAndroid verified media"), cancel);
         await linked.Shared.FlushAsync();
         while (linked.Session.Participants.Any(person => person.Name == "Windows editor")) await Task.Delay(100, cancel);
+        if (!linked.Session.KnownParticipants.Any(person => person is { Id: "usb-windows", Name: "Windows editor" }))
+            throw new InvalidOperationException("Windows left the session but disappeared from the participant directory.");
     }
 }
 #endif
