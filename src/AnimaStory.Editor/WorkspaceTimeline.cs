@@ -1,0 +1,300 @@
+using System.Text.Json;
+using Bit.Bcrdt;
+
+namespace AnimaStory;
+
+public sealed class WorkspaceTimeline : IAsyncDisposable
+{
+    private readonly BcrdtCollaborativeDocument shared;
+    private readonly BcrdtMap clips;
+    private readonly BcrdtMap removed;
+    private readonly BcrdtMap assets;
+    private readonly string directory;
+    private readonly MediaTransfer? transport;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly SemaphoreSlim wake = new(0, 1);
+    private readonly IDisposable clipObserver;
+    private readonly IDisposable removalObserver;
+    private readonly IDisposable assetObserver;
+    private readonly Task worker;
+    private volatile string? transferStatus;
+    private volatile TimelineState state;
+
+    private WorkspaceTimeline(BcrdtCollaborativeDocument shared, string directory, MediaTransfer? transport)
+    {
+        this.shared = shared;
+        this.directory = directory;
+        this.transport = transport;
+        clips = shared.Crdt.GetMap("timeline-v1");
+        removed = shared.Crdt.GetMap("timeline-removed-v1");
+        assets = shared.Crdt.GetMap("media-v1");
+        state = ReadState();
+        clipObserver = clips.Observe((_, _) => Capture());
+        removalObserver = removed.Observe((_, _) => Capture());
+        assetObserver = assets.Observe((_, _) => Capture());
+        worker = Task.Run(ProcessAsync);
+    }
+
+    public event Action? Changed;
+    public string? TransferStatus => transferStatus;
+    public TimelineDocument Snapshot() => state.Timeline.Copy();
+    public IReadOnlyList<MediaAsset> Assets() => state.Assets;
+
+    private TimelineState ReadState()
+    {
+        var timeline = ReadClips();
+        var catalog = new Dictionary<string, MediaAsset>(StringComparer.Ordinal);
+        foreach (var (key, value) in assets)
+        {
+            if (!MediaTransfer.IsHash(key) || value is not string json) continue;
+            try
+            {
+                var asset = JsonSerializer.Deserialize<MediaAsset>(json, TimelineDocument.Json);
+                if (asset is not null && asset.Sha256 == key && TimelineDocument.IsValid(asset)) catalog.Add(key, asset);
+            }
+            catch (JsonException) { }
+        }
+        foreach (var clip in timeline.Clips)
+            catalog.TryAdd(clip.Asset.Sha256 ?? clip.Asset.FileName, clip.Asset);
+        return new(timeline, catalog.Values.OrderBy(asset => asset.Name, StringComparer.CurrentCultureIgnoreCase).ToArray());
+    }
+
+    public string AssetPath(MediaAsset asset) => Path.Combine(directory, "media", asset.Sha256 ?? asset.FileName);
+    public bool HasAsset(MediaAsset asset) => File.Exists(AssetPath(asset));
+
+    internal static async Task<WorkspaceTimeline> OpenAsync(BcrdtCollaborativeDocument shared, string projectDirectory,
+        MediaTransfer? transport, CancellationToken cancel)
+    {
+        var directory = Path.Combine(projectDirectory, "editing");
+        var source = Path.Combine(directory, "timeline.json");
+        var migrated = Path.Combine(directory, ".timeline-replica-v1");
+        Directory.CreateDirectory(directory);
+        if (!File.Exists(migrated))
+        {
+            var legacy = TimelineDocument.Load(source);
+            var localAssets = new Dictionary<string, MediaAsset>(StringComparer.Ordinal);
+            var imported = new List<TimelineClip>();
+            foreach (var clip in legacy.Clips)
+            {
+                var asset = clip.Asset;
+                var mediaDirectory = Path.Combine(directory, "media");
+                var localPath = Path.Combine(mediaDirectory, asset.FileName);
+                if (asset.Sha256 is null && File.Exists(localPath))
+                {
+                    if (!localAssets.TryGetValue(asset.FileName, out var updated))
+                    {
+                        var hash = await MediaTransfer.HashAsync(localPath, cancel);
+                        var target = Path.Combine(mediaDirectory, hash);
+                        if (!File.Exists(target)) await CopyMediaAsync(localPath, target, cancel);
+                        updated = asset with { FileName = hash, Sha256 = hash };
+                        localAssets.Add(asset.FileName, updated);
+                    }
+                    asset = updated;
+                }
+                imported.Add(clip with { Asset = asset });
+            }
+            await InvokeAsync(shared, () =>
+            {
+                using var change = shared.Crdt.BeginTransaction();
+                var clips = shared.Crdt.GetMap("timeline-v1");
+                var removed = shared.Crdt.GetMap("timeline-removed-v1");
+                var assets = shared.Crdt.GetMap("media-v1");
+                foreach (var clip in imported)
+                {
+                    var key = Key(clip.Id);
+                    if (!clips.ContainsKey(key) && !removed.ContainsKey(key)) clips.Set(key, Serialize(clip));
+                    RegisterAsset(assets, clip.Asset);
+                }
+                return true;
+            }, cancel);
+            await shared.FlushAsync();
+            await File.WriteAllTextAsync(migrated, "1\n", cancel);
+        }
+        return await InvokeAsync(shared, () => new WorkspaceTimeline(shared, directory, transport), cancel);
+    }
+
+    public ValueTask<T> EditAsync<T>(Func<TimelineDocument, T> action, CancellationToken cancel = default) =>
+        InvokeAsync(shared, () => Edit(action), cancel);
+
+    private T Edit<T>(Func<TimelineDocument, T> action)
+    {
+        using var transaction = shared.Crdt.BeginTransaction();
+        var before = ReadClips().Clips.ToDictionary(clip => clip.Id);
+        var next = TimelineDocument.Project(before.Values);
+        var result = action(next);
+        foreach (var clip in next.Clips)
+        {
+            if (!before.Remove(clip.Id, out var existing) || existing != clip)
+            {
+                RegisterAsset(assets, clip.Asset);
+                clips.Set(Key(clip.Id), Serialize(clip));
+            }
+        }
+        foreach (var id in before.Keys)
+        {
+            var key = Key(id);
+            removed.Set(key, true);
+            clips.Delete(key);
+        }
+        return result;
+    }
+
+    public async Task<TimelineClip> ImportAsync(Stream input, string name, Func<string, CancellationToken, Task<MediaInfo>> probe,
+        CancellationToken cancel)
+    {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
+        var cancellation = operation.Token;
+        var media = Path.Combine(directory, "media");
+        Directory.CreateDirectory(media);
+        var extension = Path.GetExtension(name);
+        if (extension.Length > 10 || extension.Skip(1).Any(ch => !char.IsAsciiLetterOrDigit(ch))) extension = "";
+        var path = Path.Combine(media, ".import-" + Guid.NewGuid().ToString("N") + extension);
+        try
+        {
+            await using (var output = File.Create(path)) await input.CopyToAsync(output, cancellation);
+            var info = await probe(path, cancellation);
+            var hash = await MediaTransfer.HashAsync(path, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            var asset = new MediaAsset(hash, name, info.Kind, info.DurationMs, info.HasAudio, hash);
+            var target = AssetPath(asset);
+            if (!File.Exists(target))
+            {
+                try { File.Move(path, target); }
+                catch (IOException) when (File.Exists(target)) { }
+            }
+            var appended = await EditAsync(timeline => timeline.Append(asset), cancellation);
+            await shared.FlushAsync();
+            return appended;
+        }
+        finally { File.Delete(path); }
+    }
+
+    private TimelineDocument ReadClips()
+    {
+        var items = new List<TimelineClip>();
+        foreach (var (key, value) in clips)
+        {
+            if (value is not string json || removed.ContainsKey(key)) continue;
+            try
+            {
+                var clip = JsonSerializer.Deserialize<TimelineClip>(json, TimelineDocument.Json);
+                if (clip is not null && Key(clip.Id) == key && TimelineDocument.IsValid(clip)) items.Add(clip);
+            }
+            catch (JsonException) { }
+        }
+        return TimelineDocument.Project(items);
+    }
+
+    private async Task ProcessAsync()
+    {
+        var cancel = lifetime.Token;
+        var published = new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlyList<TimelineClip>? last = null;
+        while (!cancel.IsCancellationRequested)
+        {
+            try
+            {
+                var current = state;
+                var snapshot = current.Timeline;
+                if (last is null || !last.SequenceEqual(snapshot.Clips))
+                {
+                    snapshot.Save(Path.Combine(directory, "timeline.json"));
+                    last = snapshot.Clips;
+                }
+
+                if (transport is not null && shared.IsSynced)
+                {
+                    var catalog = current.Assets;
+                    var pending = catalog.Where(asset => asset.Sha256 is not null &&
+                        (!published.Contains(asset.Sha256) || !HasAsset(asset))).DistinctBy(asset => asset.Sha256).ToArray();
+                    foreach (var asset in pending.OrderByDescending(HasAsset))
+                    {
+                        var wasAvailable = HasAsset(asset);
+                        SetStatus(wasAvailable ? "Uploading media…" : "Downloading media…");
+                        if (await transport.ExchangeAsync(asset.Sha256!, AssetPath(asset), cancel))
+                        {
+                            published.Add(asset.Sha256!);
+                            if (!wasAvailable) Changed?.Invoke();
+                        }
+                    }
+                    var waiting = pending.Count(asset => !HasAsset(asset));
+                    SetStatus(waiting > 0 ? $"Waiting for {waiting} media file(s)" :
+                        catalog.Any(asset => asset.Sha256 is null) ? "Source files missing on this device" : null);
+                }
+                else SetStatus(shared.Sync is not null && transport is null ? "Server media support unavailable" : null);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { break; }
+            catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                SetStatus("Sync will retry · " + error.Message);
+            }
+
+            try { await wake.WaitAsync(TimeSpan.FromSeconds(2), cancel); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { break; }
+        }
+    }
+
+    private void Capture()
+    {
+        state = ReadState();
+        try { wake.Release(); }
+        catch (Exception error) when (error is SemaphoreFullException or ObjectDisposedException) { }
+        Changed?.Invoke();
+    }
+
+    private void SetStatus(string? value)
+    {
+        if (transferStatus == value) return;
+        transferStatus = value;
+        Changed?.Invoke();
+    }
+
+    private static string Key(Guid id) => id.ToString("N");
+    private static ValueTask<T> InvokeAsync<T>(BcrdtCollaborativeDocument shared, Func<T> operation, CancellationToken cancel)
+    {
+        if (shared.Sync is { } sync) return sync.InvokeAsync(operation, cancel);
+        cancel.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(operation());
+    }
+    private static string Serialize(TimelineClip clip) => JsonSerializer.Serialize(clip, TimelineDocument.Json);
+    private static void RegisterAsset(BcrdtMap catalog, MediaAsset asset)
+    {
+        if (asset.Sha256 is { } hash && !catalog.ContainsKey(hash))
+            catalog.Set(hash, JsonSerializer.Serialize(asset, TimelineDocument.Json));
+    }
+
+    private static async Task CopyMediaAsync(string source, string destination, CancellationToken cancel)
+    {
+        var partial = destination + ".migration";
+        try
+        {
+            await using var input = File.OpenRead(source);
+            await using (var output = File.Create(partial)) await input.CopyToAsync(output, cancel);
+            File.Move(partial, destination);
+        }
+        finally { File.Delete(partial); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await InvokeAsync(shared, () =>
+        {
+            clipObserver.Dispose();
+            removalObserver.Dispose();
+            assetObserver.Dispose();
+            return true;
+        }, CancellationToken.None);
+        lifetime.Cancel();
+        try { await worker; }
+        finally
+        {
+            // A final local projection catches edits made just before the workspace was closed.
+            var snapshot = Snapshot();
+            snapshot.Save(Path.Combine(directory, "timeline.json"));
+            lifetime.Dispose();
+            wake.Dispose();
+        }
+    }
+
+    private sealed record TimelineState(TimelineDocument Timeline, IReadOnlyList<MediaAsset> Assets);
+}

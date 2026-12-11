@@ -11,6 +11,48 @@ var cancellation = deadline.Token;
 const string Script = "# Animatic\n\n**Lighthouse** — за́мок · مرحبا · नमस्ते · 日本語 · 🎬\n";
 const string Clip = "Lighthouse sketch.png";
 
+if (command == "usb-project")
+{
+    var file = args.Length > 2 ? args[2] : throw new ArgumentException("Supply the video fixture path.");
+    var directory = Directory.CreateTempSubdirectory();
+    try
+    {
+        string videoHash;
+        await using (var offline = await ProjectConnection.OpenLocalAsync(project, directory.FullName, cancellation))
+        {
+            offline.Project.Append("# Windows offline\n\nLighthouse\n");
+            offline.Project.AttachUnique("Lighthouse", "Windows video");
+            await using var input = File.OpenRead(file);
+            var imported = await offline.Timeline!.ImportAsync(input, "Windows video.mp4",
+                (_, _) => Task.FromResult(new MediaInfo(MediaKind.Video, 6000, true)), cancellation);
+            videoHash = imported.Asset.Sha256!;
+            Check(await offline.Timeline.EditAsync(timeline => timeline.TrimEnd(imported.Id, 4300), cancellation), "Trim Windows clip offline");
+        }
+
+        await using var linked = await ProjectConnection.OpenAsync(address, project, token, cancellation, workspaceDirectory: directory.FullName);
+        var timeline = linked.Timeline!;
+        await Until(() => timeline.Snapshot().Clips.Any(clip => clip.Asset.Sha256 == videoHash && clip.LengthMs == 2600) &&
+            timeline.Assets().Any(asset => asset.Kind == MediaKind.Audio && timeline.HasAsset(asset)));
+        var audio = timeline.Snapshot().Clips.Single(clip => clip.Asset.Kind == MediaKind.Audio);
+        Check(audio.Asset.Name == "Android 音声.wav" && audio.StartMs == 700 && audio.InMs == 700, "Android offline audio trim");
+        await using var downloaded = File.OpenRead(timeline.AssetPath(audio.Asset));
+        Check(Convert.ToHexStringLower(await System.Security.Cryptography.SHA256.HashDataAsync(downloaded, cancellation)) == audio.Asset.Sha256,
+            "Android WAV SHA-256");
+        while (!await linked.Shared.Sync!.InvokeAsync(() => linked.Project.Script.Contains("Android reconnect", StringComparison.Ordinal), cancellation))
+            await Task.Delay(65, cancellation);
+        await linked.Shared.Sync!.InvokeAsync(() =>
+        {
+            Check(linked.Project.Clips().Single().Quote == "Lighthouse", "Script link after project sync");
+            linked.Project.Append("\nWindows acknowledged project");
+        }, cancellation);
+        Console.WriteLine("Windows received the Android WAV, both offline trims, the script update and its clip link.");
+        while (!await linked.Shared.Sync.InvokeAsync(() => linked.Project.Script.Contains("Android verified media", StringComparison.Ordinal), cancellation))
+            await Task.Delay(65, cancellation);
+        return;
+    }
+    finally { directory.Delete(recursive: true); }
+}
+
 if (command == "offline-link")
 {
     var workspace = Directory.CreateTempSubdirectory();

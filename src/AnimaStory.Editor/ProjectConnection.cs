@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Bit.Bcrdt;
 
 namespace AnimaStory;
@@ -16,16 +17,18 @@ public sealed class ProjectConnection : IAsyncDisposable
     private readonly BcrdtCollaborationService service;
     private readonly FileStream? storageLock;
 
-    private ProjectConnection(BcrdtCollaborationService service, BcrdtCollaborativeDocument shared, FileStream? storageLock)
+    private ProjectConnection(BcrdtCollaborationService service, BcrdtCollaborativeDocument shared, FileStream? storageLock, WorkspaceTimeline? timeline)
     {
         this.service = service;
         this.storageLock = storageLock;
         Shared = shared;
         Project = new StoryboardDocument(shared.Crdt);
+        Timeline = timeline;
     }
 
     public BcrdtCollaborativeDocument Shared { get; }
     public StoryboardDocument Project { get; }
+    public WorkspaceTimeline? Timeline { get; }
 
     public static async Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null, string? workspaceDirectory = null)
     {
@@ -54,7 +57,14 @@ public sealed class ProjectConnection : IAsyncDisposable
             var scope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri + "\n" + id + "\n" + token)));
             workspaceDirectory = Path.Combine(cacheRoot, scope);
         }
-        return await OpenReplicaAsync(id, transport, workspaceDirectory, cancellationToken);
+        MediaTransfer? media = null;
+        if (workspaceDirectory is not null)
+        {
+            using var session = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancellationToken));
+            if (session.RootElement.TryGetProperty("media", out var capability) && capability.TryGetInt32(out var version) && version == 1)
+                media = new MediaTransfer(uri, id, token);
+        }
+        return await OpenReplicaAsync(id, transport, workspaceDirectory, cancellationToken, media);
     }
 
     public static Task<ProjectConnection> OpenLocalAsync(string id, string workspaceDirectory, CancellationToken cancellationToken = default)
@@ -71,7 +81,7 @@ public sealed class ProjectConnection : IAsyncDisposable
     }
 
     private static async Task<ProjectConnection> OpenReplicaAsync(string id, IBcrdtTransportFactory? transport,
-        string? directory, CancellationToken cancellationToken)
+        string? directory, CancellationToken cancellationToken, MediaTransfer? media = null)
     {
         FileStream? storageLock = null;
         BcrdtFileSystemDocumentStore? store = null;
@@ -93,7 +103,8 @@ public sealed class ProjectConnection : IAsyncDisposable
         try
         {
             var shared = await service.OpenAsync(id, cancellationToken: cancellationToken);
-            return new ProjectConnection(service, shared, storageLock);
+            var timeline = directory is null ? null : await WorkspaceTimeline.OpenAsync(shared, directory, media, cancellationToken);
+            return new ProjectConnection(service, shared, storageLock, timeline);
         }
         catch
         {
@@ -105,7 +116,15 @@ public sealed class ProjectConnection : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        try { await service.DisposeAsync(); }
-        finally { storageLock?.Dispose(); }
+        try
+        {
+            if (Timeline is not null) await Timeline.DisposeAsync();
+            await Shared.FlushAsync();
+        }
+        finally
+        {
+            try { await service.DisposeAsync(); }
+            finally { storageLock?.Dispose(); }
+        }
     }
 }

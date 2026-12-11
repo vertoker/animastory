@@ -14,7 +14,7 @@ Use **Project → Open local** to open or create a workspace by its project ID. 
 
 Use **Import** in the editing area to add video or audio. On Android this is in **Edit**, below the preview. Tap a lane to select a clip, tap the ruler to set the playhead, and use **Clip actions** to split, trim, move, or remove it. Video and audio play together when they overlap.
 
-For collaboration, start [AnimaStory Server](https://github.com/vertoker/animastory-server) and use **Project → Link server** with an address, token, and project ID. The server merges the script and text links with the local workspace. **Open local** opens the same workspace offline. Use **Link server** again to send local script edits after reconnecting. Timeline and source media synchronization is planned separately.
+For collaboration, start [AnimaStory Server](https://github.com/vertoker/animastory-server) and use **Project → Link server** with the same project ID on both devices, plus the server address and token. The active link reconnects after network outages. To link an offline workspace after restarting the app, use **Link server** again. The script, clip links and timeline synchronize first. Source files transfer in the background, resume after a disconnect, and are verified before playback. Imported files stay in the project library even when their last timeline clip is removed.
 
 The Android host lives in `src/AnimaStory.Android` and uses the .NET Android workload. Build a debug APK with `dotnet build src/AnimaStory.Android -c Debug`. For a test server forwarded from the local computer, use `adb reverse` and enter the resulting loopback URL in the app.
 
@@ -40,3 +40,5 @@ Publish the Windows CLI with `dotnet publish src/AnimaStory.Cli -c Release -r wi
 ## USB sync test
 
 Install the debug APK on a USB-connected Android device with debugging enabled. Forward the test server to `127.0.0.1:5089` on Windows, set `ANIMASTORY_URL=http://127.0.0.1:5089` and set `ANIMASTORY_TOKEN`. Publish the Windows CLI as above, then run `./tests/usb-sync.ps1` in PowerShell. The test creates a fresh project and checks edits in both directions and a shared clip link. It runs without opening the editor or using device input.
+
+Run `./tests/usb-project-sync.ps1` with FFmpeg on `PATH` to verify a full project. Windows and Android each make a local edit and import a source before linking. The test then exchanges both media files, confirms their timeline edits and exercises an Android disconnect and reconnect.

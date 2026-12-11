@@ -11,8 +11,6 @@ namespace AnimaStory;
 
 internal sealed class TimelineEditor : IDisposable
 {
-    private static readonly string LocalWorkspace = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "local");
     private readonly IMediaBackend backend;
     private readonly IMediaTransport video;
     private readonly IMediaTransport audio;
@@ -25,16 +23,18 @@ internal sealed class TimelineEditor : IDisposable
     private readonly Button edit = ActionButton("Clip actions");
     private readonly TextBlock positionLabel = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
     private readonly TextBlock message = new() { IsVisible = false, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    private readonly TextBlock transferMessage = new() { IsVisible = false, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly TextBlock emptyPreview = new() { HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12) };
     private readonly Dictionary<string, MediaPreview> previews = new(StringComparer.Ordinal);
+    private readonly HashSet<string> requestedPreviews = new(StringComparer.Ordinal);
     private readonly MenuItem split = new() { Header = "Split at playhead" };
     private readonly MenuItem trimStart = new() { Header = "Trim start to playhead" };
     private readonly MenuItem trimEnd = new() { Header = "Trim end to playhead" };
     private readonly MenuItem move = new() { Header = "Move start to playhead" };
     private TimelineDocument document = new();
-    private CancellationTokenSource workspace = new();
-    private string directory = LocalWorkspace;
+    private CancellationTokenSource workspaceLifetime = new();
+    private WorkspaceTimeline? workspace;
     private TimelineClip? activeVideo;
     private TimelineClip? activeAudio;
     private Guid? selected;
@@ -44,7 +44,6 @@ internal sealed class TimelineEditor : IDisposable
     private double zoom = .080;
     private bool visible = true;
     private bool loading;
-    private bool available;
 
     public TimelineEditor(IMediaBackend backend)
     {
@@ -82,11 +81,11 @@ internal sealed class TimelineEditor : IDisposable
 
         var remove = new MenuItem { Header = "Remove clip" };
         edit.Flyout = new MenuFlyout { ItemsSource = new[] { split, trimStart, trimEnd, move, remove } };
-        split.Click += (_, _) => Change((copy, id) => copy.Split(id, position)?.Id);
-        trimStart.Click += (_, _) => Change((copy, id) => copy.TrimStart(id, position) ? id : null);
-        trimEnd.Click += (_, _) => Change((copy, id) => copy.TrimEnd(id, position) ? id : null);
-        move.Click += (_, _) => Change((copy, id) => copy.Move(id, position) ? id : null);
-        remove.Click += (_, _) => Change((copy, id) => copy.Remove(id) ? id : null);
+        split.Click += async (_, _) => await ChangeAsync((copy, id) => copy.Split(id, position)?.Id);
+        trimStart.Click += async (_, _) => await ChangeAsync((copy, id) => copy.TrimStart(id, position) ? id : null);
+        trimEnd.Click += async (_, _) => await ChangeAsync((copy, id) => copy.TrimEnd(id, position) ? id : null);
+        move.Click += async (_, _) => await ChangeAsync((copy, id) => copy.Move(id, position) ? id : null);
+        remove.Click += async (_, _) => await ChangeAsync((copy, id) => copy.Remove(id) ? id : null);
         add.Click += PickFiles;
         play.Click += (_, _) => TogglePlayback();
         timer.Tick += (_, _) => Tick();
@@ -110,39 +109,60 @@ internal sealed class TimelineEditor : IDisposable
         AddTrackLabel(headings, "Audio", 2);
         Place(lanes, headings, 0);
         Place(lanes, scroll, 1);
-        Tracks = new StackPanel { Spacing = 4, Children = { lanes, tools, message } };
+        Tracks = new StackPanel { Spacing = 4, Children = { lanes, tools, transferMessage, message } };
         SetWorkspace(null);
     }
 
     public Control Preview { get; }
     public Control Tracks { get; }
 
-    public void SetWorkspace(string? projectDirectory)
+    public void SetWorkspace(WorkspaceTimeline? next)
     {
         Pause();
-        workspace.Cancel();
-        workspace.Dispose();
-        workspace = new CancellationTokenSource();
+        if (workspace is not null) workspace.Changed -= OnWorkspaceChanged;
+        workspaceLifetime.Cancel();
+        workspaceLifetime.Dispose();
+        workspaceLifetime = new CancellationTokenSource();
         ReleaseTransports();
         foreach (var preview in previews.Values) preview.Dispose();
         previews.Clear();
-        directory = projectDirectory is null ? LocalWorkspace : Path.Combine(projectDirectory, "editing");
+        requestedPreviews.Clear();
+        workspace = next;
         document = new TimelineDocument();
         selected = null;
         position = 0;
         scroll.Offset = default;
         SetMessage(null);
         loading = false;
-        available = false;
-        try
+        if (workspace is not null) workspace.Changed += OnWorkspaceChanged;
+        RefreshWorkspace(assetsChanged: true);
+    }
+
+    private void OnWorkspaceChanged() => Dispatcher.UIThread.Post(() => RefreshWorkspace(assetsChanged: true));
+
+    private void RefreshWorkspace(bool assetsChanged)
+    {
+        var current = workspace?.Snapshot() ?? new TimelineDocument();
+        var editsChanged = !document.Clips.SequenceEqual(current.Clips);
+        document = current;
+        var transfer = workspace?.TransferStatus;
+        transferMessage.Text = transfer;
+        transferMessage.IsVisible = !string.IsNullOrEmpty(transfer);
+        if (editsChanged || assetsChanged)
         {
-            document = TimelineDocument.Load(TimelinePath);
-            available = true;
-            _ = LoadPreviewsAsync(document.Clips.Select(clip => clip.Asset).DistinctBy(asset => asset.FileName).ToArray(), workspace.Token);
+            if (position > document.DurationMs) Seek(document.DurationMs);
+            if (workspace is { } source)
+            {
+                var additions = current.Clips.Select(clip => clip.Asset)
+                    .Where(asset => source.HasAsset(asset) && requestedPreviews.Add(asset.FileName)).ToArray();
+                if (additions.Length > 0) _ = LoadPreviewsAsync(source, additions, workspaceLifetime.Token);
+                // A downloaded source can arrive after the playhead has entered its clip.
+                if (activeVideo is { } v && v.Id == unavailableVideo && source.HasAsset(v.Asset)) activeVideo = null;
+                if (activeAudio is { } a && a.Id == unavailableAudio && source.HasAsset(a.Asset)) activeAudio = null;
+            }
+            RefreshTimeline();
+            RefreshPlayback(seek: editsChanged);
         }
-        catch (Exception error) { SetMessage("Could not load timeline. " + error.Message); }
-        RefreshTimeline();
-        RefreshPlayback(seek: true);
     }
 
     public void SetVisible(bool value)
@@ -156,14 +176,10 @@ internal sealed class TimelineEditor : IDisposable
         else RefreshPlayback(seek: true);
     }
 
-    private string TimelinePath => Path.Combine(directory, "timeline.json");
-    private string AssetPath(MediaAsset asset) => Path.Combine(directory, "media", asset.FileName);
-
     private async void PickFiles(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (TopLevel.GetTopLevel(add)?.StorageProvider is not { CanOpen: true } picker) return;
-        var cancellation = workspace.Token;
-        var workspaceDirectory = directory;
+        if (workspace is not { } target || TopLevel.GetTopLevel(add)?.StorageProvider is not { CanOpen: true } picker) return;
+        var cancellation = workspaceLifetime.Token;
         loading = true;
         RefreshControls();
         string? failure = null;
@@ -185,7 +201,12 @@ internal sealed class TimelineEditor : IDisposable
                     try
                     {
                         await using var input = await file.OpenReadAsync();
-                        await ImportAsync(input, file.Name, workspaceDirectory, cancellation);
+                        var clip = await target.ImportAsync(input, file.Name, backend.ProbeAsync, cancellation);
+                        cancellation.ThrowIfCancellationRequested();
+                        selected = clip.Id;
+                        Pause();
+                        RefreshWorkspace(assetsChanged: true);
+                        Seek(clip.StartMs);
                     }
                     catch (Exception error) when (!cancellation.IsCancellationRequested)
                     {
@@ -207,34 +228,7 @@ internal sealed class TimelineEditor : IDisposable
         }
     }
 
-    private async Task ImportAsync(Stream input, string name, string workspaceDirectory, CancellationToken cancellation)
-    {
-        var media = Path.Combine(workspaceDirectory, "media");
-        Directory.CreateDirectory(media);
-        var extension = Path.GetExtension(name);
-        if (extension.Length > 10 || extension.Skip(1).Any(ch => !char.IsAsciiLetterOrDigit(ch))) extension = "";
-        var file = Guid.NewGuid().ToString("N") + extension;
-        var path = Path.Combine(media, file);
-        var saved = false;
-        try
-        {
-            await using (var output = File.Create(path)) await input.CopyToAsync(output, cancellation);
-            var info = await backend.ProbeAsync(path, cancellation);
-            cancellation.ThrowIfCancellationRequested();
-            var asset = new MediaAsset(file, name, info.Kind, info.DurationMs, info.HasAudio);
-            var next = document.Copy();
-            var clip = next.Append(asset);
-            Save(next);
-            saved = true;
-            selected = clip.Id;
-            Pause();
-            Seek(clip.StartMs);
-            await LoadPreviewsAsync([asset], cancellation);
-        }
-        finally { if (!saved) File.Delete(path); }
-    }
-
-    private async Task LoadPreviewsAsync(IReadOnlyList<MediaAsset> assets, CancellationToken workspaceToken)
+    private async Task LoadPreviewsAsync(WorkspaceTimeline source, IReadOnlyList<MediaAsset> assets, CancellationToken workspaceToken)
     {
         foreach (var asset in assets)
         {
@@ -242,7 +236,7 @@ internal sealed class TimelineEditor : IDisposable
             timeout.CancelAfter(TimeSpan.FromMinutes(3));
             try
             {
-                var preview = await backend.AnalyzeAsync(AssetPath(asset), asset, timeout.Token);
+                var preview = await backend.AnalyzeAsync(source.AssetPath(asset), asset, timeout.Token);
                 if (workspaceToken.IsCancellationRequested || !previews.TryAdd(asset.FileName, preview)) preview.Dispose();
                 if (workspaceToken.IsCancellationRequested) return;
                 surface.InvalidateVisual();
@@ -252,32 +246,27 @@ internal sealed class TimelineEditor : IDisposable
         }
     }
 
-    private void Change(Func<TimelineDocument, Guid, Guid?> apply)
+    private async Task ChangeAsync(Func<TimelineDocument, Guid, Guid?> apply)
     {
-        if (selected is not Guid id) return;
-        var next = document.Copy();
-        if (apply(next, id) is not Guid result)
-        {
-            SetMessage("Choose an open range on the same lane.");
-            return;
-        }
+        if (selected is not Guid id || workspace is not { } current) return;
+        var cancel = workspaceLifetime.Token;
         try
         {
-            Save(next);
+            var updated = await current.EditAsync(next => apply(next, id), cancel);
+            if (cancel.IsCancellationRequested) return;
+            if (updated is not Guid result)
+            {
+                SetMessage("Choose an open range on the same lane.");
+                return;
+            }
             SetMessage(null);
             selected = result;
             Pause();
-            ReleaseTransports();
+            RefreshWorkspace(assetsChanged: false);
             Seek(Math.Min(position, document.DurationMs));
         }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error) { SetMessage(error.Message); }
-    }
-
-    private void Save(TimelineDocument next)
-    {
-        next.Save(TimelinePath);
-        document = next;
-        RefreshTimeline();
     }
 
     private void TogglePlayback()
@@ -342,20 +331,23 @@ internal sealed class TimelineEditor : IDisposable
     {
         if (!visible) return;
         var time = position == document.DurationMs ? Math.Max(0, position - 1) : position;
-        UpdateTransport(video, ref activeVideo, document.At(MediaKind.Video, time), time, seek);
-        UpdateTransport(audio, ref activeAudio, document.At(MediaKind.Audio, time), time, seek);
-        var hasVideo = activeVideo is not null && File.Exists(AssetPath(activeVideo.Asset));
+        UpdateTransport(video, ref activeVideo, ref unavailableVideo, document.At(MediaKind.Video, time), time, seek);
+        UpdateTransport(audio, ref activeAudio, ref unavailableAudio, document.At(MediaKind.Audio, time), time, seek);
+        var hasVideo = activeVideo is not null && unavailableVideo is null;
         if (video.Surface is { } display) display.IsVisible = hasVideo;
         emptyPreview.IsVisible = !hasVideo;
-        if (!hasVideo) emptyPreview.Text = activeVideo is not null ? "Video file unavailable" :
+        if (!hasVideo) emptyPreview.Text = activeVideo is not null ? "Waiting for video file" :
             document.DurationMs == 0 ? "Import video or audio to begin" : "No video at the playhead";
     }
 
-    private void UpdateTransport(IMediaTransport transport, ref TimelineClip? current, TimelineClip? next, long time, bool seek)
+    private Guid? unavailableVideo;
+    private Guid? unavailableAudio;
+
+    private void UpdateTransport(IMediaTransport transport, ref TimelineClip? current, ref Guid? unavailable, TimelineClip? next, long time, bool seek)
     {
         if (current == next)
         {
-            if (seek && next is not null && File.Exists(AssetPath(next.Asset))) transport.Seek(next.SourceTime(time));
+            if (seek && next is not null && unavailable is null) transport.Seek(next.SourceTime(time));
             return;
         }
         // A split still references the same decoder while playback runs through contiguous source time.
@@ -363,9 +355,11 @@ internal sealed class TimelineEditor : IDisposable
             current.EndMs == next.StartMs && current.InMs + current.LengthMs == next.InMs;
         current = next;
         if (contiguous) return;
-        if (next is not null && File.Exists(AssetPath(next.Asset)))
-            transport.Open(AssetPath(next.Asset), next.SourceTime(time), clock.IsRunning);
+        unavailable = null;
+        if (next is not null && workspace is { } source && source.HasAsset(next.Asset))
+            transport.Open(source.AssetPath(next.Asset), next.SourceTime(time), clock.IsRunning);
         else transport.Clear();
+        if (next is not null && workspace?.HasAsset(next.Asset) != true) unavailable = next.Id;
     }
 
     public void StopPlayback() => Pause();
@@ -379,6 +373,7 @@ internal sealed class TimelineEditor : IDisposable
     private void ReleaseTransports()
     {
         activeVideo = activeAudio = null;
+        unavailableVideo = unavailableAudio = null;
         video.Clear();
         audio.Clear();
     }
@@ -403,7 +398,7 @@ internal sealed class TimelineEditor : IDisposable
         split.IsEnabled = trimStart.IsEnabled = trimEnd.IsEnabled = inside;
         move.IsEnabled = clip is not null && clip.StartMs != position;
         edit.IsEnabled = clip is not null;
-        add.IsEnabled = available && !loading;
+        add.IsEnabled = workspace is not null && !loading;
         play.IsEnabled = document.DurationMs > 0;
         play.Content = clock.IsRunning ? "Pause" : "Play";
         positionLabel.Text = $"{TimelineSurface.FormatTime(position)} / {TimelineSurface.FormatTime(document.DurationMs)}";
@@ -467,8 +462,10 @@ internal sealed class TimelineEditor : IDisposable
     public void Dispose()
     {
         timer.Stop();
-        workspace.Cancel();
-        workspace.Dispose();
+        if (workspace is not null) workspace.Changed -= OnWorkspaceChanged;
+        workspace = null;
+        workspaceLifetime.Cancel();
+        workspaceLifetime.Dispose();
         video.Dispose();
         audio.Dispose();
         foreach (var preview in previews.Values) preview.Dispose();

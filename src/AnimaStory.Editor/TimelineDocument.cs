@@ -5,7 +5,7 @@ namespace AnimaStory;
 
 public enum MediaKind { Video, Audio }
 
-public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, long DurationMs, bool HasAudio);
+public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, long DurationMs, bool HasAudio, string? Sha256 = null);
 
 public sealed record TimelineClip(Guid Id, MediaAsset Asset, long StartMs, long InMs, long LengthMs)
 {
@@ -17,7 +17,7 @@ public sealed record TimelineClip(Guid Id, MediaAsset Asset, long StartMs, long 
 public sealed class TimelineDocument
 {
     internal const long MaxTimeMs = 7 * 24 * 60 * 60 * 1000L;
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter<MediaKind>(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
@@ -34,6 +34,22 @@ public sealed class TimelineDocument
         var copy = new TimelineDocument();
         copy.clips.AddRange(clips);
         return copy;
+    }
+
+    internal static TimelineDocument Project(IEnumerable<TimelineClip> clips)
+    {
+        var result = new TimelineDocument();
+        foreach (var lane in clips.GroupBy(clip => clip.Asset.Kind))
+        {
+            long end = 0;
+            foreach (var clip in lane.OrderBy(clip => clip.StartMs).ThenBy(clip => clip.Id))
+            {
+                var placed = clip with { StartMs = Math.Max(end, clip.StartMs) };
+                result.clips.Add(placed);
+                end = placed.EndMs;
+            }
+        }
+        return result;
     }
 
     public TimelineClip Append(MediaAsset asset)
@@ -120,12 +136,14 @@ public sealed class TimelineDocument
     private bool Overlaps(TimelineClip candidate) => clips.Any(clip => clip.Id != candidate.Id &&
         clip.Asset.Kind == candidate.Asset.Kind && candidate.StartMs < clip.EndMs && clip.StartMs < candidate.EndMs);
 
-    private static bool IsValid(TimelineClip clip) => clip.Asset is { DurationMs: > 0 and <= MaxTimeMs } asset &&
+    internal static bool IsValid(MediaAsset? asset) => asset is { DurationMs: > 0 and <= MaxTimeMs } &&
         !string.IsNullOrWhiteSpace(asset.Name) && !string.IsNullOrWhiteSpace(asset.FileName) &&
         asset.FileName is not ("." or "..") && asset.FileName.IndexOfAny(['/', '\\', ':', '\0']) < 0 &&
-        Enum.IsDefined(asset.Kind) && clip.Id != Guid.Empty && clip.LengthMs > 0 &&
-        clip.StartMs >= 0 && clip.StartMs <= MaxTimeMs - clip.LengthMs && clip.InMs >= 0 &&
-        clip.InMs <= asset.DurationMs - clip.LengthMs;
+        (asset.Sha256 is null || MediaTransfer.IsHash(asset.Sha256)) && Enum.IsDefined(asset.Kind);
+
+    internal static bool IsValid(TimelineClip clip) => IsValid(clip.Asset) && clip.Id != Guid.Empty && clip.LengthMs > 0 &&
+        clip.StartMs >= 0 && clip.StartMs <= 1000 * MaxTimeMs - clip.LengthMs && clip.InMs >= 0 &&
+        clip.InMs <= clip.Asset.DurationMs - clip.LengthMs;
 
     private sealed record Snapshot(int Version, IReadOnlyList<TimelineClip> Clips);
 }

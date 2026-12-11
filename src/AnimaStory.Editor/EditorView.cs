@@ -277,7 +277,7 @@ public sealed class EditorView : UserControl
         script.Text = binding.Value;
         script.Document.UndoStack.ClearAll();
         rendering = false;
-        if (currentId != id) timeline.SetWorkspace(Path.Combine(WorkspaceRoot, id));
+        timeline.SetWorkspace(replica.Timeline);
         currentId = id;
         RememberWorkspace(id);
         RefreshDocument();
@@ -435,6 +435,7 @@ public sealed class EditorView : UserControl
         if (connection is { } closing)
         {
             connection = null;
+            if (!lifetime.IsCancellationRequested) timeline.SetWorkspace(null);
             closing.Shared.Crdt.Updated -= OnReplicaUpdated;
             if (closing.Shared.Sync is { } sync)
             {
