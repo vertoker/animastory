@@ -20,6 +20,7 @@ internal sealed class DesktopApp : EditorApp
         {
             var media = new DesktopMediaBackend();
             var view = new EditorView(media);
+            var automation = new DesktopEditorPipe(view);
             var window = new Window
             {
                 Title = "AnimaStory",
@@ -37,6 +38,7 @@ internal sealed class DesktopApp : EditorApp
                 args.Cancel = true;
                 if (closing) return;
                 closing = true;
+                await automation.DisposeAsync();
                 await view.CloseProjectAsync();
                 media.Dispose();
                 safeToClose = true;

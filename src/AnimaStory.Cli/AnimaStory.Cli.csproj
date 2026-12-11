@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <ProjectReference Include="../AnimaStory.Editor/AnimaStory.Editor.csproj" />
   </ItemGroup>
 </Project>

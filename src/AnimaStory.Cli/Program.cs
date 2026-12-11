@@ -14,10 +14,17 @@ const string Usage = """
     append PROJECT                     Append UTF-8 Markdown read from stdin.
     replace PROJECT EXACT_TEXT         Replace one exact match with UTF-8 stdin.
     link PROJECT EXACT_TEXT CLIP_NAME   Link one exact match to a clip name.
+    mcp                                Serve desktop editor tools over MCP stdio.
     help                               Print this usage.
 
     Set ANIMASTORY_URL and ANIMASTORY_TOKEN in the environment.
     """;
+
+if (args is ["mcp"])
+{
+    await DesktopMcp.RunAsync();
+    return 0;
+}
 
 if (args.Length == 0 || args is ["help" or "--help" or "-h"])
 {

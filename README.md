@@ -10,13 +10,13 @@ Install the .NET 10 SDK. On desktop, install FFmpeg and add `ffmpeg` and `ffprob
 dotnet run --project src/AnimaStory
 ```
 
-Use **Project → Open local** to open or create a workspace by its project ID. The editor remembers the last workspace. Type Markdown, select a word, enter a clip name and choose **Link selected text**. The local project stores the script and links, the timeline as UTF-8 `timeline.json`, and the imported source files separately.
+Use **Account → Profile → Open local** to open or create a workspace by its project ID. The editor remembers the last workspace. Type Markdown, select a word, enter a clip name and choose **Link selection**. The local project stores the script and links, the timeline as UTF-8 `timeline.json`, and the imported source files separately.
 
-Use **Import** in the editing area to add video or audio. On Android this is in **Edit**, below the preview. Tap a lane to select a clip, tap the ruler to set the playhead, and use **Clip actions** to split, trim, move, or remove it. Video and audio play together when they overlap.
+Use **Import** in **Video** to add media. Use **+ Track** to add video or audio tracks. In **Media**, select an asset and choose **Add to timeline** to place it at the playhead on a compatible track. **Clip actions** can move a clip to another track or split, trim or remove it. On Android, scroll the tracks below the preview. The previous and next clip buttons jump between clip starts. The uppermost active video fills the preview while audio from all active clips plays together. The editor reads existing version 1 timelines and saves version 2 with separate track definitions.
 
-For collaboration, start [AnimaStory Server](https://github.com/vertoker/animastory-server) and use **Project → Link server** with the same project ID on both devices, plus the server address and token. The active link reconnects after network outages. To link an offline workspace after restarting the app, use **Link server** again. The script, clip links and timeline synchronize first. Source files transfer in the background, resume after a disconnect, and are verified before playback. Imported files stay in the project library even when their last timeline clip is removed.
+For collaboration, start [AnimaStory Server](https://github.com/vertoker/animastory-server) and use **Account → Server → Link server** with the same project ID on both devices, plus the server address and token. The active link reconnects after network outages. To link an offline workspace after restarting the app, use **Link server** again. The script, clip links and timeline synchronize first. Source files transfer in the background, resume after a disconnect, and are verified before playback. Imported files stay in the project library even when their last timeline clip is removed. Use the same editor version across devices for multitrack editing.
 
-Open **Session** to see who is connected, their device, and the workspace area they are using. The panel also shows project history with author, device and time. It records script editing sessions, clip links, imports, and timeline actions. Offline entries become visible to other participants when the workspace reconnects. Set your display name in **Project**. Each instance still uses a shared server access token, and display names are local preferences.
+Open **Session → People** to see participants, their devices and connection status. **Session → History** shows project actions with author, device and time. It records script editing sessions, clip links, imports, and timeline actions. Offline entries become visible to other participants when the workspace reconnects. Set your display name in **Account → Profile**. Each instance uses a shared server access token, and display names are local preferences.
 
 The Android host lives in `src/AnimaStory.Android` and uses the .NET Android workload. Build a debug APK with `dotnet build src/AnimaStory.Android -c Debug`. For a test server forwarded from the local computer, use `adb reverse` and enter the resulting loopback URL in the app.
 
@@ -39,6 +39,22 @@ dotnet run --project src/AnimaStory.Cli -- link demo 'Opening shot' 'opening.png
 ```
 
 Publish the Windows CLI with `dotnet publish src/AnimaStory.Cli -c Release -r win-x64 --self-contained true`.
+
+## Desktop MCP
+
+Start the CLI with the `mcp` argument using an MCP client's stdio transport. Use an absolute path to the built CLI, and set `ANIMASTORY_EDITOR_EXE` to let `editor_open` launch the visible app on Windows. The CLI connects to the running editor over a local named pipe restricted to the current OS user.
+
+```json
+{
+  "command": "C:/AnimaStory/AnimaStory.Cli.exe",
+  "args": ["mcp"],
+  "env": {
+    "ANIMASTORY_EDITOR_EXE": "C:/AnimaStory/AnimaStory.exe"
+  }
+}
+```
+
+Call `editor_state` to inspect the open project. Use `editor_open` with a project ID to open a local workspace. Script tools edit Markdown and attach links. Timeline tools add tracks, import a local path, place or move clips, seek and control playback. Mutating tools take the active project ID, so a tool call for one project cannot edit another after a workspace switch.
 
 ## USB sync test
 
