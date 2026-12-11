@@ -28,3 +28,14 @@ The reference also informs the media library and later tools. Group project impo
 ## Desktop window follow-up
 
 After functional verification, refine the two supplied visual references into an original start screen and editor layout. Tune responsive pane proportions and minimum window dimensions, round the outer corners where the platform supports them, and integrate accessible minimize, maximize/restore, and close controls. Preserve the green theme and keep controls tied to actual features.
+
+## Mobile editing reference
+
+Use the [mobile editor reference](https://www.figma.com/design/XPmC0vl5P3lmhHOY2bY4Tx/Video-editor-app--Community-?node-id=0-1) for interaction patterns. Keep the existing AnimaStory navigation and green accent.
+
+- Keep Script, Media, and Edit at the top. In Edit, place a large video preview above a compact time ruler and a scrollable multitrack timeline.
+- Use thumbnails on picture clips and waveforms on audio clips. The playhead should stay visible while scrolling or trimming.
+- Show a short action row for the current selection. Use focused panels for crop and aspect ratio, speed, and text or color when those actions are supported. Show the effect on the preview and provide visible Apply and Cancel actions.
+- Carry the current clip, playhead and text selection between tabs. Keep touch targets readable and give each tool an English label or a clear accessible name.
+
+Test editing, playback and sync first. Refine panel proportions and visual details once those behaviors work on a physical phone.
