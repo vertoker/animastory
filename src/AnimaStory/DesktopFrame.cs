@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Chrome;
@@ -10,68 +9,73 @@ namespace AnimaStory;
 
 internal static class DesktopFrame
 {
-    private static readonly Geometry MaximizeIcon = Geometry.Parse("M 2,2 H 14 V 14 H 2 Z M 3,3 V 13 H 13 V 3 Z");
-    private static readonly Geometry RestoreIcon = Geometry.Parse("M 5,1 H 15 V 11 H 13 V 3 H 5 Z M 1,5 H 11 V 15 H 1 Z M 2,6 V 14 H 10 V 6 Z");
-
-    public static Control Build(Window window, Control editor)
+    public static Control Build(Window window, EditorView editor)
     {
+        // Keep the Windows-drawn caption buttons and their native system behavior.
         window.ExtendClientAreaToDecorationsHint = true;
-        window.WindowDecorations = WindowDecorations.BorderOnly;
-        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
-        {
-            window.Opened += (_, _) =>
-            {
-                if (window.TryGetPlatformHandle() is not { } native) return;
-                int round = 2;
-                _ = DwmSetWindowAttribute(native.Handle, 33, ref round, sizeof(int));
-            };
-        }
+        window.WindowDecorations = WindowDecorations.Full;
+        window.ExtendClientAreaTitleBarHeightHint = 37;
 
-        var title = new Border
+        MenuItem Item(string title, Action run)
         {
-            Background = Brushes.Transparent,
-            Padding = new Thickness(15, 0, 0, 0),
-            Child = new TextBlock { Text = "AnimaStory", FontWeight = FontWeight.SemiBold, FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center, Foreground = EditorTheme.Text }
-        };
-        WindowDecorationProperties.SetElementRole(title, WindowDecorationsElementRole.TitleBar);
-        var minimize = Caption("Minimize", Geometry.Parse("M 2,8 H 14 V 9 H 2 Z"));
-        var maximize = Caption("Maximize", MaximizeIcon);
-        var close = Caption("Close", Geometry.Parse("M 3,2 L 8,7 L 13,2 L 14,3 L 9,8 L 14,13 L 13,14 L 8,9 L 3,14 L 2,13 L 7,8 L 2,3 Z"));
-        minimize.Click += (_, _) => window.WindowState = WindowState.Minimized;
-        maximize.Click += (_, _) => window.WindowState = window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-        close.Click += (_, _) => window.Close();
-        window.PropertyChanged += (_, change) =>
+            var item = new MenuItem { Header = title };
+            item.Click += (_, _) => run();
+            return item;
+        }
+        var file = new MenuItem { Header = "File" };
+        file.Items.Add(Item("Projects", async () => await editor.DesktopShowProjectsAsync()));
+        file.Items.Add(Item("Open folder…", async () => await editor.DesktopOpenFolderAsync()));
+        var save = Item("Save to folder…", async () => await editor.DesktopSaveToFolderAsync());
+        file.Items.Add(save);
+        file.Items.Add(new Separator());
+        file.Items.Add(Item("Settings", editor.DesktopShowSettings));
+        file.Items.Add(Item("Exit", window.Close));
+        file.SubmenuOpened += (_, _) => save.IsEnabled = editor.DesktopHasProject;
+
+        var edit = new MenuItem { Header = "Edit" };
+        var undo = Item("Undo", editor.DesktopUndo);
+        var redo = Item("Redo", editor.DesktopRedo);
+        var selectAll = Item("Select all", editor.DesktopSelectAll);
+        edit.Items.Add(undo);
+        edit.Items.Add(redo);
+        edit.Items.Add(new Separator());
+        edit.Items.Add(selectAll);
+        edit.SubmenuOpened += (_, _) => undo.IsEnabled = redo.IsEnabled = selectAll.IsEnabled = editor.DesktopCanEditScript;
+
+        var view = new MenuItem { Header = "View" };
+        foreach (var section in new[] { "Media", "Script", "Video" })
+            view.Items.Add(Item(section, () => editor.DesktopShowSection(section)));
+        view.SubmenuOpened += (_, _) =>
         {
-            if (change.Property != Window.WindowStateProperty) return;
-            var stretched = window.WindowState == WindowState.Maximized;
-            ((PathIcon)maximize.Content!).Data = stretched ? RestoreIcon : MaximizeIcon;
-            var label = stretched ? "Restore window" : "Maximize";
-            Avalonia.Automation.AutomationProperties.SetName(maximize, label);
-            ToolTip.SetTip(maximize, label);
+            foreach (var item in view.Items.OfType<MenuItem>()) item.IsEnabled = editor.DesktopHasProject;
         };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { minimize, maximize, close } };
-        Grid.SetColumn(buttons, 1);
-        var header = new Grid { Background = EditorTheme.Canvas, ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Children = { title, buttons }, MinHeight = 37 };
+        var help = new MenuItem { Header = "Help" };
+        help.Items.Add(Item("About Animastery", async () =>
+        {
+            var dialog = new Window
+            {
+                Title = "About Animastery", Width = 340, Height = 170, CanResize = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = new StackPanel { Margin = new Thickness(22), Spacing = 10,
+                    Children = { EditorTheme.Title("Animastery", 20), EditorTheme.Label("Collaborative video and story editor") } }
+            };
+            await dialog.ShowDialog(window);
+        }));
+        var menu = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center,
+            ItemsSource = new[] { file, edit, view, help } };
+        WindowDecorationProperties.SetElementRole(menu, WindowDecorationsElementRole.User);
+        var drag = new Border { Background = Brushes.Transparent };
+        WindowDecorationProperties.SetElementRole(drag, WindowDecorationsElementRole.TitleBar);
+        var header = new Grid { Height = 37, Background = EditorTheme.Canvas,
+            ColumnDefinitions = new ColumnDefinitions("160,Auto,*,150") };
+        Grid.SetColumnSpan(drag, 4);
+        header.Children.Add(drag);
+        Grid.SetColumn(menu, 1);
+        header.Children.Add(menu);
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Background = EditorTheme.Canvas };
         Grid.SetRow(editor, 1);
         root.Children.Add(header);
         root.Children.Add(editor);
         return root;
     }
-
-    private static Button Caption(string title, Geometry glyph)
-    {
-        var button = new Button { Width = 44, Height = 37, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            Content = new PathIcon { Width = 13, Height = 13, Data = glyph } };
-        Avalonia.Automation.AutomationProperties.SetName(button, title);
-        ToolTip.SetTip(button, title);
-        WindowDecorationProperties.SetElementRole(button, WindowDecorationsElementRole.User);
-        return button;
-    }
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);
 }

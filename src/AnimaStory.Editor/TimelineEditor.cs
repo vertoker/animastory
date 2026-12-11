@@ -23,14 +23,14 @@ internal sealed class TimelineEditor : IDisposable
     private readonly ScrollViewer trackScroll;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly Stopwatch clock = new();
-    private static readonly Geometry PlayIcon = Geometry.Parse("M 5,2 L 14,8 L 5,14 Z");
-    private static readonly Geometry PauseIcon = Geometry.Parse("M 4,2 H 7 V 14 H 4 Z M 9,2 H 12 V 14 H 9 Z");
-    private static readonly Geometry StartIcon = Geometry.Parse("M 2,3 H 4 V 13 H 2 Z M 13,3 L 6,8 L 13,13 Z");
-    private static readonly Geometry NextIcon = Geometry.Parse("M 12,3 H 14 V 13 H 12 Z M 3,3 L 10,8 L 3,13 Z");
+    private static readonly Geometry PlayIcon = EditorIcons.Data(EditorIcon.Play);
+    private static readonly Geometry PauseIcon = EditorIcons.Data(EditorIcon.Pause);
+    private static readonly Geometry StartIcon = EditorIcons.Data(EditorIcon.Previous);
+    private static readonly Geometry NextIcon = EditorIcons.Data(EditorIcon.Next);
     private readonly Button previous = EditorTheme.Button("Previous clip");
     private readonly Button next = EditorTheme.Button("Next clip");
     private readonly Button play = EditorTheme.Button("Play", primary: true);
-    private readonly PathIcon playGlyph = new() { Data = PlayIcon, Width = 17, Height = 17 };
+    private readonly PathIcon playGlyph = EditorIcons.Create(EditorIcon.Play);
     private readonly Button add = EditorTheme.Button("Import");
     private readonly Button libraryImport = EditorTheme.Button("Import");
     private readonly Button insertAsset = EditorTheme.Button("Add to timeline", primary: true);
@@ -145,6 +145,11 @@ internal sealed class TimelineEditor : IDisposable
         SetGlyph(previous, StartIcon, "Previous clip");
         SetGlyph(next, NextIcon, "Next clip");
         play.Content = playGlyph;
+        foreach (var button in new[] { previous, play, next })
+        {
+            button.MinWidth = button.MinHeight = compact ? 44 : 38;
+            button.Padding = new Thickness(6);
+        }
         previous.Click += (_, _) => JumpToBoundary(forward: false);
         next.Click += (_, _) => JumpToBoundary(forward: true);
         Place(transport, previous, 1);
@@ -899,7 +904,7 @@ internal sealed class TimelineEditor : IDisposable
 
     private static void SetGlyph(Button button, Geometry data, string label)
     {
-        button.Content = new PathIcon { Width = 16, Height = 16, Data = data };
+        button.Content = new PathIcon { Width = 18, Height = 18, Data = data };
         Avalonia.Automation.AutomationProperties.SetName(button, label);
         ToolTip.SetTip(button, label);
     }
@@ -956,6 +961,7 @@ internal sealed class TimelineEditor : IDisposable
         workspaceLifetime.Dispose();
         ReleaseTransports();
         nativeVideo?.Transport.Dispose();
+        (backend as IDisposable)?.Dispose();
         foreach (var preview in previews.Values) preview.Dispose();
         previews.Clear();
     }

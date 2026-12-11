@@ -9,11 +9,11 @@ internal sealed class WorkspacePane : Grid
 {
     private readonly ContentControl body = new();
     private readonly TextBlock heading = EditorTheme.Title("", 18);
-    private readonly Button close = WorkspaceToolbar.DockButton("Close panel", WorkspaceToolbar.Glyph("M3,2 L8,7 L13,2 L14,3 L9,8 L14,13 L13,14 L8,9 L3,14 L2,13 L7,8 L2,3 Z"));
+    private readonly Button close = WorkspaceToolbar.DockButton("Close panel", EditorIcons.Create(EditorIcon.Close));
 
-    public WorkspacePane(bool compact)
+    public WorkspacePane(bool compact, bool inline = false)
     {
-        if (compact)
+        if (compact && !inline)
         {
             var scrim = new Border { Background = Brush.Parse("#80000000") };
             scrim.PointerPressed += (_, args) => { args.Handled = true; Closed?.Invoke(); };
@@ -34,7 +34,7 @@ internal sealed class WorkspacePane : Grid
         panel.BorderBrush = EditorTheme.Frame;
         panel.BorderThickness = compact ? new Thickness(1, 1, 1, 0) : new Thickness(1, 0, 0, 0);
         if (!compact) Width = 287;
-        else panel.MaxHeight = 485;
+        else if (!inline) panel.MaxHeight = 485;
         panel.VerticalAlignment = compact ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         Children.Add(panel);
         IsVisible = false;

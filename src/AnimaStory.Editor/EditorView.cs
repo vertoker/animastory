@@ -26,9 +26,6 @@ public sealed partial class EditorView : UserControl
     private readonly Button disconnect = EditorTheme.Button("Disconnect server");
     private readonly TextBox displayName = new() { MaxLength = 60 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
-    private readonly ComboBox mode = new() { ItemsSource = new[] { "Source", "Live Preview", "Reading" }, SelectedIndex = 1 };
-    private readonly TextBox clipName = new() { PlaceholderText = "Clip name", MaxLength = 200 };
-    private readonly Button attach = EditorTheme.Button("Link selection");
     private readonly ListBox clipList = new() { Background = Brushes.Transparent };
     private readonly CancellationTokenSource lifetime = new();
     private readonly MarkdownView markdown;
@@ -40,6 +37,7 @@ public sealed partial class EditorView : UserControl
     private string? currentId;
     private readonly WorkspaceToolbar toolbar;
     private readonly WorkspacePane pane;
+    private readonly WorkspacePane? compactInspector;
     private readonly Control accountPanel;
     private readonly DockPanel workspaceRoot;
     private readonly ProjectsView projects;
@@ -75,7 +73,7 @@ public sealed partial class EditorView : UserControl
         storageNotice.TextWrapping = TextWrapping.Wrap;
         var saveFolder = EditorTheme.Button("Save to folder");
         saveFolder.HorizontalAlignment = HorizontalAlignment.Left;
-        markdown = new MarkdownView(script.TextArea.TextView);
+        markdown = new MarkdownView(script, compact);
         var profile = new StackPanel
         {
             Margin = new Thickness(0, 13, 0, 3),
@@ -101,18 +99,7 @@ public sealed partial class EditorView : UserControl
         Avalonia.Automation.AutomationProperties.SetName(script, "Script");
         Avalonia.Automation.AutomationProperties.SetName(displayName, "Display name");
 
-        var editorPanel = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8 };
-        mode.HorizontalAlignment = HorizontalAlignment.Right;
-        editorPanel.Children.Add(mode);
-        var scriptSurface = EditorTheme.Card(script);
-        Grid.SetRow(scriptSurface, 1);
-        editorPanel.Children.Add(scriptSurface);
-        var linkBar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        Place(linkBar, clipName, 0);
-        Place(linkBar, attach, 1);
-        Grid.SetRow(linkBar, 2);
-        editorPanel.Children.Add(linkBar);
-        scriptPanel = editorPanel;
+        scriptPanel = BuildScriptPanel();
 
         var media = new Grid { RowDefinitions = new RowDefinitions("3*,2*"), RowSpacing = 10 };
         media.Children.Add(timeline.Library);
@@ -124,9 +111,14 @@ public sealed partial class EditorView : UserControl
         if (compact)
         {
             var edit = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 7 };
+            compactInspector = new WorkspacePane(compact: true, inline: true);
+            compactInspector.Closed += ClosePane;
+            edit.SizeChanged += (_, args) => compactInspector.MaxHeight = args.NewSize.Height * 0.53;
             edit.Children.Add(timeline.Preview);
             Grid.SetRow(timeline.Tracks, 1);
+            Grid.SetRow(compactInspector, 1);
             edit.Children.Add(timeline.Tracks);
+            edit.Children.Add(compactInspector);
             videoPanel = edit;
             body = workspaceContent;
         }
@@ -139,7 +131,6 @@ public sealed partial class EditorView : UserControl
                 RowSpacing = 6
             };
             desktop.ColumnDefinitions[0].MinWidth = 210;
-            desktop.ColumnDefinitions[0].MaxWidth = 530;
             workspaceDivider = new GridSplitter { ResizeDirection = GridResizeDirection.Columns,
                 ResizeBehavior = GridResizeBehavior.PreviousAndNext, Background = Brushes.Transparent,
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
@@ -163,9 +154,11 @@ public sealed partial class EditorView : UserControl
             Grid.SetColumn(pane, 1);
             workArea.SizeChanged += (_, args) => timeline.FitDesktopTimeline(args.NewSize.Height);
         }
-        workspaceRoot = new DockPanel { Children = { toolbar, workArea }, IsVisible = false };
+        InitializeSyncActivity();
+        workspaceRoot = new DockPanel { Children = { toolbar, syncActivity, workArea }, IsVisible = false };
         DockPanel.SetDock(toolbar, Dock.Bottom);
         Content = new Grid { Children = { workspaceRoot, projects } };
+        ApplyScriptDefaults();
         toolbar.SetAccount(actor.Name, null, "On this device", false, false);
         SelectWorkspace(WorkspaceSection.Media);
         toolbar.Selected += next => SelectWorkspace(next);
@@ -173,10 +166,13 @@ public sealed partial class EditorView : UserControl
         sessionPanel.Button.Click += (_, _) => TogglePane(sessionPanel.Button, "Session", sessionPanel.Content);
         toolbar.Inspector.Click += (_, _) => TogglePane(toolbar.Inspector, "Inspector", timeline.Inspector);
         toolbar.Projects.Click += async (_, _) => await ShowProjectsAsync();
+        toolbar.Settings.Click += (_, _) => ShowSettings();
         pane.Closed += ClosePane;
         KeyDown += (_, args) =>
         {
-            if (args.Key != Key.Escape || !pane.IsVisible) return;
+            if (args.Key == Key.Escape && settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
+            if (args.Key == Key.Escape && projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
+            if (args.Key != Key.Escape || panelButton is null) return;
             args.Handled = true;
             ClosePane();
         };
@@ -193,10 +189,7 @@ public sealed partial class EditorView : UserControl
         displayName.LostFocus += async (_, _) => await UpdateActorAsync();
         timeline.Activated += async () => await PublishActivityAsync("Timeline");
         script.GotFocus += async (_, _) => await PublishActivityAsync("Script");
-        attach.Click += Attach;
-        clipName.TextChanged += (_, _) => RefreshActions();
         clipList.SelectionChanged += JumpToClip;
-        mode.SelectionChanged += (_, _) => RefreshPreview();
         script.TextChanged += ScriptChanged;
         script.TextArea.SelectionChanged += (_, _) => TrackSelection();
         script.TextArea.Caret.PositionChanged += (_, _) =>
@@ -205,7 +198,7 @@ public sealed partial class EditorView : UserControl
             var line = script.TextArea.Caret.Line;
             if (markdown.ActiveLine == line) return;
             markdown.ActiveLine = line;
-            script.TextArea.TextView.Redraw();
+            markdown.Redraw();
         };
         DetachedFromVisualTree += OnClosed;
         Loaded += async (_, _) =>
@@ -226,6 +219,9 @@ public sealed partial class EditorView : UserControl
 
     private void SelectWorkspace(WorkspaceSection next)
     {
+        if (compactInspector?.IsVisible == true && next != WorkspaceSection.Video) ClosePane();
+        if (section == WorkspaceSection.Media && desktop is not null)
+            sidebarWidth = desktop.ColumnDefinitions[0].Width;
         section = next;
         toolbar.SetSection(next);
         workspaceContent.Content = next switch
@@ -238,9 +234,15 @@ public sealed partial class EditorView : UserControl
         {
             var showSide = next != WorkspaceSection.Video;
             var left = desktop.ColumnDefinitions[0];
-            if (left.Width.Value > 0) sidebarWidth = left.Width;
-            left.MinWidth = showSide ? 210 : 0;
-            left.Width = showSide ? sidebarWidth : new GridLength(0);
+            left.MinWidth = next == WorkspaceSection.Media ? 210 : 0;
+            left.MaxWidth = next == WorkspaceSection.Media ? 530 : double.PositiveInfinity;
+            left.Width = next switch
+            {
+                WorkspaceSection.Script => GridLength.Star,
+                WorkspaceSection.Media => sidebarWidth,
+                _ => new GridLength(0)
+            };
+            desktop.ColumnDefinitions[2].Width = GridLength.Star;
             desktop.ColumnDefinitions[1].Width = new GridLength(showSide ? 6 : 0);
             workspaceDivider.IsVisible = showSide;
             workspaceContent.IsVisible = showSide;
@@ -256,27 +258,40 @@ public sealed partial class EditorView : UserControl
         if (alreadyOpen) return;
         panelButton = origin;
         WorkspaceToolbar.SetActive(origin, true);
-        pane.Show(title, content);
+        if (compactInspector is not null && origin == toolbar.Inspector)
+        {
+            SelectWorkspace(WorkspaceSection.Video);
+            timeline.Tracks.IsVisible = false;
+            compactInspector.Show(title, content);
+        }
+        else pane.Show(title, content);
         UpdatePreviewVisibility();
     }
 
     private void ClosePane()
     {
-        if (!pane.IsVisible) return;
+        if (panelButton is null) return;
         pane.Dismiss();
+        if (compactInspector?.IsVisible == true)
+        {
+            compactInspector.Dismiss();
+            timeline.Tracks.IsVisible = true;
+        }
         if (panelButton is { } button) WorkspaceToolbar.SetActive(button, false);
         panelButton = null;
         UpdatePreviewVisibility();
     }
 
     private void UpdatePreviewVisibility() =>
-        timeline.SetVisible(workspaceRoot.IsVisible && (!compact || (section == WorkspaceSection.Video && !pane.IsVisible)));
+        timeline.SetVisible(workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && (!compact || (section == WorkspaceSection.Video && !pane.IsVisible)));
 
     private async void OnBackRequested(object? sender, RoutedEventArgs args)
     {
+        if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
+        if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
         if (!workspaceRoot.IsVisible) return;
         args.Handled = true;
-        if (pane.IsVisible) ClosePane();
+        if (panelButton is not null) ClosePane();
         else await ShowProjectsAsync();
     }
 
@@ -383,6 +398,7 @@ public sealed partial class EditorView : UserControl
             return;
         }
         connection = replica;
+        ObserveTransfers(replica.Timeline);
         folderLink = WorkspaceFolders.ReadLink(Path.Combine(WorkspaceRoot, id));
         storageNotice.Text = folderLink?.Label ?? "Stored on this device";
         if (replica.Timeline is not null) replica.Timeline.Changed += WorkspaceChanged;
@@ -444,8 +460,8 @@ public sealed partial class EditorView : UserControl
         WorkspaceChanged();
         Dispatcher.UIThread.Post(RefreshDocument);
     }
-    private void OnStatusChanged(BcrdtConnectionStatus _) => Dispatcher.UIThread.Post(RefreshStatus);
-    private void OnSynced() => Dispatcher.UIThread.Post(RefreshStatus);
+    private void OnStatusChanged(BcrdtConnectionStatus _) => Dispatcher.UIThread.Post(() => { RefreshStatus(); RefreshSyncActivity(); });
+    private void OnSynced() => Dispatcher.UIThread.Post(() => { RefreshStatus(); RefreshSyncActivity(); });
 
     private void RefreshDocument()
     {
@@ -519,8 +535,8 @@ public sealed partial class EditorView : UserControl
 
     private void RefreshPreview()
     {
-        markdown.Reading = mode.SelectedIndex == 2;
-        markdown.Preview = mode.SelectedIndex != 0;
+        markdown.Reading = scriptMode == ScriptMode.Reading;
+        markdown.Preview = scriptMode != ScriptMode.Source;
         script.IsReadOnly = binding is null || switching || markdown.Reading;
         markdown.Update(script.Text, clips);
         RefreshActions();
@@ -531,21 +547,6 @@ public sealed partial class EditorView : UserControl
         if (!rendering && binding is not null)
             binding.SetSelection(script.SelectionStart, script.SelectionStart + script.SelectionLength);
         RefreshActions();
-    }
-
-    private void RefreshActions() => attach.IsEnabled =
-        connection is not null && !switching && !markdown.Reading && script.SelectionLength > 0 &&
-        !string.IsNullOrWhiteSpace(clipName.Text);
-
-    private void Attach(object? sender, RoutedEventArgs args)
-    {
-        if (connection is null || binding is null || script.SelectionLength == 0) return;
-        var start = binding.ToDocumentIndex(script.SelectionStart);
-        var end = binding.ToDocumentIndex(script.SelectionStart + script.SelectionLength);
-        if (end <= start) return;
-        connection.Project.Attach(start, end - start, clipName.Text ?? "");
-        clipName.Clear();
-        RefreshDocument();
     }
 
     private void JumpToClip(object? sender, SelectionChangedEventArgs args)
@@ -595,6 +596,7 @@ public sealed partial class EditorView : UserControl
         if (connection is { } closing)
         {
             connection = null;
+            ObserveTransfers(null);
             if (closing.Timeline is not null) closing.Timeline.Changed -= WorkspaceChanged;
             sessionPanel.SetSession(null);
             if (!lifetime.IsCancellationRequested) timeline.SetWorkspace(null);

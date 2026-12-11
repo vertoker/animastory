@@ -23,7 +23,7 @@ internal sealed class DesktopApp : EditorApp
             var automation = new DesktopEditorPipe(view);
             var window = new Window
             {
-                Title = "AnimaStory",
+                Title = EditorApp.ProductName,
                 Width = 1240,
                 Height = 800,
                 MinWidth = 810,
@@ -40,7 +40,6 @@ internal sealed class DesktopApp : EditorApp
                 closing = true;
                 await automation.DisposeAsync();
                 await view.CloseProjectAsync();
-                media.Dispose();
                 safeToClose = true;
                 window.Close();
             };

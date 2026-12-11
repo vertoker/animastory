@@ -1,4 +1,6 @@
-# AnimaStory
+# Animastery
+
+See the [iteration checklist](docs/iteration-checklist.md) for recent editor changes and their verification.
 
 An open-source, script-first editor for storyboards and animatics. Edit Markdown in Source, Live Preview or Reading mode, link clips to script text, and build a local video and audio timeline.
 

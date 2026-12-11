@@ -18,7 +18,7 @@ public sealed class ProjectConnection : IAsyncDisposable
     private readonly FileStream? storageLock;
 
     private ProjectConnection(BcrdtCollaborationService service, BcrdtCollaborativeDocument shared, FileStream? storageLock,
-        WorkspaceTimeline? timeline, ProjectSession session)
+        WorkspaceTimeline? timeline, ProjectSession session, DocumentExchangeActivity exchangeActivity)
     {
         this.service = service;
         this.storageLock = storageLock;
@@ -26,12 +26,14 @@ public sealed class ProjectConnection : IAsyncDisposable
         Project = new StoryboardDocument(shared.Crdt, session);
         Timeline = timeline;
         Session = session;
+        ExchangeActivity = exchangeActivity;
     }
 
     public BcrdtCollaborativeDocument Shared { get; }
     public StoryboardDocument Project { get; }
     public WorkspaceTimeline? Timeline { get; }
     public ProjectSession Session { get; }
+    public DocumentExchangeActivity ExchangeActivity { get; }
 
     public static async Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null, string? workspaceDirectory = null)
     {
@@ -102,13 +104,15 @@ public sealed class ProjectConnection : IAsyncDisposable
             }
             store = new BcrdtFileSystemDocumentStore(directory);
         }
+        var exchangeActivity = new DocumentExchangeActivity();
+        if (transport is not null) transport = new ObservedDocumentTransportFactory(transport, exchangeActivity);
         var service = new BcrdtCollaborationService(new BcrdtCollaborationOptions(), transport, store);
         try
         {
             var shared = await service.OpenAsync(id, cancellationToken: cancellationToken);
             var session = await ProjectSession.OpenAsync(shared, cancellationToken);
             var timeline = directory is null ? null : await WorkspaceTimeline.OpenAsync(shared, directory, media, session, cancellationToken);
-            return new ProjectConnection(service, shared, storageLock, timeline, session);
+            return new ProjectConnection(service, shared, storageLock, timeline, session, exchangeActivity);
         }
         catch
         {

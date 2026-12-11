@@ -1,0 +1,80 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Bit.Bcrdt;
+
+namespace AnimaStory;
+
+public sealed partial class EditorView
+{
+    private readonly Button syncActivity = new()
+    {
+        Background = Brushes.Transparent, Foreground = EditorTheme.Muted,
+        Padding = new Thickness(12, 3), HorizontalContentAlignment = HorizontalAlignment.Left,
+        HorizontalAlignment = HorizontalAlignment.Stretch, IsVisible = false
+    };
+    private readonly StackPanel syncDetails = new() { Spacing = 8, MinWidth = 240, MaxWidth = 360 };
+    private WorkspaceTimeline? observedTransfers;
+    private DocumentExchangeActivity? observedExchange;
+
+    private void InitializeSyncActivity()
+    {
+        syncActivity.Flyout = new Flyout { Content = syncDetails };
+        DockPanel.SetDock(syncActivity, Dock.Bottom);
+    }
+
+    private void ObserveTransfers(WorkspaceTimeline? timeline)
+    {
+        if (observedTransfers is not null) observedTransfers.TransferActivityChanged -= OnTransferActivityChanged;
+        if (observedExchange is not null) observedExchange.Changed -= OnTransferActivityChanged;
+        observedTransfers = timeline;
+        observedExchange = connection?.ExchangeActivity;
+        if (timeline is not null) timeline.TransferActivityChanged += OnTransferActivityChanged;
+        if (observedExchange is not null) observedExchange.Changed += OnTransferActivityChanged;
+        RefreshSyncActivity();
+    }
+
+    private void OnTransferActivityChanged() => Dispatcher.UIThread.Post(RefreshSyncActivity);
+
+    private void RefreshSyncActivity()
+    {
+        var exchanging = connection?.Shared.ConnectionStatus == BcrdtConnectionStatus.Handshaking ||
+            observedExchange?.Uploading == true || observedExchange?.Downloading == true;
+        var media = observedTransfers?.ActiveTransfer;
+        syncActivity.IsVisible = exchanging || media is not null;
+        syncActivity.Content = (exchanging, media is not null) switch
+        {
+            (true, true) => "Syncing script and metadata · Media transfer",
+            (true, false) => "Syncing script and metadata…",
+            (false, true) => media!.Uploading ? "Uploading media…" : "Downloading media…",
+            _ => ""
+        };
+        syncDetails.Children.Clear();
+        syncDetails.Children.Add(EditorTheme.Title("Sync activity", 16));
+        if (exchanging)
+        {
+            syncDetails.Children.Add(EditorTheme.Title("Script and metadata", 13));
+            var detail = observedExchange switch
+            {
+                { Uploading: true, Downloading: true } => "Sending and receiving project state",
+                { Uploading: true } => "Sending project state",
+                { Downloading: true } => "Receiving project state",
+                _ => "Exchanging project state"
+            };
+            syncDetails.Children.Add(EditorTheme.Label(detail));
+        }
+        if (media is not null)
+        {
+            syncDetails.Children.Add(EditorTheme.Title(media.Uploading ? "Uploading media" : "Downloading media", 13));
+            var file = EditorTheme.Label(media.Name);
+            file.TextWrapping = TextWrapping.Wrap;
+            syncDetails.Children.Add(file);
+            var origin = new[] { media.AuthorName, media.AuthorDevice }.Where(value => !string.IsNullOrWhiteSpace(value));
+            var label = string.Join(" · ", origin);
+            syncDetails.Children.Add(EditorTheme.Label(label.Length == 0 ? "Source unknown" : "Source: " + label));
+        }
+        if (!syncActivity.IsVisible && syncActivity.Flyout is Flyout flyout) flyout.Hide();
+    }
+}

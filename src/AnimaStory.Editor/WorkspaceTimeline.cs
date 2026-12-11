@@ -3,6 +3,8 @@ using Bit.Bcrdt;
 
 namespace AnimaStory;
 
+public sealed record MediaTransferActivity(string Name, bool Uploading, string? AuthorName, string? AuthorDevice);
+
 public sealed class WorkspaceTimeline : IAsyncDisposable
 {
     private readonly BcrdtCollaborativeDocument shared;
@@ -22,6 +24,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     private readonly Task worker;
     private volatile string? transferStatus;
     private volatile TimelineState state;
+    private volatile MediaTransferActivity? activeTransfer;
 
     private WorkspaceTimeline(BcrdtCollaborativeDocument shared, string directory, MediaTransfer? transport, ProjectSession session)
     {
@@ -43,6 +46,8 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
 
     public event Action? Changed;
     public string? TransferStatus => transferStatus;
+    public MediaTransferActivity? ActiveTransfer => activeTransfer;
+    public event Action? TransferActivityChanged;
     public TimelineDocument Snapshot() => state.Timeline.Copy();
     public IReadOnlyList<MediaAsset> Assets() => state.Assets;
 
@@ -177,7 +182,8 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             var info = await probe(path, cancellation);
             var hash = await MediaTransfer.HashAsync(path, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            var asset = new MediaAsset(hash, name, info.Kind, info.DurationMs, info.HasAudio, hash);
+            var author = session.LocalActor;
+            var asset = new MediaAsset(hash, name, info.Kind, info.DurationMs, info.HasAudio, hash, author.Name, author.Device);
             var target = AssetPath(asset);
             if (!File.Exists(target))
             {
@@ -246,11 +252,16 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                     {
                         var wasAvailable = HasAsset(asset);
                         SetStatus(wasAvailable ? "Uploading media…" : "Downloading media…");
-                        if (await transport.ExchangeAsync(asset.Sha256!, AssetPath(asset), cancel))
+                        try
                         {
-                            published.Add(asset.Sha256!);
-                            if (!wasAvailable) Changed?.Invoke();
+                            if (await transport.ExchangeAsync(asset.Sha256!, AssetPath(asset), cancel,
+                                upload => SetActiveTransfer(new(asset.Name, upload, asset.AuthorName, asset.AuthorDevice))))
+                            {
+                                published.Add(asset.Sha256!);
+                                if (!wasAvailable) Changed?.Invoke();
+                            }
                         }
+                        finally { SetActiveTransfer(null); }
                     }
                     var waiting = pending.Count(asset => !HasAsset(asset));
                     SetStatus(waiting > 0 ? $"Waiting for {waiting} media file(s)" :
@@ -282,6 +293,12 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
         if (transferStatus == value) return;
         transferStatus = value;
         Changed?.Invoke();
+    }
+
+    private void SetActiveTransfer(MediaTransferActivity? value)
+    {
+        activeTransfer = value;
+        TransferActivityChanged?.Invoke();
     }
 
     private static string Key(Guid id) => id.ToString("N");

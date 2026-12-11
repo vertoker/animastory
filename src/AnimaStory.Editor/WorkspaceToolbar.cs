@@ -24,15 +24,10 @@ internal sealed class WorkspaceToolbar : Border
     {
         var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 4,
             HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Center };
-        string[] glyphs =
-        [
-            "M2,3 H14 V13 H2 Z M4,5 V11 H12 V5 Z M5,6 H7 V8 H5 Z M4,11 L8,7 L12,11 Z",
-            "M3,2 H13 V14 H3 Z M5,4 V12 H11 V4 Z M6,5 H10 V6 H6 Z M6,8 H10 V9 H6 Z",
-            "M2,3 H14 V10 H2 Z M4,5 V8 H12 V5 Z M2,12 H8 V14 H2 Z M9,12 H14 V14 H9 Z"
-        ];
+        EditorIcon[] glyphs = [EditorIcon.Media, EditorIcon.Script, EditorIcon.Video];
         navigation = Enum.GetValues<WorkspaceSection>().Select(section =>
         {
-            var tab = DockButton(section.ToString(), Glyph(glyphs[(int)section]), showLabel: true);
+            var tab = DockButton(section.ToString(), EditorIcons.Create(glyphs[(int)section]), showLabel: true);
             tab.MinWidth = compact ? 42 : 86;
             tab.HorizontalAlignment = HorizontalAlignment.Stretch;
             tab.Click += (_, _) => Selected?.Invoke(section);
@@ -44,12 +39,13 @@ internal sealed class WorkspaceToolbar : Border
         initials.HorizontalAlignment = HorizontalAlignment.Center;
         var avatar = new Grid { Width = 22, Height = 22, Children = { initials, signal } };
         Account = DockButton("Account", avatar);
-        Inspector = DockButton("Inspector", Glyph("M2,3 H14 V13 H2 Z M4,5 V11 H8 V5 Z M10,5 V11 H12 V5 Z"), !compact);
-        Projects = DockButton("Projects", Glyph("M2,4 H7 L8,6 H14 V13 H2 Z M4,8 V11 H12 V8 Z"), !compact);
+        Inspector = DockButton("Inspector", EditorIcons.Create(EditorIcon.Inspector), !compact);
+        Projects = DockButton("Projects", EditorIcons.Create(EditorIcon.Projects), !compact);
+        Settings = DockButton("Settings", EditorIcons.Create(EditorIcon.Settings), !compact);
         var right = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right, Children = { Inspector, session, Projects }
+            HorizontalAlignment = HorizontalAlignment.Right, Children = { Inspector, session, Projects, Settings }
         };
         var bar = new Grid { ColumnSpacing = compact ? 3 : 12, ColumnDefinitions = new ColumnDefinitions(compact ? "Auto,*,Auto" : "*,Auto,*"),
             Margin = compact ? new Thickness(5, 5) : new Thickness(12, 6) };
@@ -75,6 +71,7 @@ internal sealed class WorkspaceToolbar : Border
     public Button Account { get; }
     public Button Inspector { get; }
     public Button Projects { get; }
+    public Button Settings { get; }
     public event Action<WorkspaceSection>? Selected;
 
     public void SetSection(WorkspaceSection selected)
@@ -113,7 +110,7 @@ internal sealed class WorkspaceToolbar : Border
     {
         var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         initials.Text = parts.Length == 0 ? "A" : string.Concat(parts.Take(2).Select(part => StringInfo.GetNextTextElement(part))).ToUpperInvariant();
-        project.Text = projectName ?? "AnimaStory";
+        project.Text = projectName ?? EditorApp.ProductName;
         signal.Background = connected ? EditorTheme.Accent : reconnecting ? Brush.Parse("#F1C21B") : EditorTheme.Muted;
         ToolTip.SetTip(Account, $"{name} · {state}");
     }

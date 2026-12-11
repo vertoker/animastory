@@ -9,7 +9,7 @@ using LibVLCSharp.Shared;
 
 namespace AnimaStory;
 
-internal sealed class DesktopVideoSurface : Control
+internal sealed class VlcVideoSurface(int maxDimension) : Control
 {
     private static readonly byte[] Chroma = "RV32"u8.ToArray();
     private readonly List<GCHandle> decoderBuffers = [];
@@ -28,8 +28,7 @@ internal sealed class DesktopVideoSurface : Control
         ref uint pitches, ref uint lines)
     {
         if (width == 0 || height == 0) return 0;
-        const double maxDimension = 1280;
-        var scale = Math.Min(1, maxDimension / Math.Max(width, height));
+        var scale = Math.Min(1, (double)maxDimension / Math.Max(width, height));
         width = (uint)Math.Max(1, Math.Round(width * scale));
         height = (uint)Math.Max(1, Math.Round(height * scale));
         pitches = (width * 4 + 31) & ~31u;
@@ -124,7 +123,7 @@ internal sealed class DesktopVideoSurface : Control
     // LibVLC owns the aligned decoder plane. A separate staging buffer keeps UI rendering off its callback thread.
     private sealed class FrameBuffers : IDisposable
     {
-        private readonly DesktopVideoSurface view;
+        private readonly VlcVideoSurface view;
         private readonly PixelSize size;
         private readonly int stride;
         private readonly object gate = new();
@@ -132,7 +131,7 @@ internal sealed class DesktopVideoSurface : Control
         private IntPtr allocation;
         private bool posted;
 
-        public FrameBuffers(DesktopVideoSurface view, PixelSize size, int stride, int allocationHeight)
+        public FrameBuffers(VlcVideoSurface view, PixelSize size, int stride, int allocationHeight)
         {
             this.view = view;
             this.size = size;

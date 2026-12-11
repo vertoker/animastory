@@ -145,7 +145,7 @@ internal sealed class TimelineSurface : Control
         if (!point.Properties.IsLeftButtonPressed) return;
         pressed = point.Position;
         // The scrollbar and the clip lanes remain available for horizontal swipes.
-        if (pressed.Y >= RulerHeight || e.Pointer.Type == PointerType.Touch) return;
+        if (pressed.Y >= RulerHeight) return;
         rulerDrag = e.Pointer;
         e.Pointer.Capture(this);
         Pick(pressed);
@@ -154,7 +154,9 @@ internal sealed class TimelineSurface : Control
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        if (e.Pointer == rulerDrag) Pick(new Point(e.GetPosition(this).X, 0));
+        if (e.Pointer != rulerDrag) return;
+        Pick(new Point(e.GetPosition(this).X, 0));
+        e.Handled = true;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)

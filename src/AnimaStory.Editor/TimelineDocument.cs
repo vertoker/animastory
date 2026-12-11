@@ -5,7 +5,8 @@ namespace AnimaStory;
 
 public enum MediaKind { Video, Audio }
 
-public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, long DurationMs, bool HasAudio, string? Sha256 = null);
+public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, long DurationMs, bool HasAudio, string? Sha256 = null,
+    string? AuthorName = null, string? AuthorDevice = null);
 
 public sealed record TimelineTrack(Guid Id, MediaKind Kind, int Order);
 

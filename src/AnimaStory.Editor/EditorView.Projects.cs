@@ -44,6 +44,23 @@ public sealed partial class EditorView
         await OpenFromProjectsAsync(id, folder, link);
     }
 
+    internal async Task ShowProjectFolderAsync(string id)
+    {
+        ProjectConnection.ValidateProjectId(id);
+        var topLevel = host ?? throw new InvalidOperationException("The file manager is unavailable.");
+        var cache = Path.Combine(WorkspaceRoot, id);
+        var link = WorkspaceFolders.ReadLink(cache);
+        if (link is null && OperatingSystem.IsAndroid())
+            throw new InvalidOperationException("This project is stored in the app's private storage. Save it to a shared folder to view its files.");
+
+        using var folder = link is not null
+            ? await WorkspaceFolders.ResolveAsync(topLevel.StorageProvider, link)
+            : await topLevel.StorageProvider.TryGetFolderFromPathAsync(new Uri(Path.GetFullPath(cache)))
+                ?? throw new IOException("The project folder could not be found.");
+        if (!await topLevel.Launcher.LaunchFileAsync(folder))
+            throw new InvalidOperationException("The file manager could not open this project folder on this device.");
+    }
+
     internal async Task CreateProjectAsync(string id, IStorageFolder? parent)
     {
         ProjectConnection.ValidateProjectId(id);
@@ -102,28 +119,35 @@ public sealed partial class EditorView
     internal async Task OpenFromProjectsAsync(string id, IStorageFolder? restore = null, WorkspaceFolderLink? link = null)
     {
         ProjectConnection.ValidateProjectId(id);
+        if (id == currentId && connection is not null && restore is null)
+        {
+            CloseProjects();
+            return;
+        }
         projectId.Text = id;
         await OpenWorkspaceAsync(linkServer: false, restore, link);
         if (currentId != id || connection is null)
             throw new InvalidOperationException(status.Text ?? "Could not open the project.");
     }
 
-    private async Task ShowProjectsAsync()
+    private Task ShowProjectsAsync()
     {
-        if (switching) return;
-        switching = true;
-        string? message = null;
-        try { await ReleaseReplicaAsync(); }
-        catch (Exception error) { message = error.Message; }
-        finally
-        {
-            workspaceRoot.IsVisible = false;
-            ClosePane();
-            currentId = null;
-            projects.IsVisible = true;
-            projects.Refresh(message);
-            switching = false;
-        }
+        if (switching) return Task.CompletedTask;
+        workspaceRoot.IsVisible = false;
+        projects.IsVisible = true;
+        projects.Refresh();
+        UpdatePreviewVisibility();
+        return Task.CompletedTask;
+    }
+
+    internal bool HasOpenProject => connection is not null && currentId is not null;
+
+    internal void CloseProjects()
+    {
+        if (!HasOpenProject) return;
+        projects.IsVisible = false;
+        workspaceRoot.IsVisible = true;
+        UpdatePreviewVisibility();
     }
 
     private void WorkspaceChanged() => Interlocked.Exchange(ref folderChanged, 1);

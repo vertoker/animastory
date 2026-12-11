@@ -4,15 +4,17 @@
     <TargetFramework>net10.0-android</TargetFramework>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
     <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
+    <RuntimeIdentifiers>$(RuntimeIdentifier)</RuntimeIdentifiers>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <ApplicationId>net.vertoker.animastory</ApplicationId>
-    <ApplicationTitle>AnimaStory</ApplicationTitle>
+    <ApplicationTitle>Animastery</ApplicationTitle>
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="VideoLAN.LibVLC.Android" Version="3.6.5" />
     <PackageReference Include="Avalonia.Android" Version="12.2.1" />
     <ProjectReference Include="../AnimaStory.Editor/AnimaStory.Editor.csproj" />
   </ItemGroup>

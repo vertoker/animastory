@@ -10,6 +10,8 @@ namespace AnimaStory;
 
 public class EditorApp : Application
 {
+    public const string ProductName = "Animastery";
+
     public static AppBuilder UseEditorFonts(AppBuilder builder) =>
         builder.WithInterFont().With(new FontManagerOptions { DefaultFamilyName = "fonts:Inter#Inter" });
 

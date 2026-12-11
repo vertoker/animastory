@@ -22,7 +22,7 @@ internal sealed class MediaTransfer(Uri origin, string project, string token)
     }
 
     // Returns false while the other device is still publishing the source.
-    public async Task<bool> ExchangeAsync(string hash, string path, CancellationToken cancel)
+    public async Task<bool> ExchangeAsync(string hash, string path, CancellationToken cancel, Action<bool>? transferring = null)
     {
         using var head = Request(HttpMethod.Head, hash);
         using var response = await Http.SendAsync(head, cancel);
@@ -30,10 +30,11 @@ internal sealed class MediaTransfer(Uri origin, string project, string token)
         var complete = IsComplete(response);
         if (File.Exists(path))
         {
-            if (!complete) await UploadAsync(hash, path, ReadOffset(response), cancel);
+            if (!complete) { transferring?.Invoke(true); await UploadAsync(hash, path, ReadOffset(response), cancel); }
             return true;
         }
         if (!complete) return false;
+        transferring?.Invoke(false);
         await DownloadAsync(hash, path, ReadOffset(response), cancel);
         return true;
     }

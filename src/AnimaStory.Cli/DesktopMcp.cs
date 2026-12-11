@@ -17,7 +17,7 @@ internal static class DesktopMcp
         var host = Host.CreateEmptyApplicationBuilder(settings: null);
         host.Services.AddMcpServer(options =>
         {
-            options.ServerInfo = new() { Name = "AnimaStory Desktop", Version = "1.0.0" };
+            options.ServerInfo = new() { Name = EditorApp.ProductName + " Desktop", Version = "1.0.0" };
         }).WithStdioServerTransport().WithTools<DesktopMcpTools>();
         await host.Build().RunAsync();
     }

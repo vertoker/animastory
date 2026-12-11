@@ -1,4 +1,4 @@
-# AnimaStory collaborative prototype
+# Animastery collaborative prototype
 
 ## Goal
 
