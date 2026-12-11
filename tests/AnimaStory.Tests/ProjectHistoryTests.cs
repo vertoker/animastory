@@ -28,6 +28,15 @@ public sealed class ProjectHistoryTests
                 b.ApplyUpdate(fromA);
                 Assert.Equal(first.Session.Actions.ToArray(), second.Session.Actions.ToArray());
                 Assert.Equal(3, second.Session.Actions.Count);
+                var append = first.Session.Actions.Single(entry => entry.Action == "Appended to script");
+                var link = first.Session.Actions.Single(entry => entry.Action == "Linked clip to script");
+                var placed = first.Session.Actions.Single(entry => entry.Action == "Placed clip");
+                Assert.Equal(append.Id.ToString("N"), link.ParentIds);
+                Assert.Equal("", placed.ParentIds);
+                second.Project.Append("Joined edits");
+                var merge = second.Session.Actions.First(entry => entry.Id != append.Id && entry.Id != link.Id && entry.Id != placed.Id);
+                Assert.Equal(new[] { link.Id.ToString("N"), placed.Id.ToString("N") }.Order(),
+                    merge.ParentIds!.Split(',').Order());
             }
             await using var reopened = await ProjectConnection.OpenLocalAsync("history", secondDirectory);
             Assert.Equal(new[] { "one", "two" }, reopened.Session.KnownParticipants.Select(person => person.Id).Order());

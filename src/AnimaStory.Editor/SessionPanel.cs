@@ -5,6 +5,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.Styling;
 
 namespace AnimaStory;
 
@@ -18,15 +19,20 @@ internal sealed class SessionPanel
     private readonly TextBlock overview = EditorTheme.Label("");
     private ProjectSession? session;
     private IReadOnlyList<ParticipantRow> displayed = [];
+    private IReadOnlyList<ProjectAction>? displayedActions;
 
     public SessionPanel(bool compact)
     {
         history = new ListBox
         {
             Background = Brushes.Transparent,
-            MaxHeight = compact ? 286 : 380,
-            ItemTemplate = new FuncDataTemplate<ProjectAction>((entry, _) => entry is null ? null : BuildAction(entry))
+            ItemTemplate = new FuncDataTemplate<HistoryGraph.Row>((entry, _) => entry is null ? null : BuildAction(entry))
         };
+        history.Styles.Add(new Style(selector => selector.OfType<ListBoxItem>())
+        {
+            Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(0)),
+                new Setter(ListBoxItem.MinHeightProperty, 0d) }
+        });
         ScrollViewer.SetHorizontalScrollBarVisibility(history, ScrollBarVisibility.Disabled);
         var presence = new StackPanel
         {
@@ -38,16 +44,17 @@ internal sealed class SessionPanel
                 people
             }
         };
-        var activity = new StackPanel
+        var activity = new Grid
         {
-            Margin = new Thickness(0, 13, 0, 3),
-            Spacing = 6,
+            Margin = new Thickness(0, 8, 0, 0),
+            RowDefinitions = new RowDefinitions("Auto,*"),
             Children =
             {
                 emptyHistory,
                 history
             }
         };
+        Grid.SetRow(history, 1);
         Content = EditorTheme.DialogTabs(("People", EditorTheme.DialogScroll(presence)), ("History", activity));
         var icon = new PathIcon { Width = 18, Height = 18, Data = Geometry.Parse("M 6,3 A 3,3 0 1 1 6,9 A 3,3 0 0 1 6,3 Z M 13,4 A 2.5,2.5 0 1 1 13,9 A 2.5,2.5 0 0 1 13,4 Z M 0,16 V 14 C 0,11 3,10 6,10 C 9,10 12,11 12,14 V 16 Z M 13,16 V 14 C 13,12.5 12.5,11.3 11.6,10.5 C 14.5,10.2 18,11.4 18,14 V 16 Z") };
         count.Foreground = EditorTheme.OnAccent;
@@ -55,7 +62,7 @@ internal sealed class SessionPanel
         countBadge = new Border { Background = EditorTheme.Accent, Width = 15, Height = 15, CornerRadius = new CornerRadius(8),
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, -3, -3, 0), Child = count };
-        Button = EditorTheme.Circle("Session", new Grid { Width = 28, Height = 28, Children = { icon, countBadge } });
+        Button = WorkspaceToolbar.DockButton("Session", new Grid { Width = 24, Height = 24, Children = { icon, countBadge } }, !compact);
         SetSession(null);
     }
 
@@ -84,7 +91,7 @@ internal sealed class SessionPanel
         overview.Text = rows.Length == 0 ? "Participants" : $"Participants · {active.Count} connected";
         countBadge.IsVisible = active.Count > 0;
         count.Text = active.Count > 9 ? "9+" : active.Count.ToString();
-        Avalonia.Automation.AutomationProperties.SetHelpText(Button, $"{active.Count} connected");
+        ToolTip.SetTip(Button, $"{active.Count} connected");
         if (force || !displayed.SequenceEqual(rows))
         {
             displayed = rows;
@@ -108,22 +115,32 @@ internal sealed class SessionPanel
             }
         }
         var entries = session?.Actions;
-        if (!ReferenceEquals(entries, history.ItemsSource)) history.ItemsSource = entries;
+        if (!ReferenceEquals(entries, displayedActions))
+        {
+            displayedActions = entries;
+            history.ItemsSource = entries is null ? null : HistoryGraph.Build(entries);
+        }
         emptyHistory.IsVisible = entries is not { Count: > 0 };
         history.IsVisible = !emptyHistory.IsVisible;
     }
 
     private sealed record ParticipantRow(string Name, string Device, string? Activity, bool Connected, bool IsLocal);
 
-    private static Control BuildAction(ProjectAction entry)
+    private static Control BuildAction(HistoryGraph.Row row)
     {
-        var title = EditorTheme.Title(entry.Action, 13);
-        var detail = EditorTheme.Label(entry.Detail ?? "", 12);
-        detail.TextWrapping = TextWrapping.Wrap;
-        detail.IsVisible = entry.Detail is not null;
+        var entry = row.Action;
+        var title = EditorTheme.Title(entry.Action, 12);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
         var who = entry.Actor.Name == entry.Actor.Device ? entry.Actor.Name : $"{entry.Actor.Name} · {entry.Actor.Device}";
-        var when = EditorTheme.Label($"{who} · {entry.Time.ToLocalTime():g}", 11);
-        when.TextWrapping = TextWrapping.Wrap;
-        return new StackPanel { Spacing = 3, Margin = new Thickness(0, 4), Children = { title, detail, when } };
+        var author = EditorTheme.Label(who, 10);
+        author.TextTrimming = TextTrimming.CharacterEllipsis;
+        var when = EditorTheme.Label(entry.Time.ToLocalTime().ToString("HH:mm"), 10);
+        var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, author } };
+        var grid = new Grid { Height = 34, ColumnSpacing = 6, ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            Children = { new HistoryGraphCell(row), copy, when } };
+        Grid.SetColumn(copy, 1);
+        Grid.SetColumn(when, 2);
+        ToolTip.SetTip(grid, $"{entry.Action}\n{entry.Detail}\n{who} · {entry.Time.ToLocalTime():g}");
+        return grid;
     }
 }

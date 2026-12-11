@@ -12,7 +12,7 @@ public sealed record ProjectActor(string Id, string Name, string Device)
         Environment.GetEnvironmentVariable("ANIMASTORY_EDITOR_NAME") ?? PlatformName, PlatformName);
 }
 
-public sealed record ProjectAction(Guid Id, DateTimeOffset Time, ProjectActor Actor, string Action, string? Detail)
+public sealed record ProjectAction(Guid Id, DateTimeOffset Time, ProjectActor Actor, string Action, string? Detail, string? ParentIds = null)
 {
     public override string ToString() => $"{Action} · {Actor.Name}";
 }
@@ -28,6 +28,7 @@ public sealed class ProjectSession : IAsyncDisposable
     private readonly IDisposable rosterObserver;
     private readonly Dictionary<string, ProjectAction> actionIndex = new(StringComparer.Ordinal);
     private volatile ProjectAction[] actions;
+    private string headIds;
     private volatile ProjectParticipant[] participants = [];
     private volatile ProjectActor[] knownParticipants = [];
     private volatile ProjectActor actor = ProjectActor.Default;
@@ -40,10 +41,12 @@ public sealed class ProjectSession : IAsyncDisposable
         roster = document.Crdt.GetMap("participant-roster-v1");
         foreach (var (key, value) in history) UpdateAction(key, value);
         actions = OrderedActions();
+        headIds = HistoryGraph.Heads(actions);
         historyObserver = history.Observe((change, _) =>
         {
             foreach (var key in change.Keys.Keys) UpdateAction(key, history.Get(key));
             actions = OrderedActions();
+            headIds = HistoryGraph.Heads(actions);
             ReadRoster();
         });
         rosterObserver = roster.Observe((_, _) => ReadRoster());
@@ -83,7 +86,7 @@ public sealed class ProjectSession : IAsyncDisposable
     // Called with the document on its owning context or inside the sync provider's gate.
     internal void Record(string action, string? detail = null)
     {
-        var entry = new ProjectAction(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, action, Limit(detail, 180));
+        var entry = new ProjectAction(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, action, Limit(detail, 180), headIds);
         history.Set(entry.Id.ToString("N"), JsonSerializer.Serialize(entry, Json));
     }
 
