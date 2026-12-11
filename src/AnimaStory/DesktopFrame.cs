@@ -32,7 +32,7 @@ internal static class DesktopFrame
             Background = Brushes.Transparent,
             Padding = new Thickness(15, 0, 0, 0),
             Child = new TextBlock { Text = "AnimaStory", FontWeight = FontWeight.SemiBold, FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#DCEAE2") }
+                VerticalAlignment = VerticalAlignment.Center, Foreground = EditorTheme.Text }
         };
         WindowDecorationProperties.SetElementRole(title, WindowDecorationsElementRole.TitleBar);
         var minimize = Caption("Minimize", Geometry.Parse("M 2,8 H 14 V 9 H 2 Z"));
@@ -52,9 +52,9 @@ internal static class DesktopFrame
         };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { minimize, maximize, close } };
         Grid.SetColumn(buttons, 1);
-        var header = new Grid { Background = Brush.Parse("#111814"), ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+        var header = new Grid { Background = EditorTheme.Canvas, ColumnDefinitions = new ColumnDefinitions("*,Auto"),
             Children = { title, buttons }, MinHeight = 37 };
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Background = Brush.Parse("#111814") };
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Background = EditorTheme.Canvas };
         Grid.SetRow(editor, 1);
         root.Children.Add(header);
         root.Children.Add(editor);

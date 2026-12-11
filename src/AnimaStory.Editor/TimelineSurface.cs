@@ -12,16 +12,13 @@ internal sealed class TimelineSurface : Control
     private const int VideoHeight = 63;
     private const int AudioHeight = 49;
     internal const int TotalHeight = RulerHeight + VideoHeight + AudioHeight;
-    private static readonly IBrush Background = Brush.Parse("#121A16");
-    private static readonly IBrush Video = Brush.Parse("#28543E");
-    private static readonly IBrush Audio = Brush.Parse("#254945");
-    private static readonly IBrush Accent = Brush.Parse("#73E2A4");
-    private static readonly IBrush Labels = Brush.Parse("#B3C9BB");
-    private static readonly IBrush ClipLabelBackground = Brush.Parse("#C013211B");
-    private static readonly Pen GridLine = new(Brush.Parse("#344940"));
-    private static readonly Pen Wave = new(Brush.Parse("#AAEAC5"));
-    private static readonly Pen Playhead = new(Accent, 2);
-    private static readonly Pen Selected = new(Accent, 2);
+    private static readonly IBrush Video = Brush.Parse("#2E424D");
+    private static readonly IBrush Audio = Brush.Parse("#2B413B");
+    private static readonly IBrush ClipLabelBackground = Brush.Parse("#D90A0D0F");
+    private static readonly Pen GridLine = new(Brush.Parse("#424F58"));
+    private static readonly Pen Wave = new(Brush.Parse("#A9D7BB"));
+    private static readonly Pen Playhead = new(EditorTheme.Accent, 2);
+    private static readonly Pen Selected = new(EditorTheme.Accent, 2);
     private static readonly long[] RulerSteps = [250, 500, 1000, 2000, 5000, 10000, 30000, 60000, 300000, 900000, 3600000, 86400000];
 
     private Point pressed;
@@ -40,7 +37,7 @@ internal sealed class TimelineSurface : Control
         var left = Math.Max(0, ViewStart);
         var right = Math.Min(Bounds.Width, left + (ViewWidth > 0 ? ViewWidth : Bounds.Width));
         if (right <= left) return;
-        context.FillRectangle(Background, new Rect(left, 0, right - left, TotalHeight));
+        context.FillRectangle(EditorTheme.Lane, new Rect(left, 0, right - left, TotalHeight));
         context.DrawLine(GridLine, new Point(left, RulerHeight), new Point(right, RulerHeight));
         context.DrawLine(GridLine, new Point(left, RulerHeight + VideoHeight), new Point(right, RulerHeight + VideoHeight));
 
@@ -49,7 +46,7 @@ internal sealed class TimelineSurface : Control
         {
             var x = time * PixelsPerMs;
             context.DrawLine(GridLine, new Point(x, 21), new Point(x, RulerHeight));
-            DrawText(context, FormatTime(time, step < 1000), x + 5, 3, Labels);
+            DrawText(context, FormatTime(time, step < 1000), x + 5, 3, EditorTheme.Muted);
         }
 
         foreach (var clip in Document.Clips)
@@ -119,7 +116,7 @@ internal sealed class TimelineSurface : Control
         if (playhead >= left && playhead <= right)
         {
             context.DrawLine(Playhead, new Point(playhead, 0), new Point(playhead, TotalHeight));
-            context.FillRectangle(Accent, new Rect(Math.Max(0, playhead - 4), 0, 8, 4), 1);
+            context.FillRectangle(EditorTheme.Accent, new Rect(Math.Max(0, playhead - 4), 0, 8, 4), 1);
         }
     }
 

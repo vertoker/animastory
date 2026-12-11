@@ -16,39 +16,47 @@ public sealed record ProjectAction(Guid Id, DateTimeOffset Time, ProjectActor Ac
 {
     public override string ToString() => $"{Action} · {Actor.Name}";
 }
-public sealed record ProjectParticipant(ulong Id, string Name, string Device, string? Activity, bool IsLocal);
+public sealed record ProjectParticipant(ulong Id, string ProfileId, string Name, string Device, string? Activity, bool IsLocal);
 
 public sealed class ProjectSession : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly BcrdtCollaborativeDocument document;
     private readonly BcrdtMap history;
+    private readonly BcrdtMap roster;
     private readonly IDisposable historyObserver;
+    private readonly IDisposable rosterObserver;
     private readonly Dictionary<string, ProjectAction> actionIndex = new(StringComparer.Ordinal);
     private volatile ProjectAction[] actions;
     private volatile ProjectParticipant[] participants = [];
-    private ProjectActor actor = ProjectActor.Default;
+    private volatile ProjectActor[] knownParticipants = [];
+    private volatile ProjectActor actor = ProjectActor.Default;
     private string? activity;
 
     private ProjectSession(BcrdtCollaborativeDocument document)
     {
         this.document = document;
         history = document.Crdt.GetMap("action-history-v1");
+        roster = document.Crdt.GetMap("participant-roster-v1");
         foreach (var (key, value) in history) UpdateAction(key, value);
         actions = OrderedActions();
         historyObserver = history.Observe((change, _) =>
         {
             foreach (var key in change.Keys.Keys) UpdateAction(key, history.Get(key));
             actions = OrderedActions();
-            Changed?.Invoke();
+            ReadRoster();
         });
+        rosterObserver = roster.Observe((_, _) => ReadRoster());
         document.Presence.Changed += CaptureParticipants;
+        ReadRoster();
         CaptureParticipants();
     }
 
     public event Action? Changed;
     public IReadOnlyList<ProjectAction> Actions => actions;
     public IReadOnlyList<ProjectParticipant> Participants => participants;
+    public IReadOnlyList<ProjectActor> KnownParticipants => knownParticipants;
+    public ProjectActor LocalActor => actor;
 
     internal static ValueTask<ProjectSession> OpenAsync(BcrdtCollaborativeDocument document, CancellationToken cancel) =>
         InvokeAsync(document, () => new ProjectSession(document), cancel);
@@ -82,6 +90,8 @@ public sealed class ProjectSession : IAsyncDisposable
     private void PublishActor()
     {
         if (document.Sync is null) return;
+        var saved = JsonSerializer.Serialize(actor, Json);
+        if (roster.Get(actor.Id) as string != saved) roster.Set(actor.Id, saved);
         document.Presence.SetUser(new BcrdtCollaboratorInfo(actor.Id, actor.Name, BcrdtPresenceService.SuggestColor(actor.Id), null));
         document.Presence.SetCustomField("device", actor.Device);
         CaptureParticipants();
@@ -91,9 +101,29 @@ public sealed class ProjectSession : IAsyncDisposable
     {
         if (document.Sync is null) return;
         participants = document.Presence.Participants.Where(person => person.User is not null)
-            .Select(person => new ProjectParticipant(person.ClientId, Limit(person.User!.Name, 60) ?? "Collaborator",
+            .Select(person => new ProjectParticipant(person.ClientId, Limit(person.User!.Id, 80) ?? $"session-{person.ClientId}", Limit(person.User.Name, 60) ?? "Collaborator",
                 Limit(person.Custom?.GetValueOrDefault("device") as string, 40) ?? "Device", Limit(person.Activity, 60), person.IsLocal))
             .OrderByDescending(person => person.IsLocal).ThenBy(person => person.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        Changed?.Invoke();
+    }
+
+    private void ReadRoster()
+    {
+        var known = new Dictionary<string, ProjectActor>(StringComparer.Ordinal);
+        foreach (var (id, value) in roster)
+        {
+            if (value is not string { Length: <= 2048 } json) continue;
+            try
+            {
+                if (JsonSerializer.Deserialize<ProjectActor>(json, Json) is { } member && member.Id == id && Limit(id, 80) == id)
+                    known[id] = new ProjectActor(id, Limit(member.Name, 60) ?? "Collaborator", Limit(member.Device, 40) ?? "Device");
+            }
+            catch (JsonException) { }
+        }
+        foreach (var action in actions)
+            if (Limit(action.Actor.Id, 80) is { } id) known.TryAdd(id, action.Actor with { Id = id });
+        knownParticipants = known.Values.OrderBy(member => member.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(member => member.Id, StringComparer.Ordinal).ToArray();
         Changed?.Invoke();
     }
 
@@ -130,6 +160,7 @@ public sealed class ProjectSession : IAsyncDisposable
     {
         document.Presence.Changed -= CaptureParticipants;
         historyObserver.Dispose();
+        rosterObserver.Dispose();
         return true;
     }, CancellationToken.None);
 }

@@ -30,6 +30,7 @@ public sealed class ProjectHistoryTests
                 Assert.Equal(3, second.Session.Actions.Count);
             }
             await using var reopened = await ProjectConnection.OpenLocalAsync("history", secondDirectory);
+            Assert.Equal(new[] { "one", "two" }, reopened.Session.KnownParticipants.Select(person => person.Id).Order());
             Assert.Contains(reopened.Session.Actions, entry => entry is { Actor.Name: "Лена", Action: "Linked clip to script", Detail: "Кадр.png" });
             Assert.Contains(reopened.Session.Actions, entry => entry is { Actor.Name: "光", Action: "Placed clip", Detail: "音声.wav" });
         }

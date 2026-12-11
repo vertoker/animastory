@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -9,20 +10,22 @@ namespace AnimaStory;
 
 public class EditorApp : Application
 {
+    public static AppBuilder UseEditorFonts(AppBuilder builder) =>
+        builder.WithInterFont().With(new FontManagerOptions { DefaultFamilyName = "fonts:Inter#Inter" });
+
     public override void Initialize()
     {
         RequestedThemeVariant = ThemeVariant.Dark;
         var theme = new FluentTheme();
-        theme.Palettes.Add(ThemeVariant.Dark, new ColorPaletteResources { Accent = Color.Parse("#5BD894") });
+        theme.Palettes.Add(ThemeVariant.Dark, new ColorPaletteResources { Accent = EditorTheme.AccentColor });
         Styles.Add(theme);
-        Styles.Add(new Style(selector => selector.OfType<FlyoutPresenter>().Class("editor-popup"))
+        Styles.Add(new Style(selector => selector.OfType<TextBox>())
         {
-            Setters =
-            {
-                new Setter(FlyoutPresenter.BackgroundProperty, EditorTheme.Panel),
-                new Setter(FlyoutPresenter.BorderBrushProperty, EditorTheme.Frame),
-                new Setter(FlyoutPresenter.CornerRadiusProperty, new CornerRadius(12))
-            }
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(8)) }
+        });
+        Styles.Add(new Style(selector => selector.OfType<ComboBox>())
+        {
+            Setters = { new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(8)) }
         });
         Styles.Add(new StyleInclude(new Uri("avares://AnimaStory.Editor/"))
         {

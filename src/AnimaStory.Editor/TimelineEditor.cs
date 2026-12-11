@@ -76,7 +76,7 @@ internal sealed class TimelineEditor : IDisposable
             Seek(time);
         };
 
-        var viewport = new Grid { ClipToBounds = true, Background = Brush.Parse("#090E0C") };
+        var viewport = new Grid { ClipToBounds = true, Background = Brushes.Black };
         viewport.Children.Add(emptyPreview);
         if (video.Surface is { } display) viewport.Children.Add(display);
         var transport = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,*"), ColumnSpacing = 5,
@@ -92,11 +92,11 @@ internal sealed class TimelineEditor : IDisposable
         positionLabel.FontSize = compact ? 10 : 12;
         Place(transport, positionLabel, 3);
         var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 6, MinHeight = 112 };
-        preview.Children.Add(new Border { Background = EditorTheme.Canvas, CornerRadius = new CornerRadius(10),
+        preview.Children.Add(new Border { Background = Brushes.Black, CornerRadius = new CornerRadius(15),
             ClipToBounds = true, Child = viewport });
         Grid.SetRow(transport, 1);
         preview.Children.Add(transport);
-        Preview = EditorTheme.Card(preview, new Thickness(6));
+        Preview = EditorTheme.Card(preview, compact ? new Thickness(0) : new Thickness(8), radius: 16);
 
         var remove = new MenuItem { Header = "Remove clip" };
         edit.Flyout = new MenuFlyout { ItemsSource = new[] { split, trimStart, trimEnd, move, remove } };
@@ -135,7 +135,7 @@ internal sealed class TimelineEditor : IDisposable
         if (compact) tracksBody.Children.Add(tools);
         tracksBody.Children.Add(transferMessage);
         tracksBody.Children.Add(message);
-        Tracks = EditorTheme.Card(tracksBody, new Thickness(7));
+        Tracks = EditorTheme.Card(tracksBody, new Thickness(8), radius: 12);
 
         libraryList.ItemTemplate = new FuncDataTemplate<LibraryItem>((item, _) => item is null ? null : BuildLibraryItem(item));
         ScrollViewer.SetHorizontalScrollBarVisibility(libraryList, ScrollBarVisibility.Disabled);
@@ -271,6 +271,7 @@ internal sealed class TimelineEditor : IDisposable
         visible = value;
         if (!value)
         {
+            if (video.Surface is { } display) display.IsVisible = false;
             Pause();
             ReleaseTransports();
         }

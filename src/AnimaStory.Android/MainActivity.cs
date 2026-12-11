@@ -10,7 +10,11 @@ namespace AnimaStory.Mobile;
 
 [Application]
 public class AndroidHost(IntPtr handle, JniHandleOwnership ownership)
-    : AvaloniaAndroidApplication<AndroidEditorApp>(handle, ownership);
+    : AvaloniaAndroidApplication<AndroidEditorApp>(handle, ownership)
+{
+    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder) =>
+        EditorApp.UseEditorFonts(base.CustomizeAppBuilder(builder));
+}
 
 [Activity(Label = "AnimaStory", Theme = "@style/Theme.AppCompat.NoActionBar", MainLauncher = true, Exported = true, WindowSoftInputMode = SoftInput.AdjustResize,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]

@@ -5,21 +5,23 @@ using Avalonia.Media;
 
 namespace AnimaStory;
 
-internal static class EditorTheme
+public static class EditorTheme
 {
-    public static readonly IBrush Canvas = Brush.Parse("#101513");
-    public static readonly IBrush Panel = Brush.Parse("#18211D");
-    public static readonly IBrush Surface = Brush.Parse("#202C26");
-    public static readonly IBrush Frame = Brush.Parse("#304139");
-    public static readonly IBrush Muted = Brush.Parse("#A4B8AC");
-    public static readonly IBrush Accent = Brush.Parse("#86E7AE");
-    public static readonly IBrush OnAccent = Brush.Parse("#0F2B1D");
+    public static readonly IBrush Canvas = Brush.Parse("#0A0D0F");
+    public static readonly IBrush Panel = Brush.Parse("#181C1F");
+    public static readonly IBrush Lane = Brush.Parse("#1E2529");
+    public static readonly IBrush Surface = Brush.Parse("#21282D");
+    public static readonly IBrush Frame = Brush.Parse("#323C43");
+    public static readonly IBrush Text = Brush.Parse("#F5F5F5");
+    public static readonly IBrush Muted = Brush.Parse("#ABB6BD");
+    public static readonly Color AccentColor = Color.Parse("#7BDFA7");
+    public static readonly IBrush Accent = new SolidColorBrush(AccentColor);
+    public static readonly IBrush AccentSurface = Brush.Parse("#203229");
+    public static readonly IBrush OnAccent = Brush.Parse("#10261C");
 
     public static Border Card(Control content, Thickness padding = default, int radius = 12) => new()
     {
         Background = Panel,
-        BorderBrush = Frame,
-        BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(radius),
         Padding = padding,
         ClipToBounds = true,
@@ -39,6 +41,7 @@ internal static class EditorTheme
         Text = text,
         FontSize = size,
         FontWeight = FontWeight.SemiBold,
+        Foreground = Text,
         VerticalAlignment = VerticalAlignment.Center
     };
 
@@ -46,13 +49,29 @@ internal static class EditorTheme
     {
         Content = text,
         Background = primary ? Accent : Surface,
-        Foreground = primary ? OnAccent : Brushes.White,
+        Foreground = primary ? OnAccent : Text,
         FontWeight = primary ? FontWeight.SemiBold : FontWeight.Medium,
         MinHeight = 42,
         MinWidth = 40,
         Padding = new Thickness(11, 6),
         BorderThickness = new Thickness(0),
         CornerRadius = new CornerRadius(8),
-        HorizontalContentAlignment = HorizontalAlignment.Center
+        HorizontalContentAlignment = HorizontalAlignment.Center,
+        VerticalContentAlignment = VerticalAlignment.Center
     };
+
+    public static Button Circle(string name, Control content)
+    {
+        var result = Button(name);
+        result.Content = content;
+        result.Height = result.Width = 44;
+        result.MinWidth = result.MinHeight = 44;
+        result.Padding = new Thickness(0);
+        result.CornerRadius = new CornerRadius(22);
+        result.BorderBrush = Frame;
+        result.BorderThickness = new Thickness(1);
+        Avalonia.Automation.AutomationProperties.SetName(result, name);
+        ToolTip.SetTip(result, name);
+        return result;
+    }
 }

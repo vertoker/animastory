@@ -13,8 +13,11 @@ internal sealed class SessionPanel
     private readonly StackPanel people = new() { Spacing = 6 };
     private readonly ListBox history;
     private readonly TextBlock emptyHistory = EditorTheme.Label("No project actions yet");
+    private readonly TextBlock count = EditorTheme.Title("", 9);
+    private readonly Border countBadge;
+    private readonly TextBlock overview = EditorTheme.Label("");
     private ProjectSession? session;
-    private IReadOnlyList<ProjectParticipant> displayed = [];
+    private IReadOnlyList<ParticipantRow> displayed = [];
 
     public SessionPanel(bool compact)
     {
@@ -25,28 +28,31 @@ internal sealed class SessionPanel
             ItemTemplate = new FuncDataTemplate<ProjectAction>((entry, _) => entry is null ? null : BuildAction(entry))
         };
         ScrollViewer.SetHorizontalScrollBarVisibility(history, ScrollBarVisibility.Disabled);
-        var content = new StackPanel
+        Content = new StackPanel
         {
-            Width = compact ? 270 : 360,
-            Spacing = 9,
+            Spacing = 10,
             Children =
             {
-                EditorTheme.Title("Participants"),
-                new ScrollViewer { MaxHeight = 143, Content = people },
+                overview,
+                new ScrollViewer { MaxHeight = compact ? 133 : 169, Content = people },
                 new Separator { Margin = new Thickness(0, 3) },
                 EditorTheme.Title("Project history"),
                 emptyHistory,
                 history
             }
         };
-        Button = EditorTheme.Button("Session");
-        var flyout = new Flyout { Content = content, Placement = PlacementMode.BottomEdgeAlignedRight };
-        flyout.FlyoutPresenterClasses.Add("editor-popup");
-        Button.Flyout = flyout;
+        var icon = new PathIcon { Width = 18, Height = 18, Data = Geometry.Parse("M 6,3 A 3,3 0 1 1 6,9 A 3,3 0 0 1 6,3 Z M 13,4 A 2.5,2.5 0 1 1 13,9 A 2.5,2.5 0 0 1 13,4 Z M 0,16 V 14 C 0,11 3,10 6,10 C 9,10 12,11 12,14 V 16 Z M 13,16 V 14 C 13,12.5 12.5,11.3 11.6,10.5 C 14.5,10.2 18,11.4 18,14 V 16 Z") };
+        count.Foreground = EditorTheme.OnAccent;
+        count.HorizontalAlignment = HorizontalAlignment.Center;
+        countBadge = new Border { Background = EditorTheme.Accent, Width = 15, Height = 15, CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, -3, -3, 0), Child = count };
+        Button = EditorTheme.Circle("Session", new Grid { Width = 28, Height = 28, Children = { icon, countBadge } });
         SetSession(null);
     }
 
     public Button Button { get; }
+    public Control Content { get; }
 
     public void SetSession(ProjectSession? next)
     {
@@ -64,13 +70,19 @@ internal sealed class SessionPanel
     private void Refresh(bool force)
     {
         var active = IsConnected ? session?.Participants ?? [] : [];
-        Button.Content = active.Count > 0 ? $"Session · {active.Count}" : "Session";
-        if (force || !displayed.SequenceEqual(active))
+        var offline = (session?.KnownParticipants ?? []).Where(member => !active.Any(person => person.ProfileId == member.Id));
+        var rows = active.Select(person => new ParticipantRow(person.Name, person.Device, person.Activity, true, person.IsLocal))
+            .Concat(offline.Select(member => new ParticipantRow(member.Name, member.Device, null, false, member.Id == session?.LocalActor.Id))).ToArray();
+        overview.Text = rows.Length == 0 ? "Participants" : $"Participants · {active.Count} connected";
+        countBadge.IsVisible = active.Count > 0;
+        count.Text = active.Count > 9 ? "9+" : active.Count.ToString();
+        Avalonia.Automation.AutomationProperties.SetHelpText(Button, $"{active.Count} connected");
+        if (force || !displayed.SequenceEqual(rows))
         {
-            displayed = active;
+            displayed = rows;
             people.Children.Clear();
-            if (active.Count == 0) people.Children.Add(EditorTheme.Label("No active server session"));
-            foreach (var person in active)
+            if (rows.Length == 0) people.Children.Add(EditorTheme.Label("No participants yet"));
+            foreach (var person in rows)
             {
                 var name = EditorTheme.Title(person.Name + (person.IsLocal ? " · you" : ""), 13);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -78,13 +90,13 @@ internal sealed class SessionPanel
                     person.Device + (person.Activity is null ? "" : " · " + person.Activity);
                 var activity = EditorTheme.Label(context, 11);
                 activity.TextTrimming = TextTrimming.CharacterEllipsis;
-                var entry = new DockPanel { LastChildFill = true };
-                var dot = new Border { Width = 7, Height = 7, Background = EditorTheme.Accent, CornerRadius = new CornerRadius(4),
-                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0) };
-                DockPanel.SetDock(dot, Dock.Left);
-                entry.Children.Add(dot);
-                entry.Children.Add(new StackPanel { Children = { name, activity } });
-                people.Children.Add(entry);
+                var connection = EditorTheme.Label(person.Connected ? "Connected" : "Disconnected", 11);
+                if (person.Connected) connection.Foreground = EditorTheme.Accent;
+                var entry = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 9 };
+                Grid.SetColumn(connection, 1);
+                entry.Children.Add(new StackPanel { Spacing = 2, Children = { name, activity } });
+                entry.Children.Add(connection);
+                people.Children.Add(EditorTheme.Card(entry, new Thickness(9, 6), radius: 8));
             }
         }
         var entries = session?.Actions;
@@ -92,6 +104,8 @@ internal sealed class SessionPanel
         emptyHistory.IsVisible = entries is not { Count: > 0 };
         history.IsVisible = !emptyHistory.IsVisible;
     }
+
+    private sealed record ParticipantRow(string Name, string Device, string? Activity, bool Connected, bool IsLocal);
 
     private static Control BuildAction(ProjectAction entry)
     {
