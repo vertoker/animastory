@@ -202,6 +202,7 @@ public sealed partial class EditorView : UserControl
         };
         displayName.LostFocus += async (_, _) => await UpdateActorAsync();
         timeline.Activated += async () => await PublishActivityAsync("Timeline");
+        timeline.PendingAppearanceChanged += UpdateProjectSaveStatus;
         script.GotFocus += async (_, _) => await PublishActivityAsync("Script");
         clipList.SelectionChanged += JumpToClip;
         script.TextChanged += ScriptChanged;

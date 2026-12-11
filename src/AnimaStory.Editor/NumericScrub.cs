@@ -1,13 +1,31 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
 
 namespace AnimaStory;
 
 // Dragging a label adjusts the number while a normal tap still edits the field.
 internal static class NumericScrub
 {
-    public static void Attach(Control label, NumericUpDown number, decimal increment)
+    public static Control Label(TextBlock caption, NumericUpDown number, decimal increment)
+    {
+        var marker = EditorTheme.Label("↔", 10);
+        marker.IsHitTestVisible = false;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 3,
+            Children = { caption, marker } };
+        Grid.SetColumn(marker, 1);
+        var handle = new Border
+        {
+            Background = Brushes.Transparent, MinHeight = 32, Child = grid,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Attach(handle, number, increment);
+        return handle;
+    }
+
+    private static void Attach(Control label, NumericUpDown number, decimal increment)
     {
         IPointer? pointer = null;
         Point origin = default;

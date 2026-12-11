@@ -31,8 +31,9 @@ public sealed partial class EditorView
         var state = saveProgress;
         var changed = state is null ? 0 : Interlocked.Read(ref state.Changed);
         var savedToDevice = state is null || state.Local >= changed && (folderLink is null || state.Folder >= changed);
-        var dirty = !savedToDevice || state is not null && state.Connection.Server is not null && state.Confirmed < changed;
-        var label = state is not null && savedToDevice && dirty
+        var editingAppearance = state is not null && timeline.HasPendingAppearance;
+        var dirty = editingAppearance || !savedToDevice || state is not null && state.Connection.Server is not null && state.Confirmed < changed;
+        var label = state is not null && savedToDevice && dirty && !editingAppearance
             ? EditorStrings.Get(state.Connection.CanConfirmServerSave
                 ? "Saved locally · waiting for server" : "Server confirmation unavailable")
             : EditorStrings.Get("Unsaved project changes");

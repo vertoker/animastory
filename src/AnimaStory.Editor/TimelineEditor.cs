@@ -36,6 +36,7 @@ internal sealed class TimelineEditor : IDisposable
     private readonly Button libraryImport = EditorStrings.Button("Import");
     private readonly Button insertAsset = EditorStrings.Button("Add to timeline", primary: true);
     private readonly Button tracksMenu = EditorStrings.Button("+ Track");
+    private readonly Button? selectedClipActions;
     private readonly TextBlock positionLabel = EditorTheme.Label("", 12);
     private readonly TextBlock inspectedName = EditorTheme.Title("", 15);
     private readonly TextBlock inspectedDetails = EditorTheme.Label("");
@@ -99,9 +100,7 @@ internal sealed class TimelineEditor : IDisposable
         Grid.SetColumn(applyStart, 1);
         inspectedFields.Children.Add(new Separator { Margin = new Thickness(0, 6, 0, 3) });
         inspectedFields.Children.Add(EditorStrings.Title("Timing", 13));
-        var startCaption = EditorStrings.Label("Timeline start · s", 11);
-        NumericScrub.Attach(startCaption, inspectedStart, 0.1m);
-        inspectedFields.Children.Add(startCaption);
+        inspectedFields.Children.Add(NumericScrub.Label(EditorStrings.Label("Timeline start · s", 11), inspectedStart, 0.1m));
         inspectedFields.Children.Add(timing);
         inspectorAppearance.IsVisible = false;
         inspectorAppearance.Changed += OnAppearanceChanged;
@@ -230,6 +229,15 @@ internal sealed class TimelineEditor : IDisposable
         Place(tools, zoomIn, 4);
         if (compact)
         {
+            selectedClipActions = WorkspaceToolbar.DockButton("Clip actions", EditorIcons.Create(EditorIcon.More));
+            selectedClipActions.HorizontalAlignment = HorizontalAlignment.Right;
+            selectedClipActions.IsVisible = false;
+            selectedClipActions.Click += (_, _) =>
+            {
+                clipMenu.Placement = PlacementMode.Top;
+                clipMenu.ShowAt(selectedClipActions);
+            };
+            Place(tools, selectedClipActions, 2);
             foreach (var button in new[] { add, tracksMenu, zoomOut, zoomIn })
             {
                 button.MinWidth = 34;
@@ -304,6 +312,8 @@ internal sealed class TimelineEditor : IDisposable
     public void FitDesktopTimeline(double height) => trackScroll.MaxHeight = Math.Clamp(height - 300, 125, 278);
     public event Action? Activated;
     public event Action? ClipSelectionChanged;
+    internal event Action? PendingAppearanceChanged;
+    internal bool HasPendingAppearance => pendingAppearances.Count > 0;
 
     public void SetWorkspace(WorkspaceTimeline? next)
     {
@@ -315,6 +325,7 @@ internal sealed class TimelineEditor : IDisposable
         workspaceLifetime = new CancellationTokenSource();
         appearanceTimer.Stop();
         pendingAppearances.Clear();
+        PendingAppearanceChanged?.Invoke();
         ReleaseTransports();
         foreach (var preview in previews.Values) preview.Dispose();
         previews.Clear();
@@ -780,6 +791,7 @@ internal sealed class TimelineEditor : IDisposable
     {
         if (workspace is null || inspectedClip is not { } clip || AppearanceFor(clip) == appearance) return;
         pendingAppearances[clip.Id] = appearance;
+        PendingAppearanceChanged?.Invoke();
         ApplyAppearances();
         appearanceTimer.Stop();
         appearanceTimer.Start();
@@ -804,6 +816,7 @@ internal sealed class TimelineEditor : IDisposable
                 foreach (var (id, appearance) in changes)
                     if (pendingAppearances.TryGetValue(id, out var latest) && latest == appearance)
                         pendingAppearances.Remove(id);
+                PendingAppearanceChanged?.Invoke();
                 RefreshWorkspace(assetsChanged: false);
             }
         }
@@ -914,6 +927,7 @@ internal sealed class TimelineEditor : IDisposable
         move.IsEnabled = clip is not null && clip.StartMs != position;
         moveTrack.IsEnabled = clip is not null && document.Tracks.Any(track =>
             track.Kind == clip.Asset.Kind && track.Id != document.TrackFor(clip));
+        if (selectedClipActions is not null) selectedClipActions.IsVisible = clip is not null;
         add.IsEnabled = libraryImport.IsEnabled = workspace is not null && !loading;
         tracksMenu.IsEnabled = workspace is not null;
         play.IsEnabled = document.DurationMs > 0;

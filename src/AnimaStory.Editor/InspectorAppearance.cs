@@ -74,11 +74,11 @@ internal sealed class InspectorAppearance : StackPanel
         };
         var caption = EditorStrings.Label(label, 12);
         caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        NumericScrub.Attach(caption, number, 1m);
+        var scrub = NumericScrub.Label(caption, number, 1m);
         var unit = EditorTheme.Label("%", 11);
         var values = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { number, unit } };
         var field = new Grid { ColumnDefinitions = new ColumnDefinitions("76,*,80"), ColumnSpacing = 8,
-            Children = { caption, slider, values } };
+            Children = { scrub, slider, values } };
         Grid.SetColumn(slider, 1);
         Grid.SetColumn(values, 2);
         return field;
@@ -86,8 +86,7 @@ internal sealed class InspectorAppearance : StackPanel
 
     private static Grid Axis(string label, NumericUpDown number)
     {
-        var axis = EditorTheme.Label(label, 11);
-        NumericScrub.Attach(axis, number, 1m);
+        var axis = NumericScrub.Label(EditorTheme.Label(label, 11), number, 1m);
         var unit = EditorTheme.Label("%", 11);
         number.Width = double.NaN;
         number.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -95,7 +94,7 @@ internal sealed class InspectorAppearance : StackPanel
         Grid.SetColumn(unit, 2);
         return new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("10,*,12"), ColumnSpacing = 4,
+            ColumnDefinitions = new ColumnDefinitions("29,*,12"), ColumnSpacing = 4,
             Children = { axis, number, unit }
         };
     }
