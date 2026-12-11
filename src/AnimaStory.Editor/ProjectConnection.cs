@@ -1,0 +1,91 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using Bit.Bcrdt;
+
+namespace AnimaStory;
+
+public sealed class ProjectConnection : IAsyncDisposable
+{
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(10)
+    };
+
+    private readonly BcrdtCollaborationService service;
+    private readonly FileStream? storageLock;
+
+    private ProjectConnection(BcrdtCollaborationService service, BcrdtCollaborativeDocument shared, FileStream? storageLock)
+    {
+        this.service = service;
+        this.storageLock = storageLock;
+        Shared = shared;
+        Project = new StoryboardDocument(shared.Crdt);
+    }
+
+    public BcrdtCollaborativeDocument Shared { get; }
+    public StoryboardDocument Project { get; }
+
+    public static async Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null)
+    {
+        if (!Uri.TryCreate(address.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
+            || uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0
+            || !(uri.Scheme == "https" || (uri.Scheme == "http" && uri.IsLoopback)))
+            throw new ArgumentException("Enter an HTTPS origin or a loopback HTTP address for a tunnel.", nameof(address));
+
+        if (id.Length is < 1 or > 63 || !char.IsAsciiLetterOrDigit(id[0]) ||
+            id.Any(ch => ch is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')))
+            throw new ArgumentException("Use lowercase ASCII letters, digits and hyphens for the project ID.", nameof(id));
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(uri, "api/session/" + id));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await Http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException("The server rejected the access token.");
+        response.EnsureSuccessStatusCode();
+
+        var transport = new BcrdtWebSocketTransportFactory(uri + "ws/{documentId}",
+            socket => socket.SetRequestHeader("Authorization", "Bearer " + token))
+        {
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        FileStream? storageLock = null;
+        BcrdtFileSystemDocumentStore? store = null;
+        if (cacheRoot is not null)
+        {
+            var scope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri + "\n" + id + "\n" + token)));
+            var directory = Path.Combine(cacheRoot, scope);
+            Directory.CreateDirectory(directory);
+            try
+            {
+                storageLock = File.Open(Path.Combine(directory, "writer.lock"), FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException exception)
+            {
+                throw new IOException("The local project cache is busy or unavailable.", exception);
+            }
+            store = new BcrdtFileSystemDocumentStore(directory);
+        }
+        var service = new BcrdtCollaborationService(new BcrdtCollaborationOptions(), transport, store);
+        try
+        {
+            var shared = await service.OpenAsync(id, cancellationToken: cancellationToken);
+            return new ProjectConnection(service, shared, storageLock);
+        }
+        catch
+        {
+            try { await service.DisposeAsync(); }
+            finally { storageLock?.Dispose(); }
+            throw;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await service.DisposeAsync(); }
+        finally { storageLock?.Dispose(); }
+    }
+}

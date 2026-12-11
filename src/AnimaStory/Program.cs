@@ -1,0 +1,46 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+
+namespace AnimaStory;
+
+internal static class Program
+{
+    [STAThread]
+    public static void Main(string[] args) =>
+        AppBuilder.Configure<DesktopApp>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+}
+
+internal sealed class DesktopApp : EditorApp
+{
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var view = new EditorView();
+            var window = new Window
+            {
+                Title = "AnimaStory",
+                Width = 1080,
+                Height = 720,
+                MinWidth = 690,
+                MinHeight = 440,
+                Content = view
+            };
+            var safeToClose = false;
+            var closing = false;
+            window.Closing += async (_, args) =>
+            {
+                if (safeToClose) return;
+                args.Cancel = true;
+                if (closing) return;
+                closing = true;
+                await view.CloseProjectAsync();
+                safeToClose = true;
+                window.Close();
+            };
+            desktop.MainWindow = window;
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}

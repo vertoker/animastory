@@ -7,7 +7,7 @@ Two Avalonia clients edit one Markdown script on [AnimaStory Server](https://git
 ## Architecture
 
 - A common .NET 10 editor serves the desktop and Android hosts. AvaloniaEdit handles input and Markdig parses Markdown. Live Preview formats headings and emphasis in place and reveals their delimiters on the active line. Source and Reading use the same text.
-- The prototype identifies clips by UUID and stores their titles and original quotes in a shared map. Bit.Bcrdt formatting marks carry their ranges through concurrent edits. The text itself stays Unicode Markdown.
+- The prototype identifies clips by UUID and stores their titles and original quotes in a shared map. Bit.Bcrdt relative positions keep clip endpoints attached to the original characters through concurrent edits. The text itself stays Unicode Markdown.
 - A server origin, a project ID and an access token open the collaborative document over WebSocket. Use HTTPS for remote origins or loopback HTTP through an SSH tunnel during development.
 
 ## Acceptance checks
@@ -20,4 +20,7 @@ Two Avalonia clients edit one Markdown script on [AnimaStory Server](https://git
 ## Next milestone
 
 Publish a ZIP containing `script.md`, `project.json` and ordinary media files. Extend clip cards to media playback and the timeline. Add visual speech controls that map to SSML in the speech adapter.
+## Layout reference
 
+The [community video editor reference](https://www.figma.com/design/Hj7uLiQ7loX1T2yvgk1XjC/AI-Based-Video-Editing-Software--Community-?node-id=243-7) informs the desktop work areas: a script and media panel, a preview, and an editing area below. On phones, use top-level Script, Media, and Edit tabs. Edit puts the preview above the clip list. Use green accents, text labels, and controls tied to the current workflow. The next media milestone adds actual video playback, trimming, track controls, and timed placement.
+The reference also informs the media library and later tools. Group project imports, stock video, images and audio under Media; offer text overlays, subtitles, transcripts and stickers where they are used. Place upload, device import and capture in the media workflow, and export in the project toolbar. Add transport controls, a time ruler, track controls and timeline zoom once the real timeline is available.
