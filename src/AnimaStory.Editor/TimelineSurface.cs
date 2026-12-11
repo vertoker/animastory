@@ -12,8 +12,8 @@ internal sealed class TimelineSurface : Control
     internal const int TrackHeight = 53;
     private static readonly IBrush Video = Brush.Parse("#2E424D");
     private static readonly IBrush Audio = Brush.Parse("#2B413B");
-    private static readonly IBrush ClipLabelBackground = Brush.Parse("#D90A0D0F");
-    private static readonly Pen GridLine = new(Brush.Parse("#424F58"));
+    private static readonly IBrush ClipLabelBackground = Brush.Parse("#D9161616");
+    private static readonly Pen GridLine = new(EditorTheme.Surface);
     private static readonly Pen Wave = new(Brush.Parse("#A9D7BB"));
     private static readonly Pen Playhead = new(EditorTheme.Accent, 2);
     private static readonly Pen Selected = new(EditorTheme.Accent, 2);

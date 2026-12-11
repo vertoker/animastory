@@ -35,6 +35,11 @@ internal sealed class TimelineEditor : IDisposable
     private readonly Button edit = EditorTheme.Button("Clip actions");
     private readonly Button tracksMenu = EditorTheme.Button("+ Track");
     private readonly TextBlock positionLabel = EditorTheme.Label("", 12);
+    private readonly TextBlock inspectedName = EditorTheme.Title("No clip selected", 15);
+    private readonly TextBlock inspectedDetails = EditorTheme.Label("Select a clip on the timeline.");
+    private readonly NumericUpDown inspectedStart = new() { Minimum = 0, Maximum = 604800000000, Increment = 100, FormatString = "0" };
+    private readonly StackPanel inspectedFields = new() { Spacing = 7 };
+    private TimelineClip? inspectedClip;
     private readonly ListBox libraryList = new() { Background = Brushes.Transparent };
     private readonly TextBlock libraryEmpty = EditorTheme.Label("No media imported");
     private readonly TextBlock libraryMessage = EditorTheme.Label("");
@@ -66,6 +71,21 @@ internal sealed class TimelineEditor : IDisposable
     public TimelineEditor(IMediaBackend backend, bool compact)
     {
         this.backend = backend;
+        var applyStart = EditorTheme.Button("Set start");
+        applyStart.Click += async (_, _) =>
+        {
+            if (inspectedClip is { } clip && inspectedStart.Value is decimal start)
+                await RunTimelineActionAsync(() => MoveClipAsync(clip.Id, document.TrackFor(clip), (long)start));
+        };
+        inspectedName.TextWrapping = inspectedDetails.TextWrapping = TextWrapping.Wrap;
+        inspectedFields.Children.Add(EditorTheme.Label("Timeline start (ms)"));
+        inspectedFields.Children.Add(inspectedStart);
+        inspectedFields.Children.Add(applyStart);
+        Inspector = EditorTheme.DialogScroll(new StackPanel
+        {
+            Spacing = 12, Margin = new Thickness(0, 7, 0, 2),
+            Children = { inspectedName, inspectedDetails, inspectedFields }
+        });
         video = backend.CreateTransport(video: true);
         video.Failed += OnPlaybackError;
         surface = new TimelineSurface { Previews = previews };
@@ -191,6 +211,7 @@ internal sealed class TimelineEditor : IDisposable
     public Control Preview { get; }
     public Control Tracks { get; }
     public Control Library { get; }
+    public Control Inspector { get; }
     public event Action? Activated;
 
     public void SetWorkspace(WorkspaceTimeline? next)
@@ -388,6 +409,7 @@ internal sealed class TimelineEditor : IDisposable
 
     public void SetVisible(bool value)
     {
+        if (visible == value) return;
         visible = value;
         if (!value)
         {
@@ -660,6 +682,15 @@ internal sealed class TimelineEditor : IDisposable
     private void RefreshControls()
     {
         var clip = document.Clips.FirstOrDefault(clip => clip.Id == selected);
+        if (inspectedClip != clip || inspectedFields.IsVisible != (clip is not null))
+        {
+            inspectedClip = clip;
+            inspectedFields.IsVisible = clip is not null;
+            inspectedName.Text = clip?.Asset.Name ?? "No clip selected";
+            inspectedDetails.Text = clip is null ? "Select a clip on the timeline." :
+                $"{clip.Asset.Kind} · {TimelineSurface.FormatTime(clip.LengthMs)}\nSource in · {TimelineSurface.FormatTime(clip.InMs)}";
+            if (clip is not null) inspectedStart.Value = clip.StartMs;
+        }
         var inside = clip is not null && position > clip.StartMs && position < clip.EndMs;
         split.IsEnabled = trimStart.IsEnabled = trimEnd.IsEnabled = inside;
         move.IsEnabled = clip is not null && clip.StartMs != position;

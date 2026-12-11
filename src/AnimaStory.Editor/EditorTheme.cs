@@ -8,17 +8,17 @@ namespace AnimaStory;
 
 public static class EditorTheme
 {
-    public static readonly IBrush Canvas = Brush.Parse("#0A0D0F");
-    public static readonly IBrush Panel = Brush.Parse("#181C1F");
-    public static readonly IBrush Lane = Brush.Parse("#1E2529");
-    public static readonly IBrush Surface = Brush.Parse("#21282D");
-    public static readonly IBrush Frame = Brush.Parse("#323C43");
-    public static readonly IBrush Text = Brush.Parse("#F5F5F5");
-    public static readonly IBrush Muted = Brush.Parse("#ABB6BD");
-    public static readonly Color AccentColor = Color.Parse("#7BDFA7");
+    public static readonly IBrush Canvas = Brush.Parse("#161616");
+    public static readonly IBrush Panel = Brush.Parse("#262626");
+    public static readonly IBrush Lane = Brush.Parse("#202020");
+    public static readonly IBrush Surface = Brush.Parse("#393939");
+    public static readonly IBrush Frame = Brush.Parse("#525252");
+    public static readonly IBrush Text = Brush.Parse("#F4F4F4");
+    public static readonly IBrush Muted = Brush.Parse("#C6C6C6");
+    public static readonly Color AccentColor = Color.Parse("#6FDC8C");
     public static readonly IBrush Accent = new SolidColorBrush(AccentColor);
-    public static readonly IBrush AccentSurface = Brush.Parse("#203229");
-    public static readonly IBrush OnAccent = Brush.Parse("#10261C");
+    public static readonly IBrush AccentSurface = Brush.Parse("#21392B");
+    public static readonly IBrush OnAccent = Brush.Parse("#0E2115");
 
     public static Border Card(Control content, Thickness padding = default, int radius = 12) => new()
     {
@@ -82,7 +82,8 @@ public static class EditorTheme
         ItemsSource = tabs.Select(tab => new TabItem
         {
             Header = tab.Label,
-            Padding = new Thickness(13, 9),
+            FontSize = 14,
+            Padding = new Thickness(12, 8),
             Content = tab.Body
         }).ToArray(),
         SelectedIndex = 0

@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using AvaloniaEdit;
 using Bit.Bcrdt;
@@ -18,11 +19,10 @@ public sealed partial class EditorView : UserControl
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "workspaces");
     private static readonly string ProfileFile = Path.Combine(Path.GetDirectoryName(WorkspaceRoot)!, "profile.json");
     private readonly TextBox address = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_URL") ?? "http://127.0.0.1:5087", PlaceholderText = "Server address", MinWidth = 210 };
-    private readonly TextBox projectId = new() { Text = ReadLastWorkspace(), PlaceholderText = "Project ID", MinWidth = 100 };
+    private readonly TextBox projectId = new() { PlaceholderText = "Project ID", MinWidth = 100 };
     private readonly TextBox token = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN"), PasswordChar = '●', PlaceholderText = "Access token", MinWidth = 140 };
     private readonly Button connect = EditorTheme.Button("Link server", primary: true);
-    private readonly Button openLocal = EditorTheme.Button("Open local");
-    private readonly TextBlock status = EditorTheme.Label("Opening workspace…");
+    private readonly TextBlock status = EditorTheme.Label("On this device");
     private readonly Button disconnect = EditorTheme.Button("Disconnect server");
     private readonly TextBox displayName = new() { MaxLength = 60 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
@@ -39,9 +39,10 @@ public sealed partial class EditorView : UserControl
     private bool switching;
     private string? currentId;
     private readonly WorkspaceToolbar toolbar;
-    private readonly WorkspaceModal modal;
+    private readonly WorkspacePane pane;
     private readonly Control accountPanel;
     private readonly DockPanel workspaceRoot;
+    private readonly ProjectsView projects;
     private readonly ContentControl workspaceContent = new();
     private readonly Control scriptPanel;
     private readonly Control mediaPanel;
@@ -51,7 +52,7 @@ public sealed partial class EditorView : UserControl
     private GridLength sidebarWidth = new(315);
     private readonly bool compact;
     private WorkspaceSection section;
-    private Button? modalButton;
+    private Button? panelButton;
     private TopLevel? host;
     private readonly SessionPanel sessionPanel;
     private readonly TimelineEditor timeline;
@@ -66,10 +67,14 @@ public sealed partial class EditorView : UserControl
         timeline = new TimelineEditor(mediaBackend, compact);
         sessionPanel = new SessionPanel(compact);
         toolbar = new WorkspaceToolbar(compact, sessionPanel.Button);
-        modal = new WorkspaceModal(compact);
+        pane = new WorkspacePane(compact);
+        projects = new ProjectsView(this, compact);
         Background = EditorTheme.Canvas;
         displayName.Text = actor.Name;
         status.TextWrapping = TextWrapping.Wrap;
+        storageNotice.TextWrapping = TextWrapping.Wrap;
+        var saveFolder = EditorTheme.Button("Save to folder");
+        saveFolder.HorizontalAlignment = HorizontalAlignment.Left;
         markdown = new MarkdownView(script.TextArea.TextView);
         var profile = new StackPanel
         {
@@ -82,8 +87,7 @@ public sealed partial class EditorView : UserControl
                     Spacing = 3, Margin = new Thickness(0, 0, 0, 6),
                     Children = { EditorTheme.Title(ProjectActor.PlatformName, 18), status }
                 },
-                EditorTheme.Label("Display name"), displayName,
-                EditorTheme.Label("Project ID"), projectId, openLocal
+                EditorTheme.Label("Display name"), displayName, saveFolder, storageNotice
             }
         };
         var server = new StackPanel
@@ -149,24 +153,33 @@ public sealed partial class EditorView : UserControl
         }
         body.Margin = compact ? new Thickness(8, 7, 8, 8) : new Thickness(10, 9, 10, 11);
 
-        workspaceRoot = new DockPanel { Children = { toolbar, body } };
-        DockPanel.SetDock(toolbar, Dock.Top);
-        Content = new Grid { Children = { workspaceRoot, modal } };
-        toolbar.SetAccount(actor.Name, null, "Opening workspace", false, false);
+        var workArea = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions(compact ? "*" : "*,Auto"),
+            Children = { body, pane }
+        };
+        if (!compact) Grid.SetColumn(pane, 1);
+        workspaceRoot = new DockPanel { Children = { toolbar, workArea }, IsVisible = false };
+        DockPanel.SetDock(toolbar, Dock.Bottom);
+        Content = new Grid { Children = { workspaceRoot, projects } };
+        toolbar.SetAccount(actor.Name, null, "On this device", false, false);
         SelectWorkspace(WorkspaceSection.Media);
         toolbar.Selected += next => SelectWorkspace(next);
-        toolbar.Account.Click += (_, _) => ShowModal(toolbar.Account, "Account", accountPanel);
-        sessionPanel.Button.Click += (_, _) => ShowModal(sessionPanel.Button, "Session", sessionPanel.Content);
-        modal.Closed += CloseModal;
+        toolbar.Account.Click += (_, _) => TogglePane(toolbar.Account, "Account", accountPanel);
+        sessionPanel.Button.Click += (_, _) => TogglePane(sessionPanel.Button, "Session", sessionPanel.Content);
+        toolbar.Inspector.Click += (_, _) => TogglePane(toolbar.Inspector, "Inspector", timeline.Inspector);
+        toolbar.Projects.Click += async (_, _) => await ShowProjectsAsync();
+        pane.Closed += ClosePane;
         KeyDown += (_, args) =>
         {
-            if (args.Key != Key.Escape || !modal.IsVisible) return;
+            if (args.Key != Key.Escape || !pane.IsVisible) return;
             args.Handled = true;
-            CloseModal();
+            ClosePane();
         };
 
         connect.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: true);
-        openLocal.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: false);
+        saveFolder.Click += async (_, _) => await SaveToFolderAsync();
+        folderTimer.Tick += OnFolderTimer;
         disconnect.Click += async (_, _) =>
         {
             projectId.Text = currentId;
@@ -195,7 +208,14 @@ public sealed partial class EditorView : UserControl
         {
             host = TopLevel.GetTopLevel(this);
             if (host is not null) host.BackRequested += OnBackRequested;
-            await OpenWorkspaceAsync(linkServer: false);
+            folderTimer.Start();
+            var configured = Environment.GetEnvironmentVariable("ANIMASTORY_PROJECT");
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(configured)) await OpenFromProjectsAsync(configured);
+                else projects.Refresh();
+            }
+            catch (Exception error) { projects.Refresh(error.Message); }
         };
         RefreshPreview();
     }
@@ -225,31 +245,35 @@ public sealed partial class EditorView : UserControl
         _ = PublishActivityAsync();
     }
 
-    private void ShowModal(Button origin, string title, Control content)
+    private void TogglePane(Button origin, string title, Control content)
     {
-        modalButton = origin;
-        workspaceRoot.IsEnabled = false;
-        modal.Show(title, content);
+        var alreadyOpen = panelButton == origin;
+        ClosePane();
+        if (alreadyOpen) return;
+        panelButton = origin;
+        WorkspaceToolbar.SetActive(origin, true);
+        pane.Show(title, content);
         UpdatePreviewVisibility();
     }
 
-    private void CloseModal()
+    private void ClosePane()
     {
-        if (!modal.IsVisible) return;
-        modal.Dismiss();
-        workspaceRoot.IsEnabled = true;
+        if (!pane.IsVisible) return;
+        pane.Dismiss();
+        if (panelButton is { } button) WorkspaceToolbar.SetActive(button, false);
+        panelButton = null;
         UpdatePreviewVisibility();
-        modalButton?.Focus();
-        modalButton = null;
     }
 
-    private void UpdatePreviewVisibility() => timeline.SetVisible(!modal.IsVisible && (!compact || section == WorkspaceSection.Video));
+    private void UpdatePreviewVisibility() =>
+        timeline.SetVisible(workspaceRoot.IsVisible && (!compact || (section == WorkspaceSection.Video && !pane.IsVisible)));
 
-    private void OnBackRequested(object? sender, RoutedEventArgs args)
+    private async void OnBackRequested(object? sender, RoutedEventArgs args)
     {
-        if (!modal.IsVisible) return;
+        if (!workspaceRoot.IsVisible) return;
         args.Handled = true;
-        CloseModal();
+        if (pane.IsVisible) ClosePane();
+        else await ShowProjectsAsync();
     }
 
     private static Control Panel(string title, ListBox list)
@@ -285,18 +309,18 @@ public sealed partial class EditorView : UserControl
         grid.Children.Add(control);
     }
 
-    private async Task OpenWorkspaceAsync(bool linkServer)
+    private async Task OpenWorkspaceAsync(bool linkServer, IStorageFolder? restore = null, WorkspaceFolderLink? location = null)
     {
         if (switching || lifetime.IsCancellationRequested) return;
         var id = projectId.Text?.Trim() ?? "";
         try { ProjectConnection.ValidateProjectId(id); }
         catch (ArgumentException error) { status.Text = error.Message; return; }
-        if (!linkServer && connection?.Shared.Sync is null && currentId == id) return;
+        if (!linkServer && restore is null && connection?.Shared.Sync is null && currentId == id) return;
         var previousId = currentId;
         var serverAddress = address.Text ?? "";
         var accessToken = token.Text ?? "";
         switching = true;
-        openLocal.IsEnabled = connect.IsEnabled = false;
+        connect.IsEnabled = false;
         status.Text = linkServer ? "Linking workspace…" : "Opening workspace…";
         script.IsReadOnly = true;
         RefreshActions();
@@ -307,8 +331,21 @@ public sealed partial class EditorView : UserControl
             var replica = linkServer
                 ? await ProjectConnection.OpenAsync(serverAddress, id, accessToken, lifetime.Token, workspaceDirectory: directory)
                 : await ProjectConnection.OpenLocalAsync(id, directory, lifetime.Token);
-            await UseReplicaAsync(replica, id);
-            CloseModal();
+            try
+            {
+                if (restore is not null)
+                {
+                    await WorkspaceFolders.RestoreAsync(restore, id, directory, replica, lifetime.Token);
+                    WorkspaceFolders.Remember(directory, location!);
+                }
+                await UseReplicaAsync(replica, id);
+            }
+            catch
+            {
+                if (replica != connection) await replica.DisposeAsync();
+                throw;
+            }
+            ClosePane();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
@@ -329,7 +366,7 @@ public sealed partial class EditorView : UserControl
         finally
         {
             switching = false;
-            openLocal.IsEnabled = connect.IsEnabled = true;
+            connect.IsEnabled = true;
             RefreshPreview();
         }
     }
@@ -342,6 +379,9 @@ public sealed partial class EditorView : UserControl
             return;
         }
         connection = replica;
+        folderLink = WorkspaceFolders.ReadLink(Path.Combine(WorkspaceRoot, id));
+        storageNotice.Text = folderLink?.Label ?? "Stored on this device";
+        if (replica.Timeline is not null) replica.Timeline.Changed += WorkspaceChanged;
         await UpdateActorAsync();
         sessionPanel.SetSession(replica.Session);
         await PublishActivityAsync();
@@ -359,8 +399,10 @@ public sealed partial class EditorView : UserControl
         rendering = false;
         timeline.SetWorkspace(replica.Timeline);
         currentId = id;
+        projects.IsVisible = false;
+        workspaceRoot.IsVisible = true;
+        UpdatePreviewVisibility();
         previousScriptInput = previousScriptAction = default;
-        RememberWorkspace(id);
         RefreshDocument();
     }
 
@@ -393,32 +435,11 @@ public sealed partial class EditorView : UserControl
         await current.Session.SetActivityAsync(activity);
     }
 
-    private static string ReadLastWorkspace()
+    private void OnReplicaUpdated(BcrdtUpdateEventArgs _)
     {
-        var configured = Environment.GetEnvironmentVariable("ANIMASTORY_PROJECT");
-        if (!string.IsNullOrWhiteSpace(configured)) return configured;
-        try
-        {
-            var file = Path.Combine(WorkspaceRoot, "last-workspace.txt");
-            if (File.Exists(file))
-            {
-                var id = File.ReadAllText(file).Trim();
-                ProjectConnection.ValidateProjectId(id);
-                return id;
-            }
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
-        return "demo";
+        WorkspaceChanged();
+        Dispatcher.UIThread.Post(RefreshDocument);
     }
-
-    private static void RememberWorkspace(string id)
-    {
-        // A failed preference write must not interrupt editing or saving the current project.
-        try { File.WriteAllText(Path.Combine(WorkspaceRoot, "last-workspace.txt"), id); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-    }
-
-    private void OnReplicaUpdated(BcrdtUpdateEventArgs _) => Dispatcher.UIThread.Post(RefreshDocument);
     private void OnStatusChanged(BcrdtConnectionStatus _) => Dispatcher.UIThread.Post(RefreshStatus);
     private void OnSynced() => Dispatcher.UIThread.Post(RefreshStatus);
 
@@ -541,12 +562,18 @@ public sealed partial class EditorView : UserControl
         await CloseProjectAsync();
     }
 
-    public void PauseMedia() => timeline.StopPlayback();
+    public void PauseMedia()
+    {
+        timeline.StopPlayback();
+        if (connection is { } source && currentId is { } id && folderWriter.CurrentCount != 0)
+            _ = FlushFolderAsync(source, id, folderLink, force: false);
+    }
 
     public async Task CloseProjectAsync()
     {
         if (lifetime.IsCancellationRequested) return;
         lifetime.Cancel();
+        folderTimer.Stop();
         timeline.Dispose();
         await ReleaseReplicaAsync();
         lifetime.Dispose();
@@ -563,6 +590,7 @@ public sealed partial class EditorView : UserControl
         if (connection is { } closing)
         {
             connection = null;
+            if (closing.Timeline is not null) closing.Timeline.Changed -= WorkspaceChanged;
             sessionPanel.SetSession(null);
             if (!lifetime.IsCancellationRequested) timeline.SetWorkspace(null);
             closing.Shared.Crdt.Updated -= OnReplicaUpdated;
@@ -571,7 +599,9 @@ public sealed partial class EditorView : UserControl
                 sync.StatusChanged -= OnStatusChanged;
                 sync.Synced -= OnSynced;
             }
+            if (currentId is { } id) await FlushFolderAsync(closing, id, folderLink, force: true);
             await closing.DisposeAsync();
+            folderLink = null;
         }
     }
 }

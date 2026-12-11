@@ -11,8 +11,7 @@ public sealed partial class EditorView
             var id = Required(command.Project, "project");
             ProjectConnection.ValidateProjectId(id);
             if (string.Equals(currentId, id, StringComparison.Ordinal)) return await ReadAutomationStateAsync(cancellation);
-            projectId.Text = id;
-            await OpenWorkspaceAsync(linkServer: false);
+            await OpenFromProjectsAsync(id);
             if (!string.Equals(currentId, id, StringComparison.Ordinal))
                 throw new InvalidOperationException(status.Text ?? "Could not open the project.");
             return await ReadAutomationStateAsync(cancellation);

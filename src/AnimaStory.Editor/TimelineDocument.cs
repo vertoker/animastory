@@ -179,12 +179,14 @@ public sealed class TimelineDocument
         var temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var stream = File.Create(temporary))
-                JsonSerializer.Serialize(stream, new Snapshot(2, clips, tracks.Skip(2).ToArray()), Json);
+            using (var stream = File.Create(temporary)) Write(stream);
             File.Move(temporary, file, overwrite: true);
         }
         finally { File.Delete(temporary); }
     }
+
+    internal void Write(Stream stream) =>
+        JsonSerializer.Serialize(stream, new Snapshot(2, clips, tracks.Skip(2).ToArray()), Json);
 
     private int InteriorClip(Guid id, long timeMs) => clips.FindIndex(clip =>
         clip.Id == id && timeMs > clip.StartMs && timeMs < clip.EndMs);
