@@ -73,7 +73,7 @@ internal sealed class AppSettings
         return (mods.HasFlag(KeyModifiers.Control) ? "Ctrl+" : "") +
             (mods.HasFlag(KeyModifiers.Alt) ? "Alt+" : "") +
             (mods.HasFlag(KeyModifiers.Shift) ? "Shift+" : "") +
-            (mods.HasFlag(KeyModifiers.Meta) ? "Meta+" : "") + args.Key;
+            (mods.HasFlag(KeyModifiers.Meta) ? "Meta+" : "") + KeyboardProfiles.Position(args);
     }
 }
 

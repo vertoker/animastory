@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="AnimaStory.Tests" />
     <EmbeddedResource Include="Resources/Strings/*.json" LogicalName="Animastory.Strings.%(Filename)%(Extension)" />
     <AvaloniaResource Include="Assets/Controls/*.png" />
   </ItemGroup>

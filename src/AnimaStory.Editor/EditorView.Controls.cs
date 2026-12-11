@@ -69,13 +69,10 @@ public sealed partial class EditorView
             AppCommand.ResetZoom => "Reset script size", AppCommand.ToggleReading => "Toggle reading view", _ => command.ToString()
         };
         string DisplayBinding(string value) => string.IsNullOrEmpty(value) ? L("Unassigned") :
-            value.Replace("OemPlus", "+").Replace("OemMinus", "−").Replace("D0", "0");
-        bool Matches(AppCommand command, string? position)
-        {
-            var key = position is null ? null : KeyboardProfiles.LogicalKey(profile, position);
-            return ControlShortcutFilter.Matches(settings.Shortcut(command), key, modifiers) ||
-                settings.ShortcutAlias(command) is { } alias && ControlShortcutFilter.Matches(alias, key, modifiers);
-        }
+            string.Join("+", value.Split('+').Select(KeyboardProfiles.ShortcutLabel));
+        bool Matches(AppCommand command, string? position) =>
+            ControlShortcutFilter.Matches(settings.Shortcut(command), position, modifiers) ||
+            settings.ShortcutAlias(command) is { } alias && ControlShortcutFilter.Matches(alias, position, modifiers);
         void Refresh()
         {
             var commands = Enum.GetValues<AppCommand>();
@@ -104,7 +101,7 @@ public sealed partial class EditorView
             {
                 var key = selectedKey is null ? [] : new[]
                 {
-                    mouseSelected ? L(selectedKey) : DisplayBinding(KeyboardProfiles.LogicalKey(profile, selectedKey))
+                    mouseSelected ? L(selectedKey) : KeyboardProfiles.ShortcutLabel(selectedKey)
                 };
                 var chord = string.Join(" + ", new[] { "Ctrl", "Alt", "Shift", "Meta" }.Where(modifiers.Contains).Concat(key));
                 var actions = mouseSelected || selectedKey is null ? [] :

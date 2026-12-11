@@ -48,6 +48,14 @@ public static class KeyboardProfiles
         return secondary?.Length == 1 && char.IsAsciiLetterUpper(secondary[0]) ? secondary : position;
     }
 
+    internal static string ShortcutLabel(string position)
+    {
+        if (position == "OemPlus") return "+";
+        if (position == "OemMinus") return "−";
+        var index = Array.IndexOf(Positions, position);
+        return index >= 0 ? KeyboardLayoutData.Labels[Us][index] : position;
+    }
+
     public static string Detect(string? layoutId, string culture) => layoutId?.ToUpperInvariant() switch
     {
         "0000080C" or "0001080C" or "00000813" => "Belgian AZERTY (ISO)",
@@ -123,6 +131,8 @@ public static class KeyboardProfiles
     {
         >= PhysicalKey.A and <= PhysicalKey.Z => args.PhysicalKey.ToString(),
         >= PhysicalKey.Digit0 and <= PhysicalKey.Digit9 => "D" + args.PhysicalKey.ToString()[^1],
+        >= PhysicalKey.NumPad0 and <= PhysicalKey.NumPad9 => args.PhysicalKey.ToString(),
+        >= PhysicalKey.F1 and <= PhysicalKey.F24 => args.PhysicalKey.ToString(),
         PhysicalKey.Backquote => "OemTilde",
         PhysicalKey.Minus => "OemMinus",
         PhysicalKey.Equal => "OemPlus",
@@ -137,7 +147,24 @@ public static class KeyboardProfiles
         PhysicalKey.Slash => "OemQuestion",
         PhysicalKey.IntlRo => "IntlRo",
         PhysicalKey.IntlYen => "IntlYen",
+        PhysicalKey.NumPadAdd => "Add",
+        PhysicalKey.NumPadSubtract => "Subtract",
+        PhysicalKey.NumPadMultiply => "Multiply",
+        PhysicalKey.NumPadDivide => "Divide",
+        PhysicalKey.NumPadDecimal => "Decimal",
         PhysicalKey.NumPadEnter => "NumPadEnter",
+        PhysicalKey.Backspace => "Back",
+        PhysicalKey.CapsLock => "Capital",
+        PhysicalKey.ContextMenu => "Apps",
+        PhysicalKey.ScrollLock => "Scroll",
+        PhysicalKey.ArrowLeft => "Left",
+        PhysicalKey.ArrowUp => "Up",
+        PhysicalKey.ArrowRight => "Right",
+        PhysicalKey.ArrowDown => "Down",
+        PhysicalKey.Enter or PhysicalKey.Escape or PhysicalKey.Tab or PhysicalKey.Space or
+        PhysicalKey.Delete or PhysicalKey.End or PhysicalKey.Home or PhysicalKey.Insert or
+        PhysicalKey.PageDown or PhysicalKey.PageUp or PhysicalKey.NumLock or
+        PhysicalKey.Pause or PhysicalKey.PrintScreen => args.PhysicalKey.ToString(),
         PhysicalKey.Convert => "ImeConvert",
         PhysicalKey.NonConvert => "ImeNonConvert",
         PhysicalKey.KanaMode => "KanaMode",
