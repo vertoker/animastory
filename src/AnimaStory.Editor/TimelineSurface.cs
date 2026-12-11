@@ -12,9 +12,9 @@ internal sealed class TimelineSurface : Control
     private const int VideoHeight = 63;
     private const int AudioHeight = 49;
     internal const int TotalHeight = RulerHeight + VideoHeight + AudioHeight;
-    private static readonly IBrush Background = Brush.Parse("#14201B");
-    private static readonly IBrush Video = Brush.Parse("#285843");
-    private static readonly IBrush Audio = Brush.Parse("#245150");
+    private static readonly IBrush Background = Brush.Parse("#121A16");
+    private static readonly IBrush Video = Brush.Parse("#28543E");
+    private static readonly IBrush Audio = Brush.Parse("#254945");
     private static readonly IBrush Accent = Brush.Parse("#73E2A4");
     private static readonly IBrush Labels = Brush.Parse("#B3C9BB");
     private static readonly IBrush ClipLabelBackground = Brush.Parse("#C013211B");

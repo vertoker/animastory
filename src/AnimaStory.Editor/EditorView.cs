@@ -1,11 +1,13 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using AvaloniaEdit;
 using Bit.Bcrdt;
+using System.Text.Json;
 
 namespace AnimaStory;
 
@@ -13,17 +15,20 @@ public sealed class EditorView : UserControl
 {
     private static readonly string WorkspaceRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "workspaces");
+    private static readonly string ProfileFile = Path.Combine(Path.GetDirectoryName(WorkspaceRoot)!, "profile.json");
     private readonly TextBox address = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_URL") ?? "http://127.0.0.1:5087", PlaceholderText = "Server address", MinWidth = 210 };
     private readonly TextBox projectId = new() { Text = ReadLastWorkspace(), PlaceholderText = "Project ID", MinWidth = 100 };
     private readonly TextBox token = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN"), PasswordChar = '●', PlaceholderText = "Access token", MinWidth = 140 };
-    private readonly Button connect = new() { Content = "Link server" };
-    private readonly Button openLocal = new() { Content = "Open local" };
-    private readonly TextBlock status = new() { Text = "Opening workspace…", TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
+    private readonly Button connect = EditorTheme.Button("Link server", primary: true);
+    private readonly Button openLocal = EditorTheme.Button("Open local");
+    private readonly TextBlock status = EditorTheme.Label("Opening workspace…");
+    private readonly TextBlock projectTitle = EditorTheme.Title("AnimaStory", 17);
+    private readonly TextBox displayName = new() { MaxLength = 60 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
     private readonly ComboBox mode = new() { ItemsSource = new[] { "Source", "Live Preview", "Reading" }, SelectedIndex = 1 };
     private readonly TextBox clipName = new() { PlaceholderText = "Clip name", MaxLength = 200 };
-    private readonly Button attach = new() { Content = "Link selected text", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly ListBox clipList = new();
+    private readonly Button attach = EditorTheme.Button("Link selection");
+    private readonly ListBox clipList = new() { Background = Brushes.Transparent };
     private TabControl? workspaceTabs;
     private readonly CancellationTokenSource lifetime = new();
     private readonly MarkdownView markdown;
@@ -33,66 +38,59 @@ public sealed class EditorView : UserControl
     private bool rendering;
     private bool switching;
     private string? currentId;
-    private readonly Expander connectionForm;
+    private readonly Flyout connectionForm;
+    private readonly SessionPanel sessionPanel;
     private readonly TimelineEditor timeline;
+    private ProjectActor actor = ReadActor();
+    private DateTimeOffset previousScriptInput;
+    private DateTimeOffset previousScriptAction;
 
     public EditorView(IMediaBackend mediaBackend, bool compact = false)
     {
         if (compact) address.Text = "https://animastory.vertoker.net";
-        timeline = new TimelineEditor(mediaBackend);
-        Background = new SolidColorBrush(Color.Parse("#131C19"));
-
-        connect.Classes.Add("accent");
-        attach.Classes.Add("accent");
+        timeline = new TimelineEditor(mediaBackend, compact);
+        sessionPanel = new SessionPanel(compact);
+        Background = EditorTheme.Canvas;
+        displayName.Text = actor.Name;
+        status.TextWrapping = TextWrapping.Wrap;
+        projectTitle.TextTrimming = TextTrimming.CharacterEllipsis;
         markdown = new MarkdownView(script.TextArea.TextView);
-        var connectionBar = new Grid { ColumnDefinitions = new ColumnDefinitions("130,*,160,Auto,Auto"), ColumnSpacing = 8 };
-        Place(connectionBar, projectId, 0);
-        Place(connectionBar, address, 1);
-        Place(connectionBar, token, 2);
-        Place(connectionBar, openLocal, 3);
-        Place(connectionBar, connect, 4);
-
-        if (compact) connectionBar.Children.Clear();
-        connectionForm = new Expander
+        var project = EditorTheme.Button("Project");
+        connectionForm = new Flyout
         {
-            Header = "Project",
-            Content = compact
-                ? new StackPanel { Spacing = 6, Children = { projectId, openLocal, address, token, connect } }
-                : connectionBar
-        };
-        Avalonia.Automation.AutomationProperties.SetName(script, "Script");
-
-        var header = new StackPanel
-        {
-            Spacing = 10,
-            Margin = new Thickness(20, 16, 20, 14),
-            Children =
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            Content = new StackPanel
             {
-                new TextBlock { Text = "AnimaStory", FontSize = 24, FontWeight = FontWeight.SemiBold },
-                connectionForm,
-                status
+                Width = compact ? 270 : 334,
+                Spacing = 7,
+                Children =
+                {
+                    EditorTheme.Title("Project"), EditorTheme.Label("Project ID"), projectId, openLocal,
+                    new Separator { Margin = new Thickness(0, 3) },
+                    EditorTheme.Title("Server session"), EditorTheme.Label("Display name"), displayName,
+                    EditorTheme.Label("Server address"), address, EditorTheme.Label("Access token"), token, connect
+                }
             }
         };
-
+        connectionForm.FlyoutPresenterClasses.Add("editor-popup");
+        project.Flyout = connectionForm;
+        Avalonia.Automation.AutomationProperties.SetName(script, "Script");
+        Avalonia.Automation.AutomationProperties.SetName(displayName, "Display name");
+        var headerRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 7,
+            Margin = compact ? new Thickness(14, 8) : new Thickness(16, 10)
+        };
+        Place(headerRow, new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { projectTitle, status } }, 0);
+        Place(headerRow, sessionPanel.Button, 1);
+        Place(headerRow, project, 2);
+        var header = new Border { Background = EditorTheme.Panel, BorderBrush = EditorTheme.Frame,
+            BorderThickness = new Thickness(0, 0, 0, 1), Child = headerRow };
 
         var editorPanel = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8 };
-        var toolbar = new DockPanel
-        {
-            Children =
-            {
-                new TextBlock { Text = "Script", FontSize = 18, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                mode
-            },
-            LastChildFill = false
-        };
-        DockPanel.SetDock(mode, Dock.Right);
-        editorPanel.Children.Add(toolbar);
-        var scriptSurface = new Border
-        {
-            Background = new SolidColorBrush(Color.Parse("#1D2A24")),
-            CornerRadius = new CornerRadius(8),
-            Child = script
-        };
+        mode.HorizontalAlignment = HorizontalAlignment.Right;
+        editorPanel.Children.Add(mode);
+        var scriptSurface = EditorTheme.Card(script);
         Grid.SetRow(scriptSurface, 1);
         editorPanel.Children.Add(scriptSurface);
         var linkBar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
@@ -101,7 +99,11 @@ public sealed class EditorView : UserControl
         Grid.SetRow(linkBar, 2);
         editorPanel.Children.Add(linkBar);
 
-        var media = Panel("Linked clips", clipList);
+        var media = new Grid { RowDefinitions = new RowDefinitions("3*,2*"), RowSpacing = 10 };
+        media.Children.Add(timeline.Library);
+        var scriptLinks = Panel("Script links", clipList);
+        Grid.SetRow(scriptLinks, 1);
+        media.Children.Add(scriptLinks);
         Control body;
         if (compact)
         {
@@ -115,13 +117,10 @@ public sealed class EditorView : UserControl
                 SelectedIndex = 0,
                 ItemsSource = new[]
                 {
-                    new TabItem { Header = "Script", Content = editorPanel },
-                    new TabItem { Header = "Media", Content = media },
-                    new TabItem { Header = "Edit", Content = edit }
+                    WorkspaceTab("Script", editorPanel), WorkspaceTab("Media", media), WorkspaceTab("Edit", edit)
                 }
             };
             timeline.SetVisible(false);
-            workspaceTabs.SelectionChanged += (_, _) => timeline.SetVisible(workspaceTabs.SelectedIndex == 2);
             body = workspaceTabs;
         }
         else
@@ -130,13 +129,12 @@ public sealed class EditorView : UserControl
             {
                 ItemsSource = new[]
                 {
-                    new TabItem { Header = "Script", Content = editorPanel },
-                    new TabItem { Header = "Media", Content = media }
+                    WorkspaceTab("Script", editorPanel), WorkspaceTab("Media", media)
                 }
             };
             var desktop = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("5*,4*"),
+                ColumnDefinitions = new ColumnDefinitions("2*,3*"),
                 RowDefinitions = new RowDefinitions("*,Auto"),
                 ColumnSpacing = 14,
                 RowSpacing = 12
@@ -148,7 +146,7 @@ public sealed class EditorView : UserControl
             desktop.Children.Add(timeline.Tracks);
             body = desktop;
         }
-        body.Margin = new Thickness(20, 0, 20, 16);
+        body.Margin = compact ? new Thickness(12, 4, 12, 10) : new Thickness(14, 10, 14, 12);
 
         var root = new DockPanel { Children = { header, body } };
         DockPanel.SetDock(header, Dock.Top);
@@ -156,6 +154,15 @@ public sealed class EditorView : UserControl
 
         connect.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: true);
         openLocal.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: false);
+        displayName.LostFocus += async (_, _) => await UpdateActorAsync();
+        workspaceTabs.SelectionChanged += async (_, change) =>
+        {
+            if (!ReferenceEquals(change.Source, workspaceTabs)) return;
+            if (compact) timeline.SetVisible(workspaceTabs.SelectedIndex == 2);
+            await PublishActivityAsync();
+        };
+        timeline.Activated += async () => await PublishActivityAsync("Timeline");
+        script.GotFocus += async (_, _) => await PublishActivityAsync("Script");
         attach.Click += Attach;
         clipName.TextChanged += (_, _) => RefreshActions();
         clipList.SelectionChanged += JumpToClip;
@@ -175,13 +182,21 @@ public sealed class EditorView : UserControl
         RefreshPreview();
     }
 
+    private static TabItem WorkspaceTab(string name, Control content) => new()
+    {
+        Header = EditorTheme.Title(name, 14),
+        Content = content,
+        Padding = new Thickness(12, 8),
+        MinHeight = 42
+    };
+
     private static Control Panel(string title, ListBox list)
     {
         var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 6 };
-        grid.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeight.SemiBold });
+        grid.Children.Add(EditorTheme.Title(title));
         Grid.SetRow(list, 1);
         grid.Children.Add(list);
-        return grid;
+        return EditorTheme.Card(grid, new Thickness(10));
     }
 
     private static ListBoxItem CreateClipItem(ClipLink clip) => new()
@@ -231,7 +246,7 @@ public sealed class EditorView : UserControl
                 ? await ProjectConnection.OpenAsync(serverAddress, id, accessToken, lifetime.Token, workspaceDirectory: directory)
                 : await ProjectConnection.OpenLocalAsync(id, directory, lifetime.Token);
             await UseReplicaAsync(replica, id);
-            connectionForm.IsExpanded = false;
+            connectionForm.Hide();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
@@ -265,6 +280,9 @@ public sealed class EditorView : UserControl
             return;
         }
         connection = replica;
+        await UpdateActorAsync();
+        sessionPanel.SetSession(replica.Session);
+        await PublishActivityAsync();
         binding = new BcrdtTextInputBinding(replica.Shared.Text("script"), action => Dispatcher.UIThread.Post(action));
         binding.Changed += RefreshDocument;
         replica.Shared.Crdt.Updated += OnReplicaUpdated;
@@ -279,8 +297,38 @@ public sealed class EditorView : UserControl
         rendering = false;
         timeline.SetWorkspace(replica.Timeline);
         currentId = id;
+        projectTitle.Text = id;
+        previousScriptInput = previousScriptAction = default;
         RememberWorkspace(id);
         RefreshDocument();
+    }
+
+    private static ProjectActor ReadActor()
+    {
+        try
+        {
+            if (File.Exists(ProfileFile) && JsonSerializer.Deserialize<ProjectActor>(File.ReadAllText(ProfileFile)) is { } saved)
+                return saved with { Device = ProjectActor.PlatformName };
+        }
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { }
+        return ProjectActor.Default;
+    }
+
+    private async Task UpdateActorAsync()
+    {
+        if (connection is not { } current || lifetime.IsCancellationRequested) return;
+        var name = displayName.Text?.Trim();
+        if (!string.IsNullOrEmpty(name)) actor = actor with { Name = name };
+        await current.Session.SetActorAsync(actor);
+        try { File.WriteAllText(ProfileFile, JsonSerializer.Serialize(actor)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private async Task PublishActivityAsync(string? section = null)
+    {
+        if (connection is not { } current || lifetime.IsCancellationRequested) return;
+        var activity = section ?? (workspaceTabs?.SelectedIndex switch { 1 => "Media", 2 => "Timeline", _ => "Script" });
+        await current.Session.SetActivityAsync(activity);
     }
 
     private static string ReadLastWorkspace()
@@ -356,15 +404,27 @@ public sealed class EditorView : UserControl
     private void RefreshStatus()
     {
         if (connection is null) return;
-        status.Text = connection.Shared.Sync is null ? "Local · " + connection.Shared.Id : connection.Shared.IsSynced
-            ? "Synced · " + connection.Shared.Id : "Local · " + connection.Shared.Id + " · " + connection.Shared.ConnectionStatus;
+        var connected = connection.Shared.Sync is not null && connection.Shared.IsSynced;
+        status.Text = connected ? "Synced" : connection.Shared.Sync is null ? "On this device" : "Offline · reconnecting";
+        sessionPanel.SetConnected(connected);
         RefreshActions();
     }
 
     private void ScriptChanged(object? sender, EventArgs args)
     {
-        if (rendering || binding is null) return;
+        if (rendering || binding is null || connection is not { } current) return;
+        var before = binding.Value;
         binding.ApplyInput(script.Text, script.SelectionStart, script.SelectionStart + script.SelectionLength);
+        if (!string.Equals(before, script.Text, StringComparison.Ordinal))
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (now - previousScriptInput > TimeSpan.FromSeconds(2) || now - previousScriptAction > TimeSpan.FromSeconds(12))
+            {
+                current.Session.Record("Edited script");
+                previousScriptAction = now;
+            }
+            previousScriptInput = now;
+        }
         RefreshPreview();
     }
 
@@ -435,6 +495,7 @@ public sealed class EditorView : UserControl
         if (connection is { } closing)
         {
             connection = null;
+            sessionPanel.SetSession(null);
             if (!lifetime.IsCancellationRequested) timeline.SetWorkspace(null);
             closing.Shared.Crdt.Updated -= OnReplicaUpdated;
             if (closing.Shared.Sync is { } sync)

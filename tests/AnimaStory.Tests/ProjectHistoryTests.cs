@@ -1,0 +1,38 @@
+namespace AnimaStory.Tests;
+
+public sealed class ProjectHistoryTests
+{
+    [Fact]
+    public async Task HistoryPersistsAuthorsAndConvergesAcrossIndependentOfflineEdits()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        var firstDirectory = Path.Combine(root.FullName, "first");
+        var secondDirectory = Path.Combine(root.FullName, "second");
+        try
+        {
+            await using (var first = await ProjectConnection.OpenLocalAsync("history", firstDirectory))
+            await using (var second = await ProjectConnection.OpenLocalAsync("history", secondDirectory))
+            {
+                await first.Session.SetActorAsync(new ProjectActor("one", "Лена", "Windows"));
+                await second.Session.SetActorAsync(new ProjectActor("two", "光", "Android"));
+                first.Project.Append("Scene one");
+                first.Project.AttachUnique("Scene", "Кадр.png");
+                await second.Timeline!.EditAsync(timeline => timeline.Append(new MediaAsset("sample.wav", "音声.wav", MediaKind.Audio, 2000, true)),
+                    description: "Placed clip");
+                var a = first.Shared.Crdt;
+                var b = second.Shared.Crdt;
+                var fromA = a.EncodeStateAsUpdate(b.GetStateVector());
+                var fromB = b.EncodeStateAsUpdate(a.GetStateVector());
+                a.ApplyUpdate(fromB);
+                b.ApplyUpdate(fromA);
+                b.ApplyUpdate(fromA);
+                Assert.Equal(first.Session.Actions.ToArray(), second.Session.Actions.ToArray());
+                Assert.Equal(3, second.Session.Actions.Count);
+            }
+            await using var reopened = await ProjectConnection.OpenLocalAsync("history", secondDirectory);
+            Assert.Contains(reopened.Session.Actions, entry => entry is { Actor.Name: "Лена", Action: "Linked clip to script", Detail: "Кадр.png" });
+            Assert.Contains(reopened.Session.Actions, entry => entry is { Actor.Name: "光", Action: "Placed clip", Detail: "音声.wav" });
+        }
+        finally { root.Delete(recursive: true); }
+    }
+}

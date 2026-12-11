@@ -11,6 +11,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     private readonly BcrdtMap assets;
     private readonly string directory;
     private readonly MediaTransfer? transport;
+    private readonly ProjectSession session;
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim wake = new(0, 1);
     private readonly IDisposable clipObserver;
@@ -20,11 +21,12 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     private volatile string? transferStatus;
     private volatile TimelineState state;
 
-    private WorkspaceTimeline(BcrdtCollaborativeDocument shared, string directory, MediaTransfer? transport)
+    private WorkspaceTimeline(BcrdtCollaborativeDocument shared, string directory, MediaTransfer? transport, ProjectSession session)
     {
         this.shared = shared;
         this.directory = directory;
         this.transport = transport;
+        this.session = session;
         clips = shared.Crdt.GetMap("timeline-v1");
         removed = shared.Crdt.GetMap("timeline-removed-v1");
         assets = shared.Crdt.GetMap("media-v1");
@@ -63,7 +65,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     public bool HasAsset(MediaAsset asset) => File.Exists(AssetPath(asset));
 
     internal static async Task<WorkspaceTimeline> OpenAsync(BcrdtCollaborativeDocument shared, string projectDirectory,
-        MediaTransfer? transport, CancellationToken cancel)
+        MediaTransfer? transport, ProjectSession session, CancellationToken cancel)
     {
         var directory = Path.Combine(projectDirectory, "editing");
         var source = Path.Combine(directory, "timeline.json");
@@ -110,24 +112,28 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             await shared.FlushAsync();
             await File.WriteAllTextAsync(migrated, "1\n", cancel);
         }
-        return await InvokeAsync(shared, () => new WorkspaceTimeline(shared, directory, transport), cancel);
+        return await InvokeAsync(shared, () => new WorkspaceTimeline(shared, directory, transport, session), cancel);
     }
 
-    public ValueTask<T> EditAsync<T>(Func<TimelineDocument, T> action, CancellationToken cancel = default) =>
-        InvokeAsync(shared, () => Edit(action), cancel);
+    public ValueTask<T> EditAsync<T>(Func<TimelineDocument, T> action, CancellationToken cancel = default,
+        string? description = null, string? detail = null) =>
+        InvokeAsync(shared, () => Edit(action, description, detail), cancel);
 
-    private T Edit<T>(Func<TimelineDocument, T> action)
+    private T Edit<T>(Func<TimelineDocument, T> action, string? description, string? detail)
     {
         using var transaction = shared.Crdt.BeginTransaction();
         var before = ReadClips().Clips.ToDictionary(clip => clip.Id);
         var next = TimelineDocument.Project(before.Values);
         var result = action(next);
+        var changed = false;
         foreach (var clip in next.Clips)
         {
             if (!before.Remove(clip.Id, out var existing) || existing != clip)
             {
                 RegisterAsset(assets, clip.Asset);
                 clips.Set(Key(clip.Id), Serialize(clip));
+                changed = true;
+                detail ??= clip.Asset.Name;
             }
         }
         foreach (var id in before.Keys)
@@ -135,7 +141,10 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             var key = Key(id);
             removed.Set(key, true);
             clips.Delete(key);
+            changed = true;
+            detail ??= before[id].Asset.Name;
         }
+        if (changed) session.Record(description ?? "Edited timeline", detail);
         return result;
     }
 
@@ -162,7 +171,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                 try { File.Move(path, target); }
                 catch (IOException) when (File.Exists(target)) { }
             }
-            var appended = await EditAsync(timeline => timeline.Append(asset), cancellation);
+            var appended = await EditAsync(timeline => timeline.Append(asset), cancellation, "Imported media", name);
             await shared.FlushAsync();
             return appended;
         }

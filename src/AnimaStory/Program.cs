@@ -22,12 +22,12 @@ internal sealed class DesktopApp : EditorApp
             var window = new Window
             {
                 Title = "AnimaStory",
-                Width = 1080,
-                Height = 720,
-                MinWidth = 690,
-                MinHeight = 440,
-                Content = view
+                Width = 1240,
+                Height = 800,
+                MinWidth = 810,
+                MinHeight = 535
             };
+            window.Content = OperatingSystem.IsWindows() ? DesktopFrame.Build(window, view) : view;
             var safeToClose = false;
             var closing = false;
             window.Closing += async (_, args) =>

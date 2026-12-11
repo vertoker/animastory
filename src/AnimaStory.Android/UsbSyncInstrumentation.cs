@@ -29,7 +29,7 @@ public sealed class UsbSyncInstrumentation : Instrumentation
         try
         {
             RunAsync().GetAwaiter().GetResult();
-            result.PutString("stream", fullProject ? "Android verified the complete workspace and decoded the downloaded video.\n" :
+            result.PutString("stream", fullProject ? "Android verified the workspace, decoded the video, and saw Windows join and leave the session.\n" :
                 "Android and Windows exchanged edits and retained the clip.\n");
             Finish(Result.Ok, result);
         }
@@ -47,7 +47,7 @@ public sealed class UsbSyncInstrumentation : Instrumentation
         var file = Path.Combine(directory, "usb-smoke-token");
         var token = (await File.ReadAllTextAsync(file)).Trim();
         File.Delete(file);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(fullProject ? 80 : 55));
         var cancel = timeout.Token;
         if (fullProject)
         {
@@ -71,17 +71,24 @@ public sealed class UsbSyncInstrumentation : Instrumentation
         var workspace = Path.Combine(directory, "AnimaStory", "workspaces", id);
         var fixture = Path.Combine(directory, "usb-project-audio.wav");
         var backend = new AndroidMediaBackend();
+        var actor = new ProjectActor("usb-android", "Android editor", "Android");
         await using (var offline = await ProjectConnection.OpenLocalAsync(id, workspace, cancel))
         {
+            await offline.Session.SetActorAsync(actor, cancel);
             offline.Project.Append("\nAndroid on a local project\n");
             await using var audio = File.OpenRead(fixture);
             var clip = await offline.Timeline!.ImportAsync(audio, "Android 音声.wav", backend.ProbeAsync, cancel);
-            if (!await offline.Timeline.EditAsync(timeline => timeline.TrimStart(clip.Id, 700), cancel))
+            if (!await offline.Timeline.EditAsync(timeline => timeline.TrimStart(clip.Id, 700), cancel, "Trimmed clip start"))
                 throw new InvalidOperationException("Could not trim the offline audio clip.");
         }
 
         await using var linked = await ProjectConnection.OpenAsync("http://127.0.0.1:5089", id, token, cancel, workspaceDirectory: workspace);
         var timeline = linked.Timeline!;
+        await linked.Session.SetActorAsync(actor, cancel);
+        await linked.Session.SetActivityAsync("Script");
+        while (!linked.Session.Participants.Any(person => person is { Name: "Windows editor", Device: "Windows", Activity: "Timeline", IsLocal: false }))
+            await Task.Delay(100, cancel);
+        await linked.Shared.Sync!.InvokeAsync(() => linked.Project.Append("\nAndroid live edit"), cancel);
         TimelineClip? video;
         do
         {
@@ -97,7 +104,7 @@ public sealed class UsbSyncInstrumentation : Instrumentation
         }
 
         await linked.Shared.DisconnectAsync(cancel);
-        if (!await timeline.EditAsync(edit => edit.TrimEnd(video.Id, 2600), cancel))
+        if (!await timeline.EditAsync(edit => edit.TrimEnd(video.Id, 2600), cancel, "Trimmed clip end"))
             throw new InvalidOperationException("Could not trim the downloaded clip offline.");
         await linked.Shared.Sync!.InvokeAsync(() => linked.Project.Append("\nAndroid reconnect"), cancel);
         await linked.Shared.ConnectAsync(cancel);
@@ -107,9 +114,13 @@ public sealed class UsbSyncInstrumentation : Instrumentation
             await Task.Delay(100, cancel);
             script = await linked.Shared.Sync.InvokeAsync(() => linked.Project.Script, cancel);
         }
+        if (!script.Contains("Windows live edit", StringComparison.Ordinal) || !script.Contains("Android live edit", StringComparison.Ordinal) ||
+            !linked.Session.Actions.Any(entry => entry.Actor.Name == "Windows editor" && entry.Action == "Imported media") ||
+            !linked.Session.Actions.Any(entry => entry.Actor.Name == "Android editor" && entry.Action == "Trimmed clip end"))
+            throw new InvalidOperationException("The shared history or concurrent script edits were incomplete.");
         await linked.Shared.Sync.InvokeAsync(() => linked.Project.Append("\nAndroid verified media"), cancel);
         await linked.Shared.FlushAsync();
-        await Task.Delay(350, cancel);
+        while (linked.Session.Participants.Any(person => person.Name == "Windows editor")) await Task.Delay(100, cancel);
     }
 }
 #endif

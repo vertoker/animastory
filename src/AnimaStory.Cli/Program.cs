@@ -57,43 +57,46 @@ try
     await using var connection = await ProjectConnection.OpenAsync(address, id, token, cancellation);
     await WaitUntilAsync(() => connection.Shared.IsSynced, cancellation);
 
-    string? clipId = null;
     if (command != "show")
     {
-        switch (command)
+        var actor = ProjectActor.Default with { Name = Environment.GetEnvironmentVariable("ANIMASTORY_EDITOR_NAME") ??
+            ProjectActor.PlatformName + " CLI" };
+        await connection.Session.SetActorAsync(actor, cancellation);
+        var expected = await connection.Shared.Sync!.InvokeAsync(() =>
         {
-            case "append":
-                connection.Project.Append(input);
-                break;
-            case "replace":
-                connection.Project.ReplaceUnique(args[2], input);
-                break;
-            case "link":
-                clipId = connection.Project.AttachUnique(args[2], args[3]);
-                break;
-        }
+            string? clipId = null;
+            switch (command)
+            {
+                case "append":
+                    connection.Project.Append(input);
+                    break;
+                case "replace":
+                    connection.Project.ReplaceUnique(args[2], input);
+                    break;
+                case "link":
+                    clipId = connection.Project.AttachUnique(args[2], args[3]);
+                    break;
+            }
+            var source = connection.Shared.Crdt;
+            return (Vector: source.GetStateVector(), Deletes: source.GetDeleteSet(), ClipId: clipId);
+        }, cancellation);
         beganMutation = true;
 
-        var source = connection.Shared.Crdt;
-        var expected = source.Transact(_ => (Vector: source.GetStateVector(), Deletes: source.GetDeleteSet()));
         await using var observer = await ProjectConnection.OpenAsync(address, id, token, cancellation);
-        await WaitUntilAsync(() =>
+        while (!await observer.Shared.Sync!.InvokeAsync(() =>
         {
             if (!observer.Shared.IsSynced) return false;
             var target = observer.Shared.Crdt;
-            return target.Transact(_ =>
-            {
-                if (!target.GetStateVector().IsSupersetOf(expected.Vector)) return false;
-                var observed = target.GetDeleteSet().Clients;
-                return expected.Deletes.Clients.All(pair => observed.TryGetValue(pair.Key, out var actual)
-                    && pair.Value.All(range => actual.Any(cover => cover.Clock <= range.Clock && cover.End >= range.End)));
-            });
-        }, cancellation);
-        Print(observer, id, clipId);
+            if (!target.GetStateVector().IsSupersetOf(expected.Vector)) return false;
+            var observed = target.GetDeleteSet().Clients;
+            return expected.Deletes.Clients.All(pair => observed.TryGetValue(pair.Key, out var actual)
+                && pair.Value.All(range => actual.Any(cover => cover.Clock <= range.Clock && cover.End >= range.End)));
+        }, cancellation)) await Task.Delay(50, cancellation);
+        await PrintAsync(observer, id, expected.ClipId, cancellation);
     }
     else
     {
-        Print(connection, id, null);
+        await PrintAsync(connection, id, null, cancellation);
     }
 
     return 0;
@@ -118,10 +121,10 @@ static async Task WaitUntilAsync(Func<bool> ready, CancellationToken cancellatio
     while (!ready()) await Task.Delay(50, cancellation);
 }
 
-static void Print(ProjectConnection connection, string project, string? clipId)
+static async Task PrintAsync(ProjectConnection connection, string project, string? clipId, CancellationToken cancellation)
 {
-    var snapshot = connection.Shared.Crdt.Transact(_ =>
-        new { project, script = connection.Project.Script, clips = connection.Project.Clips(), clipId });
+    var snapshot = await connection.Shared.Sync!.InvokeAsync(() =>
+        new { project, script = connection.Project.Script, clips = connection.Project.Clips(), clipId }, cancellation);
     Console.WriteLine(JsonSerializer.Serialize(snapshot, new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

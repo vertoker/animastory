@@ -53,3 +53,7 @@ Open and edit existing or new workspaces on the device. Connecting a workspace t
 Timeline changes and the media catalog use separate maps in the same project replica as the script. Edits to different clips merge independently. Concurrent changes to the same clip use the replica's deterministic value, and removal wins over edits to that clip. Concurrent placements that overlap on a lane are displayed in requested start order, then by clip ID, with each following clip shifted just enough to play after the preceding one.
 
 The media worker handles one source at a time behind the WebSocket updates. SHA-256 identifies immutable sources. Upload offsets and partial downloads survive a disconnect or restart. The client can edit the script and place clips as soon as their descriptions arrive. Playback and preview generation use the verified local media files. Disconnecting leaves the full local workspace editable.
+
+### Session and history
+
+The session panel uses live awareness for each connected editor's display name, device, and active workspace area. The project keeps a separate durable history of script changes, links, media imports, and timeline actions. Action IDs keep concurrent entries independent. Offline entries join the shared history on reconnect. Author fields are client-supplied display labels within the server's shared-token trust model.

@@ -2,7 +2,7 @@ using Bit.Bcrdt;
 
 namespace AnimaStory;
 
-public sealed class StoryboardDocument(BcrdtDocument document)
+public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? session = null)
 {
     private BcrdtText Text => document.GetText("script");
     private BcrdtMap Links => document.GetMap("clips");
@@ -14,6 +14,7 @@ public sealed class StoryboardDocument(BcrdtDocument document)
         using var change = document.BeginTransaction();
         if (removed > 0) Text.Delete(offset, removed);
         if (inserted.Length > 0) Text.Insert(offset, inserted);
+        if (removed > 0 || inserted.Length > 0) session?.Record("Edited script");
     }
 
     public string Attach(int start, int length, string name)
@@ -31,12 +32,16 @@ public sealed class StoryboardDocument(BcrdtDocument document)
         clip.Set("start", BcrdtRelativePosition.FromIndex(Text, start, association: 1).Encode());
         clip.Set("end", BcrdtRelativePosition.FromIndex(Text, start + length, association: -1).Encode());
         Links.Set(id, clip);
+        session?.Record("Linked clip to script", name.Trim());
         return id;
     }
 
     public void Append(string markdown)
     {
-        if (markdown.Length > 0) Text.Append(markdown);
+        if (markdown.Length == 0) return;
+        using var change = document.BeginTransaction();
+        Text.Append(markdown);
+        session?.Record("Appended to script");
     }
 
     public void ReplaceUnique(string target, string replacement)

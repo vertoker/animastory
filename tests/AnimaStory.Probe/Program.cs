@@ -6,7 +6,7 @@ var address = Environment.GetEnvironmentVariable("ANIMASTORY_URL") ?? "http://12
 var token = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN") ?? throw new InvalidOperationException("Set ANIMASTORY_TOKEN.");
 var command = args.Length > 0 ? args[0] : "sync";
 var project = args.Length > 1 ? args[1] : "smoke-" + Guid.NewGuid().ToString("N");
-using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(command == "usb-project" ? 70 : 45));
 var cancellation = deadline.Token;
 const string Script = "# Animatic\n\n**Lighthouse** — за́мок · مرحبا · नमस्ते · 日本語 · 🎬\n";
 const string Clip = "Lighthouse sketch.png";
@@ -15,22 +15,28 @@ if (command == "usb-project")
 {
     var file = args.Length > 2 ? args[2] : throw new ArgumentException("Supply the video fixture path.");
     var directory = Directory.CreateTempSubdirectory();
+    var actor = new ProjectActor("usb-windows", "Windows editor", "Windows");
     try
     {
         string videoHash;
         await using (var offline = await ProjectConnection.OpenLocalAsync(project, directory.FullName, cancellation))
         {
+            await offline.Session.SetActorAsync(actor, cancellation);
             offline.Project.Append("# Windows offline\n\nLighthouse\n");
             offline.Project.AttachUnique("Lighthouse", "Windows video");
             await using var input = File.OpenRead(file);
             var imported = await offline.Timeline!.ImportAsync(input, "Windows video.mp4",
                 (_, _) => Task.FromResult(new MediaInfo(MediaKind.Video, 6000, true)), cancellation);
             videoHash = imported.Asset.Sha256!;
-            Check(await offline.Timeline.EditAsync(timeline => timeline.TrimEnd(imported.Id, 4300), cancellation), "Trim Windows clip offline");
+            Check(await offline.Timeline.EditAsync(timeline => timeline.TrimEnd(imported.Id, 4300), cancellation, "Trimmed clip end"), "Trim Windows clip offline");
         }
 
         await using var linked = await ProjectConnection.OpenAsync(address, project, token, cancellation, workspaceDirectory: directory.FullName);
         var timeline = linked.Timeline!;
+        await linked.Session.SetActorAsync(actor, cancellation);
+        await linked.Session.SetActivityAsync("Timeline");
+        await Until(() => linked.Session.Participants.Any(person => person is { Name: "Android editor", Device: "Android", Activity: "Script", IsLocal: false }));
+        await linked.Shared.Sync!.InvokeAsync(() => linked.Project.Append("\nWindows live edit"), cancellation);
         await Until(() => timeline.Snapshot().Clips.Any(clip => clip.Asset.Sha256 == videoHash && clip.LengthMs == 2600) &&
             timeline.Assets().Any(asset => asset.Kind == MediaKind.Audio && timeline.HasAsset(asset)));
         var audio = timeline.Snapshot().Clips.Single(clip => clip.Asset.Kind == MediaKind.Audio);
@@ -40,12 +46,16 @@ if (command == "usb-project")
             "Android WAV SHA-256");
         while (!await linked.Shared.Sync!.InvokeAsync(() => linked.Project.Script.Contains("Android reconnect", StringComparison.Ordinal), cancellation))
             await Task.Delay(65, cancellation);
+        await Until(() => linked.Session.Actions.Any(entry => entry.Actor.Name == "Android editor" && entry.Action == "Trimmed clip end") &&
+            linked.Session.Actions.Any(entry => entry.Actor.Name == "Windows editor" && entry.Action == "Imported media"));
         await linked.Shared.Sync!.InvokeAsync(() =>
         {
             Check(linked.Project.Clips().Single().Quote == "Lighthouse", "Script link after project sync");
+            Check(linked.Project.Script.Contains("Android live edit", StringComparison.Ordinal) &&
+                linked.Project.Script.Contains("Windows live edit", StringComparison.Ordinal), "Both online script edits");
             linked.Project.Append("\nWindows acknowledged project");
         }, cancellation);
-        Console.WriteLine("Windows received the Android WAV, both offline trims, the script update and its clip link.");
+        Console.WriteLine("Windows received the WAV, offline trims and shared script. Windows also saw Android in the active session and the history.");
         while (!await linked.Shared.Sync.InvokeAsync(() => linked.Project.Script.Contains("Android verified media", StringComparison.Ordinal), cancellation))
             await Task.Delay(65, cancellation);
         return;
@@ -114,7 +124,10 @@ if (command == "read")
 if (command == "watch")
 {
     var phrase = args.Length > 2 ? args[2] : throw new ArgumentException("Supply expected phone text.");
-    await Until(() => first.Project.Script.Contains(phrase, StringComparison.Ordinal));
+    await first.Session.SetActorAsync(ProjectActor.Default, cancellation);
+    await first.Session.SetActivityAsync("Script");
+    while (!await first.Shared.Sync!.InvokeAsync(() => first.Project.Script.Contains(phrase, StringComparison.Ordinal), cancellation))
+        await Task.Delay(65, cancellation);
     Console.WriteLine("Phone edit received: " + phrase);
     return;
 }
