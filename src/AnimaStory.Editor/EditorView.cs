@@ -12,7 +12,7 @@ using System.Text.Json;
 
 namespace AnimaStory;
 
-public sealed class EditorView : UserControl
+public sealed partial class EditorView : UserControl
 {
     private static readonly string WorkspaceRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "workspaces");
@@ -71,23 +71,28 @@ public sealed class EditorView : UserControl
         displayName.Text = actor.Name;
         status.TextWrapping = TextWrapping.Wrap;
         markdown = new MarkdownView(script.TextArea.TextView);
-        accountPanel = new ScrollViewer
+        var profile = new StackPanel
         {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = new StackPanel
+            Margin = new Thickness(0, 13, 0, 3),
+            Spacing = 8,
+            Children =
             {
-                Spacing = 9,
-                Children =
+                new StackPanel
                 {
-                    EditorTheme.Card(new StackPanel { Spacing = 4, Children = { EditorTheme.Title(ProjectActor.PlatformName, 14), status } }, new Thickness(11)),
-                    EditorTheme.Label("Display name"), displayName,
-                    EditorTheme.Label("Project ID"), projectId, openLocal,
-                    new Separator { Margin = new Thickness(0, 3) },
-                    EditorTheme.Title("Server connection"), EditorTheme.Label("Server address"), address,
-                    EditorTheme.Label("Access token"), token, connect, disconnect
-                }
+                    Spacing = 3, Margin = new Thickness(0, 0, 0, 6),
+                    Children = { EditorTheme.Title(ProjectActor.PlatformName, 18), status }
+                },
+                EditorTheme.Label("Display name"), displayName,
+                EditorTheme.Label("Project ID"), projectId, openLocal
             }
         };
+        var server = new StackPanel
+        {
+            Margin = new Thickness(0, 13, 0, 3),
+            Spacing = 8,
+            Children = { EditorTheme.Label("Server address"), address, EditorTheme.Label("Access token"), token, connect, disconnect }
+        };
+        accountPanel = EditorTheme.DialogTabs(("Profile", EditorTheme.DialogScroll(profile)), ("Server", EditorTheme.DialogScroll(server)));
         disconnect.IsVisible = false;
         Avalonia.Automation.AutomationProperties.SetName(script, "Script");
         Avalonia.Automation.AutomationProperties.SetName(displayName, "Display name");

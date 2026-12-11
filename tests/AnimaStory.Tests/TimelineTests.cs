@@ -5,6 +5,24 @@ namespace AnimaStory.Tests;
 public sealed class TimelineTests
 {
     [Fact]
+    public void OverlappingTracksKeepTheirTimingAndClipNavigationUsesStartPoints()
+    {
+        var timeline = new TimelineDocument();
+        var asset = new MediaAsset("source.mp4", "Кадр.mp4", MediaKind.Video, 4000, true);
+        var first = timeline.Append(asset);
+        var overlay = timeline.AddTrack(MediaKind.Video);
+        var second = timeline.Insert(asset, overlay.Id, 1250);
+        Assert.Equal(second, timeline.At(MediaKind.Video, 1750));
+        Assert.Equal(first, timeline.At(MediaKind.Video, 1000));
+        Assert.Equal(1250, timeline.ClipBoundary(2000, forward: false));
+        Assert.Equal(1250, timeline.ClipBoundary(0, forward: true));
+        Assert.Equal(0, timeline.ClipBoundary(1250, forward: false));
+        Assert.Null(timeline.ClipBoundary(1250, forward: true));
+        Assert.False(timeline.Move(second.Id, 1500, timeline.TrackFor(first)));
+        Assert.Equal(overlay.Id, timeline.Split(second.Id, 2000)!.TrackId);
+    }
+
+    [Fact]
     public async Task OfflineScriptAndClipLinksReopenWithoutAnyServer()
     {
         var directory = Directory.CreateTempSubdirectory();

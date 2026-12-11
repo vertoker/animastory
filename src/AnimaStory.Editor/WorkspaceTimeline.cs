@@ -7,6 +7,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
 {
     private readonly BcrdtCollaborativeDocument shared;
     private readonly BcrdtMap clips;
+    private readonly BcrdtMap tracks;
     private readonly BcrdtMap removed;
     private readonly BcrdtMap assets;
     private readonly string directory;
@@ -15,6 +16,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim wake = new(0, 1);
     private readonly IDisposable clipObserver;
+    private readonly IDisposable trackObserver;
     private readonly IDisposable removalObserver;
     private readonly IDisposable assetObserver;
     private readonly Task worker;
@@ -28,10 +30,12 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
         this.transport = transport;
         this.session = session;
         clips = shared.Crdt.GetMap("timeline-v1");
+        tracks = shared.Crdt.GetMap("timeline-tracks-v1");
         removed = shared.Crdt.GetMap("timeline-removed-v1");
         assets = shared.Crdt.GetMap("media-v1");
         state = ReadState();
         clipObserver = clips.Observe((_, _) => Capture());
+        trackObserver = tracks.Observe((_, _) => Capture());
         removalObserver = removed.Observe((_, _) => Capture());
         assetObserver = assets.Observe((_, _) => Capture());
         worker = Task.Run(ProcessAsync);
@@ -99,8 +103,11 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             {
                 using var change = shared.Crdt.BeginTransaction();
                 var clips = shared.Crdt.GetMap("timeline-v1");
+                var tracks = shared.Crdt.GetMap("timeline-tracks-v1");
                 var removed = shared.Crdt.GetMap("timeline-removed-v1");
                 var assets = shared.Crdt.GetMap("media-v1");
+                foreach (var track in legacy.Tracks.Where(TimelineDocument.IsAdditionalTrack))
+                    if (!tracks.ContainsKey(Key(track.Id))) tracks.Set(Key(track.Id), JsonSerializer.Serialize(track, TimelineDocument.Json));
                 foreach (var clip in imported)
                 {
                     var key = Key(clip.Id);
@@ -122,10 +129,16 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     private T Edit<T>(Func<TimelineDocument, T> action, string? description, string? detail)
     {
         using var transaction = shared.Crdt.BeginTransaction();
-        var before = ReadClips().Clips.ToDictionary(clip => clip.Id);
-        var next = TimelineDocument.Project(before.Values);
+        var next = ReadClips();
+        var before = next.Clips.ToDictionary(clip => clip.Id);
+        var beforeTracks = next.Tracks.Select(track => track.Id).ToHashSet();
         var result = action(next);
         var changed = false;
+        foreach (var track in next.Tracks.Where(track => !beforeTracks.Contains(track.Id)))
+        {
+            tracks.Set(Key(track.Id), JsonSerializer.Serialize(track, TimelineDocument.Json));
+            changed = true;
+        }
         foreach (var clip in next.Clips)
         {
             if (!before.Remove(clip.Id, out var existing) || existing != clip)
@@ -149,7 +162,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     }
 
     public async Task<TimelineClip> ImportAsync(Stream input, string name, Func<string, CancellationToken, Task<MediaInfo>> probe,
-        CancellationToken cancel)
+        CancellationToken cancel, Guid? track = null, long? start = null)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var cancellation = operation.Token;
@@ -171,7 +184,9 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                 try { File.Move(path, target); }
                 catch (IOException) when (File.Exists(target)) { }
             }
-            var appended = await EditAsync(timeline => timeline.Append(asset), cancellation, "Imported media", name);
+            var appended = await EditAsync(timeline =>
+                start is long at && track is Guid id ? timeline.Insert(asset, id, at) : timeline.Append(asset, track),
+                cancellation, "Imported media", name);
             await shared.FlushAsync();
             return appended;
         }
@@ -191,24 +206,35 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             }
             catch (JsonException) { }
         }
-        return TimelineDocument.Project(items);
+        var lanes = new List<TimelineTrack>();
+        foreach (var (key, value) in tracks)
+        {
+            if (value is not string json) continue;
+            try
+            {
+                var track = JsonSerializer.Deserialize<TimelineTrack>(json, TimelineDocument.Json);
+                if (track is not null && Key(track.Id) == key && TimelineDocument.IsAdditionalTrack(track)) lanes.Add(track);
+            }
+            catch (JsonException) { }
+        }
+        return TimelineDocument.Project(items, lanes);
     }
 
     private async Task ProcessAsync()
     {
         var cancel = lifetime.Token;
         var published = new HashSet<string>(StringComparer.Ordinal);
-        IReadOnlyList<TimelineClip>? last = null;
+        TimelineDocument? last = null;
         while (!cancel.IsCancellationRequested)
         {
             try
             {
                 var current = state;
                 var snapshot = current.Timeline;
-                if (last is null || !last.SequenceEqual(snapshot.Clips))
+                if (last is null || !last.Clips.SequenceEqual(snapshot.Clips) || !last.Tracks.SequenceEqual(snapshot.Tracks))
                 {
                     snapshot.Save(Path.Combine(directory, "timeline.json"));
-                    last = snapshot.Clips;
+                    last = snapshot;
                 }
 
                 if (transport is not null && shared.IsSynced)
@@ -289,6 +315,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
         await InvokeAsync(shared, () =>
         {
             clipObserver.Dispose();
+        trackObserver.Dispose();
             removalObserver.Dispose();
             assetObserver.Dispose();
             return true;

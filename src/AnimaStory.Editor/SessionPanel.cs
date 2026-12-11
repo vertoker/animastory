@@ -28,19 +28,27 @@ internal sealed class SessionPanel
             ItemTemplate = new FuncDataTemplate<ProjectAction>((entry, _) => entry is null ? null : BuildAction(entry))
         };
         ScrollViewer.SetHorizontalScrollBarVisibility(history, ScrollBarVisibility.Disabled);
-        Content = new StackPanel
+        var presence = new StackPanel
         {
-            Spacing = 10,
+            Margin = new Thickness(0, 13, 0, 3),
+            Spacing = 8,
             Children =
             {
                 overview,
-                new ScrollViewer { MaxHeight = compact ? 133 : 169, Content = people },
-                new Separator { Margin = new Thickness(0, 3) },
-                EditorTheme.Title("Project history"),
+                people
+            }
+        };
+        var activity = new StackPanel
+        {
+            Margin = new Thickness(0, 13, 0, 3),
+            Spacing = 6,
+            Children =
+            {
                 emptyHistory,
                 history
             }
         };
+        Content = EditorTheme.DialogTabs(("People", EditorTheme.DialogScroll(presence)), ("History", activity));
         var icon = new PathIcon { Width = 18, Height = 18, Data = Geometry.Parse("M 6,3 A 3,3 0 1 1 6,9 A 3,3 0 0 1 6,3 Z M 13,4 A 2.5,2.5 0 1 1 13,9 A 2.5,2.5 0 0 1 13,4 Z M 0,16 V 14 C 0,11 3,10 6,10 C 9,10 12,11 12,14 V 16 Z M 13,16 V 14 C 13,12.5 12.5,11.3 11.6,10.5 C 14.5,10.2 18,11.4 18,14 V 16 Z") };
         count.Foreground = EditorTheme.OnAccent;
         count.HorizontalAlignment = HorizontalAlignment.Center;
@@ -96,7 +104,7 @@ internal sealed class SessionPanel
                 Grid.SetColumn(connection, 1);
                 entry.Children.Add(new StackPanel { Spacing = 2, Children = { name, activity } });
                 entry.Children.Add(connection);
-                people.Children.Add(EditorTheme.Card(entry, new Thickness(9, 6), radius: 8));
+                people.Children.Add(new Border { Padding = new Thickness(1, 6), Child = entry });
             }
         }
         var entries = session?.Actions;

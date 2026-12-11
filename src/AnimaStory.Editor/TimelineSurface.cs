@@ -8,10 +8,8 @@ namespace AnimaStory;
 
 internal sealed class TimelineSurface : Control
 {
-    private const int RulerHeight = 32;
-    private const int VideoHeight = 63;
-    private const int AudioHeight = 49;
-    internal const int TotalHeight = RulerHeight + VideoHeight + AudioHeight;
+    internal const int RulerHeight = 30;
+    internal const int TrackHeight = 53;
     private static readonly IBrush Video = Brush.Parse("#2E424D");
     private static readonly IBrush Audio = Brush.Parse("#2B413B");
     private static readonly IBrush ClipLabelBackground = Brush.Parse("#D90A0D0F");
@@ -24,22 +22,26 @@ internal sealed class TimelineSurface : Control
     private Point pressed;
     private IPointer? rulerDrag;
     public TimelineDocument Document { get; set; } = new();
+    public IReadOnlyList<TimelineTrack> Rows { get; set; } = [];
     public IReadOnlyDictionary<string, MediaPreview> Previews { get; init; } = new Dictionary<string, MediaPreview>();
     public long Position { get; set; }
     public Guid? Selection { get; set; }
     public double PixelsPerMs { get; set; } = .08;
     public double ViewStart { get; set; }
     public double ViewWidth { get; set; }
-    public event Action<long, TimelineClip?>? Picked;
+    public event Action<long, TimelineClip?, TimelineTrack?>? Picked;
 
     public override void Render(DrawingContext context)
     {
         var left = Math.Max(0, ViewStart);
         var right = Math.Min(Bounds.Width, left + (ViewWidth > 0 ? ViewWidth : Bounds.Width));
         if (right <= left) return;
-        context.FillRectangle(EditorTheme.Lane, new Rect(left, 0, right - left, TotalHeight));
-        context.DrawLine(GridLine, new Point(left, RulerHeight), new Point(right, RulerHeight));
-        context.DrawLine(GridLine, new Point(left, RulerHeight + VideoHeight), new Point(right, RulerHeight + VideoHeight));
+        context.FillRectangle(EditorTheme.Lane, new Rect(left, 0, right - left, Bounds.Height));
+        for (var row = 0; row <= Rows.Count; row++)
+        {
+            var y = RulerHeight + row * TrackHeight;
+            context.DrawLine(GridLine, new Point(left, y), new Point(right, y));
+        }
 
         var step = RulerSteps.FirstOrDefault(value => value * PixelsPerMs >= 55, RulerSteps[^1]);
         for (var time = (long)(left / PixelsPerMs / step) * step; time * PixelsPerMs < right; time += step)
@@ -55,17 +57,21 @@ internal sealed class TimelineSurface : Control
             var width = Math.Max(1, clip.LengthMs * PixelsPerMs - 1);
             if (x + width < left || x > right) continue;
             var video = clip.Asset.Kind == MediaKind.Video;
-            var top = video ? RulerHeight + 3 : RulerHeight + VideoHeight + 3;
-            var height = (video ? VideoHeight : AudioHeight) - 6;
+            var track = Document.TrackFor(clip);
+            var row = 0;
+            while (row < Rows.Count && Rows[row].Id != track) row++;
+            if (row == Rows.Count) continue;
+            var top = RulerHeight + row * TrackHeight + 3;
+            const int height = TrackHeight - 6;
             var rect = new Rect(x, top, width, height);
-            context.DrawRectangle(video ? Video : Audio, null, rect, 4, 4);
-            using (context.PushClip(rect))
+            context.DrawRectangle(video ? Video : Audio, null, rect, 7, 7);
+            using (context.PushClip(new RoundedRect(rect, 7)))
             {
                 if (Previews.TryGetValue(clip.Asset.FileName, out var preview))
                 {
                     if (video && preview.Frames.Count > 0)
                     {
-                        const int cell = 64;
+                        const int cell = 48;
                         var frameHeight = preview.Peaks.Length > 0 ? height - 12 : height;
                         for (var pixel = Math.Max(0, Math.Floor((left - x) / cell) * cell); pixel < width && x + pixel < right; pixel += cell)
                         {
@@ -109,13 +115,13 @@ internal sealed class TimelineSurface : Control
                     }
                 }
             }
-            if (clip.Id == Selection) context.DrawRectangle(null, Selected, rect.Deflate(1), 4, 4);
+            if (clip.Id == Selection) context.DrawRectangle(null, Selected, rect.Deflate(1), 6, 6);
         }
 
         var playhead = Position * PixelsPerMs;
         if (playhead >= left && playhead <= right)
         {
-            context.DrawLine(Playhead, new Point(playhead, 0), new Point(playhead, TotalHeight));
+            context.DrawLine(Playhead, new Point(playhead, 0), new Point(playhead, Bounds.Height));
             context.FillRectangle(EditorTheme.Accent, new Rect(Math.Max(0, playhead - 4), 0, 8, 4), 1);
         }
     }
@@ -172,8 +178,8 @@ internal sealed class TimelineSurface : Control
     private void Pick(Point point)
     {
         var time = (long)Math.Clamp(point.X / PixelsPerMs, 0, Document.DurationMs);
-        var clip = point.Y < RulerHeight ? null : Document.At(
-            point.Y < RulerHeight + VideoHeight ? MediaKind.Video : MediaKind.Audio, time);
-        Picked?.Invoke(time, clip);
+        var row = point.Y < RulerHeight ? -1 : (int)(point.Y - RulerHeight) / TrackHeight;
+        var track = row >= 0 && row < Rows.Count ? Rows[row] : null;
+        Picked?.Invoke(time, track is null ? null : Document.At(track.Id, time), track);
     }
 }

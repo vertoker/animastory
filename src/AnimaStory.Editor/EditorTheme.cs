@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -74,4 +75,23 @@ public static class EditorTheme
         ToolTip.SetTip(result, name);
         return result;
     }
+
+    public static TabControl DialogTabs(params (string Label, Control Body)[] tabs) => new()
+    {
+        Padding = new Thickness(0),
+        ItemsSource = tabs.Select(tab => new TabItem
+        {
+            Header = tab.Label,
+            Padding = new Thickness(13, 9),
+            Content = tab.Body
+        }).ToArray(),
+        SelectedIndex = 0
+    };
+
+    public static ScrollViewer DialogScroll(Control content) => new()
+    {
+        Content = content,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
 }

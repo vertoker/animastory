@@ -157,6 +157,7 @@ internal sealed class DesktopMediaBackend : IMediaBackend, IDisposable
                     if (player == current) Failed?.Invoke("LibVLC could not play this file.");
                 });
                 using var media = new Media(engine.Value, path, FromType.FromPath);
+                if (view is null) media.AddOption(":no-video");
                 if (!current.Play(media)) throw new InvalidDataException("LibVLC could not open this file.");
             }
             catch (Exception error)

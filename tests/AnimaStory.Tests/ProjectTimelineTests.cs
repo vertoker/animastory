@@ -11,19 +11,56 @@ public sealed class ProjectTimelineTests
             var edit = Directory.CreateDirectory(Path.Combine(root.FullName, "editing"));
             var media = edit.CreateSubdirectory("media");
             await File.WriteAllBytesAsync(Path.Combine(media.FullName, "local.mp4"), [1, 2, 3, 4]);
-            var old = new TimelineDocument();
-            var clip = old.Append(new MediaAsset("local.mp4", "Сцена.mp4", MediaKind.Video, 4000, true));
-            old.Save(Path.Combine(edit.FullName, "timeline.json"));
+            var legacyClip = Guid.NewGuid();
+            await File.WriteAllTextAsync(Path.Combine(edit.FullName, "timeline.json"), $$"""
+                { "version": 1, "clips": [{
+                  "id": "{{legacyClip}}", "asset": { "fileName": "local.mp4", "name": "Сцена.mp4",
+                  "kind": "video", "durationMs": 4000, "hasAudio": true }, "startMs": 0, "inMs": 0, "lengthMs": 4000
+                }] }
+                """);
             await using (var project = await ProjectConnection.OpenLocalAsync("legacy", root.FullName))
             {
                 var asset = Assert.Single(project.Timeline!.Assets());
                 Assert.Equal("9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a", asset.Sha256);
                 Assert.True(project.Timeline.HasAsset(asset));
-                Assert.True(await project.Timeline.EditAsync(timeline => timeline.Remove(clip.Id)));
+                Assert.Equal(Guid.Empty, Assert.Single(project.Timeline.Snapshot().Clips).TrackId);
+                Assert.True(await project.Timeline.EditAsync(timeline => timeline.Remove(legacyClip)));
             }
             await using var reopened = await ProjectConnection.OpenLocalAsync("legacy", root.FullName);
             Assert.Empty(reopened.Timeline!.Snapshot().Clips);
             Assert.True(reopened.Timeline.HasAsset(Assert.Single(reopened.Timeline.Assets())));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ConcurrentLayersConvergeAndEmptyTracksSurviveReopening()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var onePath = Path.Combine(root.FullName, "one");
+            Guid empty;
+            using (var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            {
+                await using var first = await ProjectConnection.OpenLocalAsync("layers", onePath, cancellation.Token);
+                await using var other = await ProjectConnection.OpenLocalAsync("layers", Path.Combine(root.FullName, "two"), cancellation.Token);
+                var one = first.Timeline!;
+                var two = other.Timeline!;
+                var asset = new MediaAsset("voice.wav", "声.wav", MediaKind.Audio, 2000, true);
+                await one.EditAsync(timeline => timeline.Insert(asset, timeline.AddTrack(MediaKind.Audio).Id, 100));
+                await two.EditAsync(timeline => timeline.Insert(asset, timeline.AddTrack(MediaKind.Audio).Id, 100));
+                empty = (await one.EditAsync(timeline => timeline.AddTrack(MediaKind.Video))).Id;
+                Exchange(first, other);
+
+                var snapshot = one.Snapshot();
+                Assert.Equal(snapshot.Tracks.ToArray(), two.Snapshot().Tracks.ToArray());
+                Assert.Equal(2, snapshot.Clips.Select(clip => clip.TrackId).Distinct().Count());
+                Assert.All(snapshot.Clips, clip => Assert.Equal(100, clip.StartMs));
+            }
+            await using var reopened = await ProjectConnection.OpenLocalAsync("layers", onePath);
+            Assert.Contains(reopened.Timeline!.Snapshot().Tracks, track => track.Id == empty);
+            Assert.Equal(2, reopened.Timeline.Snapshot().Clips.Count);
         }
         finally { root.Delete(recursive: true); }
     }

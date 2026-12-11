@@ -14,20 +14,26 @@ internal sealed class TimelineEditor : IDisposable
 {
     private readonly IMediaBackend backend;
     private readonly IMediaTransport video;
-    private readonly IMediaTransport audio;
+    private readonly Dictionary<Guid, AudioLane> audio = [];
     private readonly ScrollViewer scroll;
     private readonly TimelineSurface surface;
+    private readonly StackPanel headings = new() { Background = EditorTheme.Surface };
+    private readonly ScrollViewer trackScroll;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly Stopwatch clock = new();
     private static readonly Geometry PlayIcon = Geometry.Parse("M 5,2 L 14,8 L 5,14 Z");
     private static readonly Geometry PauseIcon = Geometry.Parse("M 4,2 H 7 V 14 H 4 Z M 9,2 H 12 V 14 H 9 Z");
     private static readonly Geometry StartIcon = Geometry.Parse("M 2,3 H 4 V 13 H 2 Z M 13,3 L 6,8 L 13,13 Z");
+    private static readonly Geometry NextIcon = Geometry.Parse("M 12,3 H 14 V 13 H 12 Z M 3,3 L 10,8 L 3,13 Z");
+    private readonly Button previous = EditorTheme.Button("Previous clip");
+    private readonly Button next = EditorTheme.Button("Next clip");
     private readonly Button play = EditorTheme.Button("Play", primary: true);
     private readonly PathIcon playGlyph = new() { Data = PlayIcon, Width = 17, Height = 17 };
     private readonly Button add = EditorTheme.Button("Import");
     private readonly Button libraryImport = EditorTheme.Button("Import");
     private readonly Button insertAsset = EditorTheme.Button("Add to timeline", primary: true);
     private readonly Button edit = EditorTheme.Button("Clip actions");
+    private readonly Button tracksMenu = EditorTheme.Button("+ Track");
     private readonly TextBlock positionLabel = EditorTheme.Label("", 12);
     private readonly ListBox libraryList = new() { Background = Brushes.Transparent };
     private readonly TextBlock libraryEmpty = EditorTheme.Label("No media imported");
@@ -42,12 +48,13 @@ internal sealed class TimelineEditor : IDisposable
     private readonly MenuItem trimStart = new() { Header = "Trim start to playhead" };
     private readonly MenuItem trimEnd = new() { Header = "Trim end to playhead" };
     private readonly MenuItem move = new() { Header = "Move start to playhead" };
+    private readonly MenuItem moveTrack = new() { Header = "Move to track" };
     private TimelineDocument document = new();
     private CancellationTokenSource workspaceLifetime = new();
     private WorkspaceTimeline? workspace;
     private TimelineClip? activeVideo;
-    private TimelineClip? activeAudio;
     private Guid? selected;
+    private TimelineTrack? selectedTrack;
     private long position;
     private long clockStart;
     private long clockCheckAfter;
@@ -60,37 +67,37 @@ internal sealed class TimelineEditor : IDisposable
     {
         this.backend = backend;
         video = backend.CreateTransport(video: true);
-        audio = backend.CreateTransport(video: false);
         video.Failed += OnPlaybackError;
-        audio.Failed += OnPlaybackError;
-        surface = new TimelineSurface { Height = TimelineSurface.TotalHeight, Previews = previews };
+        surface = new TimelineSurface { Previews = previews };
         Avalonia.Automation.AutomationProperties.SetName(surface, "Timeline ruler and media tracks");
         scroll = new ScrollViewer { Content = surface, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         scroll.ScrollChanged += (_, _) => UpdateViewport();
         scroll.SizeChanged += (_, _) => ResizeTimeline();
-        surface.Picked += (time, clip) =>
+        surface.Picked += (time, clip, track) =>
         {
             Activated?.Invoke();
-            if (clip is not null) selected = clip.Id;
+            if (track is not null) SelectTrack(track, clip?.Id);
             Seek(time);
         };
 
         var viewport = new Grid { ClipToBounds = true, Background = Brushes.Black };
         viewport.Children.Add(emptyPreview);
         if (video.Surface is { } display) viewport.Children.Add(display);
-        var transport = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,*"), ColumnSpacing = 5,
+        var transport = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,*"), ColumnSpacing = 5,
             Margin = new Thickness(6, 0, 9, 0) };
-        var rewind = EditorTheme.Button("Start");
-        SetGlyph(rewind, StartIcon, "Go to start");
+        SetGlyph(previous, StartIcon, "Previous clip");
+        SetGlyph(next, NextIcon, "Next clip");
         play.Content = playGlyph;
-        rewind.Click += (_, _) => { Activated?.Invoke(); Seek(0); };
-        Place(transport, rewind, 1);
+        previous.Click += (_, _) => JumpToBoundary(forward: false);
+        next.Click += (_, _) => JumpToBoundary(forward: true);
+        Place(transport, previous, 1);
         Place(transport, play, 2);
+        Place(transport, next, 3);
         positionLabel.HorizontalAlignment = HorizontalAlignment.Right;
         positionLabel.FontFamily = new FontFamily("monospace");
         positionLabel.FontSize = compact ? 10 : 12;
-        Place(transport, positionLabel, 3);
+        Place(transport, positionLabel, 4);
         var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 6, MinHeight = 112 };
         preview.Children.Add(new Border { Background = Brushes.Black, CornerRadius = new CornerRadius(15),
             ClipToBounds = true, Child = viewport });
@@ -99,7 +106,9 @@ internal sealed class TimelineEditor : IDisposable
         Preview = EditorTheme.Card(preview, compact ? new Thickness(0) : new Thickness(8), radius: 16);
 
         var remove = new MenuItem { Header = "Remove clip" };
-        edit.Flyout = new MenuFlyout { ItemsSource = new[] { split, trimStart, trimEnd, move, remove } };
+        var clipMenu = new MenuFlyout { ItemsSource = new[] { split, trimStart, trimEnd, move, moveTrack, remove } };
+        clipMenu.Opening += (_, _) => BuildMoveTrackMenu();
+        edit.Flyout = clipMenu;
         split.Click += async (_, _) => await ChangeAsync("Split clip", (copy, id) => copy.Split(id, position)?.Id);
         trimStart.Click += async (_, _) => await ChangeAsync("Trimmed clip start", (copy, id) => copy.TrimStart(id, position) ? id : null);
         trimEnd.Click += async (_, _) => await ChangeAsync("Trimmed clip end", (copy, id) => copy.TrimEnd(id, position) ? id : null);
@@ -107,6 +116,11 @@ internal sealed class TimelineEditor : IDisposable
         remove.Click += async (_, _) => await ChangeAsync("Removed clip", (copy, id) => copy.Remove(id) ? id : null);
         add.Click += PickFiles;
         libraryImport.Click += PickFiles;
+        var videoTrack = new MenuItem { Header = "Video track" };
+        var audioTrack = new MenuItem { Header = "Audio track" };
+        tracksMenu.Flyout = new MenuFlyout { ItemsSource = new[] { videoTrack, audioTrack } };
+        videoTrack.Click += async (_, _) => await AddTrackFromUiAsync(MediaKind.Video);
+        audioTrack.Click += async (_, _) => await AddTrackFromUiAsync(MediaKind.Audio);
         play.Click += (_, _) => { Activated?.Invoke(); TogglePlayback(); };
         timer.Tick += (_, _) => Tick();
 
@@ -116,22 +130,33 @@ internal sealed class TimelineEditor : IDisposable
         Avalonia.Automation.AutomationProperties.SetName(zoomIn, "Zoom in");
         zoomOut.Click += (_, _) => Zoom(0.5);
         zoomIn.Click += (_, _) => Zoom(2);
-        var tools = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 5 };
+        var tools = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto"), ColumnSpacing = 5 };
         Place(tools, add, 0);
-        Place(tools, edit, 1);
-        Place(tools, zoomOut, 2);
-        Place(tools, zoomIn, 3);
+        Place(tools, tracksMenu, 1);
+        Place(tools, edit, 2);
+        Place(tools, zoomOut, 3);
+        Place(tools, zoomIn, 4);
+        if (compact)
+        {
+            foreach (var button in new[] { add, tracksMenu, edit, zoomOut, zoomIn })
+            {
+                button.MinWidth = 34;
+                button.Padding = new Thickness(6, 0);
+                button.FontSize = 11;
+            }
+        }
 
-        var lanes = new Grid { ColumnDefinitions = new ColumnDefinitions("51,*"), ClipToBounds = true };
-        var headings = new Grid { RowDefinitions = new RowDefinitions("32,63,49"), Height = TimelineSurface.TotalHeight,
-            VerticalAlignment = VerticalAlignment.Top, Background = EditorTheme.Surface };
-        AddTrackLabel(headings, "Video", 1);
-        AddTrackLabel(headings, "Audio", 2);
+        var lanes = new Grid { ColumnDefinitions = new ColumnDefinitions(compact ? "56,*" : "84,*"), ClipToBounds = true };
         Place(lanes, headings, 0);
         Place(lanes, scroll, 1);
+        trackScroll = new ScrollViewer
+        {
+            Content = lanes, MaxHeight = compact ? 223 : 278,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
         var tracksBody = new StackPanel { Spacing = 6 };
         if (!compact) tracksBody.Children.Add(tools);
-        tracksBody.Children.Add(new Border { ClipToBounds = true, CornerRadius = new CornerRadius(7), Child = lanes });
+        tracksBody.Children.Add(new Border { ClipToBounds = true, CornerRadius = new CornerRadius(9), Child = trackScroll });
         if (compact) tracksBody.Children.Add(tools);
         tracksBody.Children.Add(transferMessage);
         tracksBody.Children.Add(message);
@@ -140,8 +165,8 @@ internal sealed class TimelineEditor : IDisposable
         libraryList.ItemTemplate = new FuncDataTemplate<LibraryItem>((item, _) => item is null ? null : BuildLibraryItem(item));
         ScrollViewer.SetHorizontalScrollBarVisibility(libraryList, ScrollBarVisibility.Disabled);
         insertAsset.IsVisible = insertAsset.IsEnabled = false;
+        insertAsset.Click += (_, _) => ShowInsertMenu();
         libraryList.SelectionChanged += (_, _) => insertAsset.IsEnabled = libraryList.SelectedItem is LibraryItem;
-        insertAsset.Click += async (_, _) => await InsertAssetAsync();
         libraryMessage.TextWrapping = TextWrapping.Wrap;
         libraryMessage.IsVisible = false;
         libraryEmpty.HorizontalAlignment = HorizontalAlignment.Center;
@@ -182,8 +207,10 @@ internal sealed class TimelineEditor : IDisposable
         workspace = next;
         document = new TimelineDocument();
         selected = null;
+        selectedTrack = null;
         position = 0;
         scroll.Offset = default;
+        trackScroll.Offset = default;
         SetMessage(null);
         loading = false;
         if (workspace is not null) workspace.Changed += OnWorkspaceChanged;
@@ -195,7 +222,8 @@ internal sealed class TimelineEditor : IDisposable
     private void RefreshWorkspace(bool assetsChanged)
     {
         var current = workspace?.Snapshot() ?? new TimelineDocument();
-        var editsChanged = !document.Clips.SequenceEqual(current.Clips);
+        var trackChanges = !document.Tracks.SequenceEqual(current.Tracks);
+        var editsChanged = trackChanges || !document.Clips.SequenceEqual(current.Clips);
         document = current;
         var transfer = workspace?.TransferStatus;
         transferMessage.Text = transfer;
@@ -210,7 +238,8 @@ internal sealed class TimelineEditor : IDisposable
                 if (additions.Length > 0) _ = LoadPreviewsAsync(source, additions, workspaceLifetime.Token);
                 // A downloaded source can arrive after the playhead has entered its clip.
                 if (activeVideo is { } v && v.Id == unavailableVideo && source.HasAsset(v.Asset)) activeVideo = null;
-                if (activeAudio is { } a && a.Id == unavailableAudio && source.HasAsset(a.Asset)) activeAudio = null;
+                foreach (var lane in audio.Values)
+                    if (lane.Clip is { } a && a.Id == lane.Unavailable && source.HasAsset(a.Asset)) lane.Clip = null;
             }
             RefreshTimeline();
             RefreshLibrary();
@@ -239,31 +268,122 @@ internal sealed class TimelineEditor : IDisposable
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         var duration = EditorTheme.Label($"{asset.Kind} · {TimelineSurface.FormatTime(asset.DurationMs, false)}" +
             (item.Available ? "" : " · Waiting for file"), 11);
-        var thumb = new Border { Background = EditorTheme.Surface, Width = 58, Height = 36, CornerRadius = new CornerRadius(5),
+        var thumb = new Border { Background = EditorTheme.Lane, Width = 62, Height = 62, CornerRadius = new CornerRadius(12),
             ClipToBounds = true, Child = item.Thumbnail is { } frame ? new Image { Source = frame, Stretch = Stretch.UniformToFill } :
                 new TextBlock { Text = asset.Kind == MediaKind.Audio ? "Audio" : "Video", FontSize = 10, Foreground = EditorTheme.Muted,
                     VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center } };
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("58,*"), ColumnSpacing = 9 };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("62,*"), ColumnSpacing = 11 };
+        ToolTip.SetTip(row, asset.Name);
         Place(row, thumb, 0);
         Place(row, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3, Children = { name, duration } }, 1);
         return row;
     }
 
-    private async Task InsertAssetAsync()
+    private void ShowInsertMenu()
     {
-        if (workspace is not { } target || libraryList.SelectedItem is not LibraryItem item) return;
-        var cancel = workspaceLifetime.Token;
+        if (libraryList.SelectedItem is not LibraryItem selectedItem) return;
+        var items = new List<MenuItem>();
+        foreach (var track in document.Tracks.Where(track => track.Kind == selectedItem.Asset.Kind))
+        {
+            var menu = new MenuItem { Header = TrackLabel(track) };
+            menu.Click += async (_, _) => await RunTimelineActionAsync(async () =>
+                await PlaceAssetAsync(selectedItem.Asset, track.Id, position));
+            items.Add(menu);
+        }
+        var create = new MenuItem { Header = "New " + selectedItem.Asset.Kind.ToString().ToLowerInvariant() + " track" };
+        create.Click += async (_, _) => await RunTimelineActionAsync(async () =>
+        {
+            var track = await AddTrackAsync(selectedItem.Asset.Kind);
+            await PlaceAssetAsync(selectedItem.Asset, track.Id, position);
+        });
+        items.Add(create);
+        new MenuFlyout { ItemsSource = items }.ShowAt(insertAsset);
+    }
+
+    private void BuildMoveTrackMenu()
+    {
+        var clip = document.Clips.FirstOrDefault(clip => clip.Id == selected);
+        if (clip is null) return;
+        moveTrack.ItemsSource = document.Tracks.Where(track => track.Kind == clip.Asset.Kind && track.Id != document.TrackFor(clip))
+            .Select(track =>
+            {
+                var menu = new MenuItem { Header = TrackLabel(track) };
+                menu.Click += async (_, _) => await RunTimelineActionAsync(() => MoveClipAsync(clip.Id, track.Id, clip.StartMs));
+                return menu;
+            }).ToArray();
+    }
+
+    private async Task AddTrackFromUiAsync(MediaKind kind) =>
+        await RunTimelineActionAsync(async () => await AddTrackAsync(kind));
+
+    private async Task RunTimelineActionAsync(Func<Task> action)
+    {
         try
         {
-            var clip = await target.EditAsync(timeline => timeline.Append(item.Asset), cancel, "Placed clip", item.Asset.Name);
-            if (cancel.IsCancellationRequested) return;
-            selected = clip.Id;
-            RefreshWorkspace(assetsChanged: false);
-            Seek(clip.StartMs);
-            SetMessage("Added to timeline");
+            Activated?.Invoke();
+            await action();
+            SetMessage(null);
         }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (OperationCanceledException) { }
         catch (Exception error) { SetMessage(error.Message); }
+    }
+
+    internal async Task<TimelineTrack> AddTrackAsync(MediaKind kind)
+    {
+        var source = workspace ?? throw new InvalidOperationException("Open a workspace first.");
+        var cancellation = workspaceLifetime.Token;
+        var track = await source.EditAsync(timeline => timeline.AddTrack(kind), cancellation, $"Added {kind.ToString().ToLowerInvariant()} track");
+        cancellation.ThrowIfCancellationRequested();
+        RefreshWorkspace(assetsChanged: false);
+        SelectTrack(track);
+        var index = surface.Rows.ToList().FindIndex(row => row.Id == track.Id);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (selectedTrack?.Id != track.Id) return;
+            var top = TimelineSurface.RulerHeight + index * TimelineSurface.TrackHeight;
+            var offset = trackScroll.Offset.Y;
+            if (top < offset || top + TimelineSurface.TrackHeight > offset + trackScroll.Viewport.Height)
+                trackScroll.Offset = new Vector(0, Math.Max(0, top - TimelineSurface.TrackHeight));
+        }, DispatcherPriority.Background);
+        return track;
+    }
+
+    internal async Task<TimelineClip> PlaceAssetAsync(MediaAsset asset, Guid track, long start)
+    {
+        var source = workspace ?? throw new InvalidOperationException("Open a workspace first.");
+        var cancellation = workspaceLifetime.Token;
+        var clip = await source.EditAsync(timeline => timeline.Insert(asset, track, start), cancellation, "Placed clip", asset.Name);
+        cancellation.ThrowIfCancellationRequested();
+        ShowClip(clip);
+        return clip;
+    }
+
+    internal async Task MoveClipAsync(Guid id, Guid track, long start)
+    {
+        var source = workspace ?? throw new InvalidOperationException("Open a workspace first.");
+        var cancellation = workspaceLifetime.Token;
+        var moved = await source.EditAsync(timeline => timeline.Move(id, start, track), cancellation, "Moved clip");
+        cancellation.ThrowIfCancellationRequested();
+        if (!moved) throw new InvalidOperationException("Choose a compatible track and an open time range.");
+        ShowClip(source.Snapshot().Clips.Single(clip => clip.Id == id));
+    }
+
+    internal async Task<TimelineClip> ImportAsync(Stream input, string name, Guid? track, long? start)
+    {
+        var source = workspace ?? throw new InvalidOperationException("Open a workspace first.");
+        var cancellation = workspaceLifetime.Token;
+        var clip = await source.ImportAsync(input, name, backend.ProbeAsync, cancellation, track, start);
+        cancellation.ThrowIfCancellationRequested();
+        ShowClip(clip);
+        return clip;
+    }
+
+    private void ShowClip(TimelineClip clip)
+    {
+        Pause();
+        RefreshWorkspace(assetsChanged: true);
+        SelectTrack(document.Tracks.First(track => track.Id == document.TrackFor(clip)), clip.Id);
+        Seek(clip.StartMs);
     }
 
     public void SetVisible(bool value)
@@ -280,7 +400,7 @@ internal sealed class TimelineEditor : IDisposable
 
     private async void PickFiles(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (workspace is not { } target || sender is not Control origin || TopLevel.GetTopLevel(origin)?.StorageProvider is not { CanOpen: true } picker) return;
+        if (workspace is null || sender is not Control origin || TopLevel.GetTopLevel(origin)?.StorageProvider is not { CanOpen: true } picker) return;
         var cancellation = workspaceLifetime.Token;
         loading = true;
         RefreshControls();
@@ -303,12 +423,7 @@ internal sealed class TimelineEditor : IDisposable
                     try
                     {
                         await using var input = await file.OpenReadAsync();
-                        var clip = await target.ImportAsync(input, file.Name, backend.ProbeAsync, cancellation);
-                        cancellation.ThrowIfCancellationRequested();
-                        selected = clip.Id;
-                        Pause();
-                        RefreshWorkspace(assetsChanged: true);
-                        Seek(clip.StartMs);
+                        await ImportAsync(input, file.Name, null, null);
                     }
                     catch (Exception error) when (!cancellation.IsCancellationRequested)
                     {
@@ -399,8 +514,16 @@ internal sealed class TimelineEditor : IDisposable
     {
         var elapsed = clock.ElapsedMilliseconds;
         var estimate = clockStart + elapsed;
-        var clip = activeVideo ?? activeAudio;
-        long? observed = activeVideo is null ? audio.PlaybackPositionMs : video.PlaybackPositionMs;
+        var clip = activeVideo;
+        var observed = video.PlaybackPositionMs;
+        if (observed is null)
+            foreach (var lane in audio.Values)
+                if (lane.Transport.PlaybackPositionMs is long playback && lane.Clip is not null)
+                {
+                    observed = playback;
+                    clip = lane.Clip;
+                    break;
+                }
         if (clip is not null && observed is long source && source >= clip.InMs && source <= clip.InMs + clip.LengthMs &&
             elapsed >= clockCheckAfter)
         {
@@ -418,7 +541,7 @@ internal sealed class TimelineEditor : IDisposable
         FollowPlayhead();
     }
 
-    private void Seek(long next)
+    internal void Seek(long next)
     {
         position = Math.Clamp(next, 0, document.DurationMs);
         if (clock.IsRunning)
@@ -437,7 +560,19 @@ internal sealed class TimelineEditor : IDisposable
         if (!visible) return;
         var time = position == document.DurationMs ? Math.Max(0, position - 1) : position;
         UpdateTransport(video, ref activeVideo, ref unavailableVideo, document.At(MediaKind.Video, time), time, seek);
-        UpdateTransport(audio, ref activeAudio, ref unavailableAudio, document.At(MediaKind.Audio, time), time, seek);
+        foreach (var track in document.Tracks)
+        {
+            var clip = document.At(track.Id, time);
+            if (clip?.Id == activeVideo?.Id || clip?.Asset.HasAudio != true) clip = null;
+            if (!audio.TryGetValue(track.Id, out var lane))
+            {
+                if (clip is null) continue;
+                var transport = backend.CreateTransport(video: false);
+                transport.Failed += OnPlaybackError;
+                audio.Add(track.Id, lane = new AudioLane(transport));
+            }
+            UpdateTransport(lane.Transport, ref lane.Clip, ref lane.Unavailable, clip, time, seek);
+        }
         var hasVideo = activeVideo is not null && unavailableVideo is null;
         if (video.Surface is { } display) display.IsVisible = hasVideo;
         emptyPreview.IsVisible = !hasVideo;
@@ -446,7 +581,6 @@ internal sealed class TimelineEditor : IDisposable
     }
 
     private Guid? unavailableVideo;
-    private Guid? unavailableAudio;
 
     private void UpdateTransport(IMediaTransport transport, ref TimelineClip? current, ref Guid? unavailable, TimelineClip? next, long time, bool seek)
     {
@@ -469,17 +603,35 @@ internal sealed class TimelineEditor : IDisposable
 
     public void StopPlayback() => Pause();
 
+    internal long Position => position;
+    internal bool IsPlaying => clock.IsRunning;
+    internal void SetPlayback(bool playing)
+    {
+        if (playing != IsPlaying) TogglePlayback();
+    }
+
+    private void JumpToBoundary(bool forward)
+    {
+        if (document.ClipBoundary(position, forward) is not long start) return;
+        Activated?.Invoke();
+        var clip = document.Clips.FirstOrDefault(clip => clip.StartMs == start && document.TrackFor(clip) == selectedTrack?.Id)
+            ?? document.Clips.First(clip => clip.StartMs == start);
+        SelectTrack(document.Tracks.First(track => track.Id == document.TrackFor(clip)), clip.Id);
+        Seek(start);
+    }
+
     private void SetPlaying(bool playing)
     {
         video.SetPlaying(playing);
-        audio.SetPlaying(playing);
+        foreach (var lane in audio.Values) lane.Transport.SetPlaying(playing);
     }
 
     private void ReleaseTransports()
     {
-        activeVideo = activeAudio = null;
-        unavailableVideo = unavailableAudio = null;
+        activeVideo = null;
+        unavailableVideo = null;
         video.Clear();
+        foreach (var lane in audio.Values) lane.Transport.Dispose();
         audio.Clear();
     }
 
@@ -492,6 +644,15 @@ internal sealed class TimelineEditor : IDisposable
     private void RefreshTimeline()
     {
         surface.Document = document;
+        var rows = document.Tracks.Where(track => track.Kind == MediaKind.Video).Reverse()
+            .Concat(document.Tracks.Where(track => track.Kind == MediaKind.Audio)).ToArray();
+        if (!surface.Rows.SequenceEqual(rows))
+        {
+            surface.Rows = rows;
+            surface.Height = TimelineSurface.RulerHeight + rows.Length * TimelineSurface.TrackHeight;
+            selectedTrack = rows.FirstOrDefault(track => track.Id == selectedTrack?.Id);
+            RefreshHeadings();
+        }
         ResizeTimeline();
         RefreshControls();
     }
@@ -502,9 +663,14 @@ internal sealed class TimelineEditor : IDisposable
         var inside = clip is not null && position > clip.StartMs && position < clip.EndMs;
         split.IsEnabled = trimStart.IsEnabled = trimEnd.IsEnabled = inside;
         move.IsEnabled = clip is not null && clip.StartMs != position;
+        moveTrack.IsEnabled = clip is not null && document.Tracks.Any(track =>
+            track.Kind == clip.Asset.Kind && track.Id != document.TrackFor(clip));
         edit.IsEnabled = clip is not null;
         add.IsEnabled = libraryImport.IsEnabled = workspace is not null && !loading;
+        tracksMenu.IsEnabled = workspace is not null;
         play.IsEnabled = document.DurationMs > 0;
+        previous.IsEnabled = document.ClipBoundary(position, forward: false) is not null;
+        next.IsEnabled = document.ClipBoundary(position, forward: true) is not null;
         var label = clock.IsRunning ? "Pause" : "Play";
         if (playGlyph.Data != (clock.IsRunning ? PauseIcon : PlayIcon)) playGlyph.Data = clock.IsRunning ? PauseIcon : PlayIcon;
         if (Avalonia.Automation.AutomationProperties.GetName(play) != label)
@@ -563,11 +729,40 @@ internal sealed class TimelineEditor : IDisposable
         ToolTip.SetTip(button, label);
     }
 
-    private static void AddTrackLabel(Grid grid, string label, int row)
+    private void SelectTrack(TimelineTrack track, Guid? clip = null)
     {
-        var text = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetRow(text, row);
-        grid.Children.Add(text);
+        selected = clip;
+        if (selectedTrack != track)
+        {
+            selectedTrack = track;
+            RefreshHeadings();
+        }
+        RefreshControls();
+    }
+
+    private string TrackLabel(TimelineTrack track)
+    {
+        var number = document.Tracks.Where(row => row.Kind == track.Kind).TakeWhile(row => row.Id != track.Id).Count() + 1;
+        return $"{track.Kind} {number}";
+    }
+
+    private void RefreshHeadings()
+    {
+        headings.Children.Clear();
+        headings.Children.Add(new Border { Height = TimelineSurface.RulerHeight });
+        foreach (var track in surface.Rows)
+        {
+            var label = TrackLabel(track);
+            var button = EditorTheme.Button(label);
+            button.Height = TimelineSurface.TrackHeight;
+            button.Padding = new Thickness(2, 0);
+            button.FontSize = 11;
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.Background = track == selectedTrack ? EditorTheme.AccentSurface : Brushes.Transparent;
+            button.Foreground = track == selectedTrack ? EditorTheme.Accent : EditorTheme.Muted;
+            button.Click += (_, _) => SelectTrack(track);
+            headings.Children.Add(button);
+        }
     }
 
     private static void Place(Grid grid, Control content, int column)
@@ -584,7 +779,7 @@ internal sealed class TimelineEditor : IDisposable
         workspaceLifetime.Cancel();
         workspaceLifetime.Dispose();
         video.Dispose();
-        audio.Dispose();
+        foreach (var lane in audio.Values) lane.Transport.Dispose();
         foreach (var preview in previews.Values) preview.Dispose();
         previews.Clear();
     }
@@ -592,5 +787,12 @@ internal sealed class TimelineEditor : IDisposable
     private sealed record LibraryItem(MediaAsset Asset, bool Available, Avalonia.Media.Imaging.Bitmap? Thumbnail)
     {
         public override string ToString() => Asset.Name;
+    }
+
+    private sealed class AudioLane(IMediaTransport transport)
+    {
+        public IMediaTransport Transport { get; } = transport;
+        public TimelineClip? Clip;
+        public Guid? Unavailable;
     }
 }
