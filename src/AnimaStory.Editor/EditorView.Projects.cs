@@ -8,6 +8,7 @@ public sealed partial class EditorView
     private readonly DispatcherTimer folderTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly SemaphoreSlim folderWriter = new(1, 1);
     private WorkspaceFolderLink? folderLink;
+    private string? projectDisplayName;
     private int folderChanged;
     private readonly Avalonia.Controls.TextBlock storageNotice = EditorTheme.Label("");
 
@@ -31,17 +32,45 @@ public sealed partial class EditorView
     {
         var provider = host?.StorageProvider;
         if (provider is not { CanPickFolder: true }) throw new InvalidOperationException("The system folder picker is unavailable.");
-        var folders = await provider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
+        var folders = await provider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = EditorStrings.Get(title) });
         return folders.FirstOrDefault();
     }
 
     internal async Task PickExistingProjectAsync()
     {
-        using var folder = await PickProjectFolderAsync("Open an AnimaStory project folder");
-        if (folder is null) return;
-        var id = await WorkspaceFolders.IdentifyAsync(folder, lifetime.Token);
-        var link = await WorkspaceFolders.LocateAsync(folder, null);
-        await OpenFromProjectsAsync(id, folder, link);
+        var provider = host?.StorageProvider ?? throw new InvalidOperationException("The system file picker is unavailable.");
+        IStorageFolder? selected = null;
+        if (provider.CanOpen)
+        {
+            var files = await provider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = EditorStrings.Get("Open project.json"), AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType(EditorStrings.Get("Project manifest")) { Patterns = ["*.json"], MimeTypes = ["application/json"] }]
+            });
+            using var file = files.FirstOrDefault();
+            if (file is null) return;
+            if (!string.Equals(file.Name, "project.json", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Select the project's project.json file.");
+            try { selected = await file.GetParentAsync(); }
+            catch (Exception error) when (error is NotSupportedException or UnauthorizedAccessException or IOException) { }
+        }
+        selected ??= await PickProjectFolderAsync("Select the folder containing project.json");
+        using (selected)
+        {
+            if (selected is null) return;
+            WorkspaceFolderLink link;
+            try { link = await WorkspaceFolders.LocateAsync(selected, null); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                using var fallback = await PickProjectFolderAsync("Select the folder containing project.json");
+                if (fallback is null) return;
+                var fallbackId = await WorkspaceFolders.IdentifyAsync(fallback, lifetime.Token);
+                var fallbackLink = await WorkspaceFolders.LocateAsync(fallback, null);
+                await OpenFromProjectsAsync(fallbackId, fallback, fallbackLink);
+                return;
+            }
+            var id = await WorkspaceFolders.IdentifyAsync(selected, lifetime.Token);
+            await OpenFromProjectsAsync(id, selected, link);
+        }
     }
 
     internal async Task ShowProjectFolderAsync(string id)
@@ -61,19 +90,73 @@ public sealed partial class EditorView
             throw new InvalidOperationException("The file manager could not open this project folder on this device.");
     }
 
-    internal async Task CreateProjectAsync(string id, IStorageFolder? parent)
+    internal async Task CreateProjectAsync(string name, IStorageFolder? parent)
     {
+        name = name.Trim();
+        if (name.Length is < 1 or > 120) throw new ArgumentException("Enter a project name of up to 120 characters.");
+        var id = ProjectMetadataStore.NewId(name, candidate => Directory.Exists(Path.Combine(WorkspaceRoot, candidate)));
         ProjectConnection.ValidateProjectId(id);
         if (Directory.Exists(Path.Combine(WorkspaceRoot, id))) throw new IOException("A project with this ID already exists on this device.");
         if (parent is null)
         {
             await OpenFromProjectsAsync(id);
+            ProjectMetadataStore.Write(Path.Combine(WorkspaceRoot, id), new(name));
+            UpdateProjectName(id);
             return;
         }
         var link = await WorkspaceFolders.LocateAsync(parent, id);
         using var folder = await CreateChildAsync(parent, id);
         await OpenFromProjectsAsync(id);
+        ProjectMetadataStore.Write(Path.Combine(WorkspaceRoot, id), new(name));
+        UpdateProjectName(id);
         await SetFolderAsync(folder, link);
+    }
+
+    internal ProjectMetadata ProjectDetails(string id) => ProjectMetadataStore.Read(Path.Combine(WorkspaceRoot, id), id);
+    internal string ProjectLogoPath(string id, string logo) => Path.Combine(WorkspaceRoot, id, logo);
+
+    internal async Task SetProjectDetailsAsync(string id, string name, bool chooseLogo)
+    {
+        var directory = Path.Combine(WorkspaceRoot, id);
+        var old = ProjectDetails(id);
+        var logo = old.Logo;
+        if (chooseLogo)
+        {
+            var provider = host?.StorageProvider ?? throw new InvalidOperationException("The image picker is unavailable.");
+            var files = await provider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = EditorStrings.Get("Choose project logo"), AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("PNG or JPEG") { Patterns = ["*.png", "*.jpg", "*.jpeg"], MimeTypes = ["image/png", "image/jpeg"] }] });
+            using var file = files.FirstOrDefault();
+            if (file is null) return;
+            await using var input = await file.OpenReadAsync();
+            using var output = new MemoryStream();
+            var buffer = new byte[16384];
+            int count;
+            while ((count = await input.ReadAsync(buffer, lifetime.Token)) > 0)
+            {
+                if (output.Length + count > ProjectMetadataStore.MaxLogoBytes) throw new InvalidDataException("Choose a PNG or JPEG under 2 MB.");
+                output.Write(buffer, 0, count);
+            }
+            var bytes = output.ToArray();
+            logo = ProjectMetadataStore.LogoName(bytes);
+            await File.WriteAllBytesAsync(Path.Combine(directory, logo), bytes, lifetime.Token);
+        }
+        ProjectMetadataStore.Write(directory, new(name, logo));
+        if (id == currentId)
+        {
+            UpdateProjectName(id);
+            WorkspaceChanged();
+        }
+        else if (WorkspaceFolders.ReadLink(directory) is { } link && host is not null)
+        {
+            using var folder = await WorkspaceFolders.ResolveAsync(host.StorageProvider, link);
+            await WorkspaceFolders.SaveMetadataAsync(folder, directory, id, lifetime.Token);
+        }
+    }
+
+    private void UpdateProjectName(string id)
+    {
+        projectDisplayName = ProjectDetails(id).Name;
+        RefreshStatus();
     }
 
     private async Task SaveToFolderAsync()
@@ -108,10 +191,11 @@ public sealed partial class EditorView
         await folderWriter.WaitAsync(lifetime.Token);
         try
         {
-            await WorkspaceFolders.SaveAsync(folder, id, source, lifetime.Token);
+            await WorkspaceFolders.SaveAsync(folder, id, Path.Combine(WorkspaceRoot, id), source, lifetime.Token);
             WorkspaceFolders.Remember(Path.Combine(WorkspaceRoot, id), link);
             folderLink = link;
             storageNotice.Text = link.Label;
+            RefreshStatus();
         }
         finally { folderWriter.Release(); }
     }
@@ -155,19 +239,28 @@ public sealed partial class EditorView
     private async Task FlushFolderAsync(ProjectConnection source, string id, WorkspaceFolderLink? link, bool force)
     {
         if (link is null || host is null) return;
-        if (!force && Interlocked.Exchange(ref folderChanged, 0) == 0) return;
+        if (!force && Interlocked.Exchange(ref folderChanged, 0) == 0 &&
+            (saveProgress is not { } pending || pending.Connection != source || pending.Folder >= Interlocked.Read(ref pending.Changed)))
+            return;
         await folderWriter.WaitAsync();
         try
         {
             if (!force && source != connection) return;
+            var state = saveProgress;
+            var revision = state?.Connection == source ? Interlocked.Read(ref state.Changed) : 0;
             using var folder = await WorkspaceFolders.ResolveAsync(host.StorageProvider, link);
-            await WorkspaceFolders.SaveAsync(folder, id, source, CancellationToken.None);
+            await WorkspaceFolders.SaveAsync(folder, id, Path.Combine(WorkspaceRoot, id), source, CancellationToken.None);
             storageNotice.Text = link.Label;
+            if (state is not null && saveProgress == state && state.Connection == source)
+            {
+                state.Folder = revision;
+                UpdateProjectSaveStatus();
+            }
         }
         catch (Exception error)
         {
             Interlocked.Exchange(ref folderChanged, 1);
-            storageNotice.Text = $"Saved on this device · {error.Message}";
+            storageNotice.Text = EditorStrings.Format("Saved on this device · {0}", EditorStrings.Get(error.Message));
         }
         finally { folderWriter.Release(); }
     }

@@ -12,7 +12,7 @@
     <Setter Property="Background" Value="#426052" />
   </Style>
   <Style Selector="GridSplitter.workspace-divider.dragging">
-    <Setter Property="Background" Value="#74DE9A" />
+    <Setter Property="Background" Value="#8DD5A4" />
   </Style>
   <Style Selector="Button.editor-action">
     <Setter Property="Cursor" Value="Hand" />
@@ -20,31 +20,23 @@
   <Style Selector="Button.editor-action:pressed">
     <Setter Property="RenderTransform" Value="none" />
   </Style>
-  <Style Selector="Button.editor-action /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Transitions">
-      <Transitions>
-        <BrushTransition Property="Background" Duration="{DynamicResource EditorActionDuration}" />
-        <BrushTransition Property="BorderBrush" Duration="{DynamicResource EditorActionDuration}" />
-      </Transitions>
-    </Setter>
-  </Style>
   <Style Selector="Button.editor-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#3A414A" />
-    <Setter Property="BorderBrush" Value="#59646F" />
+    <Setter Property="Background" Value="#373839" />
+    <Setter Property="BorderBrush" Value="#515254" />
     <Setter Property="Foreground" Value="#F3F4F5" />
   </Style>
   <Style Selector="Button.editor-action.quiet:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#303740" />
+    <Setter Property="Background" Value="#303030" />
     <Setter Property="BorderBrush" Value="Transparent" />
   </Style>
   <Style Selector="Button.editor-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#20252B" />
-    <Setter Property="BorderBrush" Value="#667481" />
+    <Setter Property="Background" Value="#212121" />
+    <Setter Property="BorderBrush" Value="#626466" />
     <Setter Property="Foreground" Value="#F3F4F5" />
   </Style>
   <Style Selector="Button.editor-action.current:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="#294537" />
-    <Setter Property="BorderBrush" Value="#74DE9A" />
+    <Setter Property="BorderBrush" Value="#8DD5A4" />
     <Setter Property="Foreground" Value="#98EBB5" />
   </Style>
   <Style Selector="Button.editor-action.current:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -53,24 +45,56 @@
     <Setter Property="Foreground" Value="#AEF2C2" />
   </Style>
   <Style Selector="Button.editor-action.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#91EAAE" />
-    <Setter Property="BorderBrush" Value="#A7F2BE" />
+    <Setter Property="Background" Value="#A0DFB3" />
+    <Setter Property="BorderBrush" Value="#ADE7BE" />
     <Setter Property="Foreground" Value="#102418" />
   </Style>
   <Style Selector="Button.editor-action.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#53BE7B" />
-    <Setter Property="BorderBrush" Value="#54C67F" />
+    <Setter Property="Background" Value="#74B88B" />
+    <Setter Property="BorderBrush" Value="#75BC8D" />
     <Setter Property="Foreground" Value="#0E2115" />
   </Style>
   <Style Selector="Button.editor-action:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="BorderBrush" Value="#B4FBCB" />
   </Style>
   <Style Selector="Button.editor-action:disabled /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="#262A2F" />
+    <Setter Property="Background" Value="#252525" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="Foreground" Value="#8B949E" />
+    <Setter Property="Foreground" Value="#8F9499" />
   </Style>
   <Style Selector="Button.editor-action.quiet:disabled /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button#PART_FullScreenButton">
+    <Setter Property="ToolTip.Tip" Value="Toggle full screen (F11)" />
+  </Style>
+  <Style Selector="Button#PART_MinimizeButton">
+    <Setter Property="ToolTip.Tip" Value="Minimize" />
+  </Style>
+  <Style Selector="Button#PART_MaximizeButton">
+    <Setter Property="ToolTip.Tip" Value="Maximize or restore" />
+  </Style>
+  <Style Selector="Button#PART_CloseButton">
+    <Setter Property="ToolTip.Tip" Value="Close" />
+  </Style>
+  <Style Selector="CheckBox.script-task">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="TaskOutline" Background="#202020" BorderBrush="#8F9499" BorderThickness="1" CornerRadius="3">
+          <PathIcon x:Name="TaskCheck" Data="M2,8 L6,12 L14,4 L12.5,2.5 L6,9 L3.5,6.5 Z"
+                    Width="8" Height="8" IsVisible="False" Foreground="#102418" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox.script-task:pointerover /template/ Border#TaskOutline">
+    <Setter Property="BorderBrush" Value="#9AF0B6" />
+  </Style>
+  <Style Selector="CheckBox.script-task:checked /template/ Border#TaskOutline">
+    <Setter Property="Background" Value="#8DD5A4" />
+    <Setter Property="BorderBrush" Value="#8DD5A4" />
+  </Style>
+  <Style Selector="CheckBox.script-task:checked /template/ PathIcon#TaskCheck">
+    <Setter Property="IsVisible" Value="True" />
   </Style>
 </Styles>

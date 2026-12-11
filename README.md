@@ -1,4 +1,4 @@
-# Animastery
+# Animastory
 
 See the [iteration checklist](docs/iteration-checklist.md) for recent editor changes and their verification.
 
@@ -71,3 +71,7 @@ Install the debug APK on a USB-connected Android device with debugging enabled. 
 Run `./tests/usb-project-sync.ps1` with FFmpeg on `PATH` to verify a full project. Windows and Android each make a local edit and import a source before linking. The test checks live participants, simultaneous script edits, shared history, both media transfers, timeline edits, and disconnect and reconnect behavior.
 
 For a public server, set `ANIMASTORY_URL` to its HTTPS origin and run `./tests/usb-project-sync.ps1 -DirectHttps`. ADB starts the test over USB. Windows and Android connect directly to the public HTTPS origin for all project data.
+
+## Interface languages
+
+Select a language under **Settings → Interface**. The client ships separate UTF-8 catalogs in `src/AnimaStory.Editor/Resources/Strings` and uses English when a translated string is still missing. Project names, media names, Markdown, shortcuts and automation commands retain their original values. Translators should preserve numbered placeholders such as `{0}` and the names of file formats and keyboard keys.

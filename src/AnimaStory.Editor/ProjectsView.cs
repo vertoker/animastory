@@ -3,6 +3,8 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Input;
 using Avalonia.Platform.Storage;
 
 namespace AnimaStory;
@@ -12,10 +14,13 @@ internal sealed class ProjectsView : UserControl
     private readonly EditorView editor;
     private readonly WrapPanel recent = new() { Orientation = Orientation.Horizontal, ItemSpacing = 12, LineSpacing = 12 };
     private readonly StackPanel createForm = new() { IsVisible = false };
-    private readonly TextBox name = new() { PlaceholderText = "Project ID", MaxLength = 63 };
-    private readonly TextBlock location = EditorTheme.Label("On this device");
+    private readonly TextBox name = new() { PlaceholderText = "Project name", MaxLength = 120 };
+    private readonly StackPanel editForm = new() { IsVisible = false };
+    private readonly TextBox editName = new() { PlaceholderText = "Project name", MaxLength = 120 };
+    private string? editingId;
+    private readonly TextBlock location = EditorTheme.Label(EditorStrings.Get("On this device"));
     private readonly TextBlock feedback = EditorTheme.Label("");
-    private readonly TextBlock empty = EditorTheme.Label("Your projects will appear here.");
+    private readonly TextBlock empty = EditorStrings.Label("Your projects will appear here.");
     private readonly Button back;
     private readonly bool compact;
     private IStorageFolder? pickedParent;
@@ -26,18 +31,19 @@ internal sealed class ProjectsView : UserControl
         this.editor = editor;
         this.compact = compact;
         Background = EditorTheme.Canvas;
+        EditorStrings.Bind(name, TextBox.PlaceholderTextProperty, "Project name");
+        EditorStrings.Bind(editName, TextBox.PlaceholderTextProperty, "Project name");
 
-        back = EditorTheme.Button("Return to editor");
+        back = EditorStrings.IconButton("Return to editor");
         back.Content = EditorIcons.Create(EditorIcon.Close);
         back.Width = back.Height = compact ? 44 : 40;
         back.MinWidth = back.MinHeight = compact ? 44 : 40;
         back.Padding = new Thickness(0);
         back.Background = Brushes.Transparent;
         AutomationProperties.SetName(back, "Return to editor");
-        ToolTip.SetTip(back, "Return to editor");
         back.Click += (_, _) => editor.CloseProjects();
 
-        var settings = EditorTheme.Button("Settings");
+        var settings = EditorStrings.Button("Settings");
         settings.Background = Brushes.Transparent;
         settings.Click += (_, _) => editor.ShowSettings();
         var headerActions = new StackPanel
@@ -50,36 +56,32 @@ internal sealed class ProjectsView : UserControl
         Grid.SetColumn(headerActions, 1);
         header.Children.Add(headerActions);
 
-        var create = EditorTheme.Button("Create project", primary: true);
-        create.MinHeight = 44;
-        create.HorizontalAlignment = HorizontalAlignment.Left;
+        var create = EditorStrings.Button("Create project", primary: true);
+        create.MinHeight = 74;
+        create.HorizontalAlignment = HorizontalAlignment.Stretch;
         create.Click += (_, _) =>
         {
             createForm.IsVisible = !createForm.IsVisible;
             if (createForm.IsVisible) name.Focus();
         };
-        var openFolder = EditorTheme.Button("Open folder");
-        openFolder.MinHeight = 44;
+        var openFolder = EditorStrings.Button("Open project");
+        openFolder.MinHeight = 74;
+        openFolder.HorizontalAlignment = HorizontalAlignment.Stretch;
         openFolder.Click += async (_, _) => await RunAsync(editor.PickExistingProjectAsync);
 
-        var heroTitle = EditorTheme.Title("Start a project", compact ? 22 : 27);
-        var heroActions = new WrapPanel
+        var hero = new Grid
         {
-            Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8,
-            Children = { create, openFolder }
+            ColumnDefinitions = new ColumnDefinitions(compact ? "*" : "*,*"),
+            RowDefinitions = new RowDefinitions(compact ? "Auto,Auto" : "Auto"),
+            ColumnSpacing = 10, RowSpacing = 8, Children = { create, openFolder }
         };
-        var hero = new Border
-        {
-            Background = Brush.Parse("#1D3027"), CornerRadius = new CornerRadius(14),
-            BorderBrush = Brush.Parse("#344F3D"), BorderThickness = new Thickness(1),
-            Padding = compact ? new Thickness(16, 16, 16, 18) : new Thickness(24, 21, 24, 23),
-            Child = new StackPanel { Spacing = 10, Children = { heroTitle, heroActions } }
-        };
+        if (compact) Grid.SetRow(openFolder, 1);
+        else Grid.SetColumn(openFolder, 1);
 
-        var choose = EditorTheme.Button("Choose folder");
-        var clear = EditorTheme.Button("Use device");
+        var choose = EditorStrings.Button("Choose folder");
+        var clear = EditorStrings.Button("Use device");
         clear.IsVisible = false;
-        var confirm = EditorTheme.Button("Create", primary: true);
+        var confirm = EditorStrings.Button("Create", primary: true);
         choose.Click += async (_, _) => await RunAsync(async () =>
         {
             var parent = await editor.PickProjectFolderAsync("Choose a parent folder");
@@ -93,38 +95,65 @@ internal sealed class ProjectsView : UserControl
         {
             pickedParent?.Dispose();
             pickedParent = null;
-            location.Text = "On this device";
+            Localize();
             clear.IsVisible = false;
         };
         confirm.Click += async (_, _) => await RunAsync(async () =>
         {
             await editor.CreateProjectAsync(name.Text?.Trim() ?? "", pickedParent);
             name.Clear();
-            location.Text = "On this device";
             pickedParent?.Dispose();
             pickedParent = null;
+            Localize();
             clear.IsVisible = false;
             createForm.IsVisible = false;
         });
-        AutomationProperties.SetName(name, "Project ID");
+        AutomationProperties.SetName(name, "Project name");
         var createBody = new StackPanel { Spacing = 9, Children =
         {
-            EditorTheme.Title("New project", 15),
-            EditorTheme.Label("Project ID", 12), name, location,
+            EditorStrings.Title("New project", 15),
+            EditorStrings.Label("Project name", 12), name, location,
             new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 7, LineSpacing = 6, Children = { choose, clear, confirm } }
         } };
         createForm.Children.Add(EditorTheme.Card(createBody, new Thickness(16), radius: 12));
+        var saveDetails = EditorStrings.Button("Save name", primary: true);
+        var chooseLogo = EditorStrings.Button("Choose logo");
+        var cancelDetails = EditorStrings.Button("Close");
+        saveDetails.Click += async (_, _) => await RunAsync(async () =>
+        {
+            if (editingId is null) return;
+            await editor.SetProjectDetailsAsync(editingId, editName.Text ?? "", false);
+            editForm.IsVisible = false; Refresh();
+        });
+        chooseLogo.Click += async (_, _) => await RunAsync(async () =>
+        {
+            if (editingId is null) return;
+            await editor.SetProjectDetailsAsync(editingId, editName.Text ?? "", true); Refresh();
+        });
+        cancelDetails.Click += (_, _) => editForm.IsVisible = false;
+        editForm.Children.Add(EditorTheme.Card(new StackPanel { Spacing = 9, Children =
+        {
+            EditorStrings.Title("Project settings", 15), editName,
+            new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 7, LineSpacing = 6, Children = { saveDetails, chooseLogo, cancelDetails } }
+        } }, new Thickness(16), radius: 12));
         feedback.TextWrapping = TextWrapping.Wrap;
         feedback.Foreground = Brush.Parse("#FFB4AB");
         var projectsHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 3, 0, 0) };
-        projectsHeader.Children.Add(EditorTheme.Title("Your projects", 18));
+        projectsHeader.Children.Add(EditorStrings.Title("Your projects", 18));
+        var refresh = EditorStrings.Button("Refresh", quiet: true);
+        refresh.Click += (_, _) => Refresh();
+        Grid.SetColumn(refresh, 1); projectsHeader.Children.Add(refresh);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.R && e.KeyModifiers == KeyModifiers.Control) { Refresh(); e.Handled = true; }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         var content = new StackPanel
         {
             Spacing = 14,
             Margin = compact ? new Thickness(16, 18, 16, 24) : new Thickness(30, 22, 30, 30),
             MaxWidth = 1050,
-            Children = { header, hero, createForm, feedback, projectsHeader, empty, recent }
+            Children = { header, hero, createForm, editForm, feedback, projectsHeader, empty, recent }
         };
         SizeChanged += (_, args) =>
         {
@@ -136,6 +165,8 @@ internal sealed class ProjectsView : UserControl
         };
         Content = EditorTheme.DialogScroll(content);
     }
+
+    public void Localize() => location.Text = pickedParent?.Name ?? EditorStrings.Get("On this device");
 
     public void Refresh(string? message = null)
     {
@@ -154,9 +185,11 @@ internal sealed class ProjectsView : UserControl
 
     private Control BuildProjectCard(string id, string? folder, double width)
     {
-        var title = EditorTheme.Title(id, 14);
+        var metadata = editor.ProjectDetails(id);
+        var title = EditorTheme.Title(metadata.Name, 14);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        var label = EditorTheme.Label(folder ?? "Device storage", 11);
+        var label = EditorTheme.Label(folder ?? "", 11);
+        label.IsVisible = folder is not null;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         var details = new StackPanel
         {
@@ -176,9 +209,19 @@ internal sealed class ProjectsView : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Child = projectGlyph
         };
+        if (metadata.Logo is { } logo)
+        {
+            try
+            {
+                using var stream = File.OpenRead(editor.ProjectLogoPath(id, logo));
+                visual.Child = new Image { Source = new Bitmap(stream), Stretch = Stretch.UniformToFill };
+                visual.ClipToBounds = true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
 
         var button = EditorTheme.Button(id, quiet: true);
-        button.Padding = new Thickness(12);
+        button.Padding = new Thickness(12, 12, 48, 12);
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 12 };
@@ -186,27 +229,28 @@ internal sealed class ProjectsView : UserControl
         Grid.SetColumn(details, 1);
         body.Children.Add(details);
         button.Content = body;
-        AutomationProperties.SetName(button, $"Open {id}");
-        ToolTip.SetTip(button, id);
+        AutomationProperties.SetName(button, $"Open {metadata.Name}");
+        ToolTip.SetTip(button, metadata.Name);
         button.Click += async (_, _) => await RunAsync(() => editor.OpenFromProjectsAsync(id));
 
-        var more = EditorTheme.Button("Project actions", quiet: true);
+        var more = EditorStrings.IconButton("Project actions", quiet: true);
         more.Content = EditorIcons.Create(EditorIcon.More);
         more.Width = more.Height = compact ? 44 : 40;
         more.MinWidth = more.MinHeight = compact ? 44 : 40;
         more.Padding = new Thickness(0);
         more.VerticalAlignment = VerticalAlignment.Top;
-        AutomationProperties.SetName(more, $"Actions for {id}");
-        ToolTip.SetTip(more, "Project actions");
-        var openProject = new MenuItem { Header = "Open project" };
-        var openLocation = new MenuItem { Header = "Open project folder" };
+        more.HorizontalAlignment = HorizontalAlignment.Right;
+        AutomationProperties.SetName(more, $"Actions for {metadata.Name}");
+        var openProject = EditorStrings.Menu("Open project");
+        var openLocation = EditorStrings.Menu("Open project folder");
+        var projectSettings = EditorStrings.Menu("Project settings");
         openProject.Click += async (_, _) => await RunAsync(() => editor.OpenFromProjectsAsync(id));
         openLocation.Click += async (_, _) => await RunAsync(() => editor.ShowProjectFolderAsync(id));
-        more.Flyout = new MenuFlyout { ItemsSource = new[] { openProject, openLocation } };
+        projectSettings.Click += (_, _) => { editingId = id; editName.Text = metadata.Name; editForm.IsVisible = true; createForm.IsVisible = false; editName.Focus(); };
+        more.Flyout = new MenuFlyout { ItemsSource = new[] { openProject, openLocation, projectSettings } };
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var grid = new Grid();
         grid.Children.Add(button);
-        Grid.SetColumn(more, 1);
         grid.Children.Add(more);
         return new Border
         {

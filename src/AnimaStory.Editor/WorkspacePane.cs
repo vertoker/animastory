@@ -19,6 +19,7 @@ internal sealed class WorkspacePane : Grid
     private readonly DispatcherTimer leave = new() { Interval = TimeSpan.FromMilliseconds(145) };
     private readonly bool compact;
     private readonly bool inline;
+    private IDisposable? headingTranslation;
     private const int DesktopWidth = 296;
 
     public WorkspacePane(bool compact, bool inline = false)
@@ -79,7 +80,8 @@ internal sealed class WorkspacePane : Grid
     public void Show(string title, Control content)
     {
         leave.Stop();
-        heading.Text = title;
+        headingTranslation?.Dispose();
+        headingTranslation = EditorStrings.Bind(heading, TextBlock.TextProperty, title);
         body.Content = content;
         IsVisible = true;
         IsHitTestVisible = true;
@@ -108,6 +110,8 @@ internal sealed class WorkspacePane : Grid
         leave.Stop();
         IsVisible = false;
         body.Content = null;
+        headingTranslation?.Dispose();
+        headingTranslation = null;
     }
 
     private static DoubleTransition Move(AvaloniaProperty property) =>

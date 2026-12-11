@@ -21,9 +21,9 @@ public sealed partial class EditorView : UserControl
     private readonly TextBox address = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_URL") ?? "http://127.0.0.1:5087", PlaceholderText = "Server address", MinWidth = 210 };
     private readonly TextBox projectId = new() { PlaceholderText = "Project ID", MinWidth = 100 };
     private readonly TextBox token = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN"), PasswordChar = '●', PlaceholderText = "Access token", MinWidth = 140 };
-    private readonly Button connect = EditorTheme.Button("Link server", primary: true);
-    private readonly TextBlock status = EditorTheme.Label("On this device");
-    private readonly Button disconnect = EditorTheme.Button("Disconnect server");
+    private readonly Button connect = EditorStrings.Button("Link server", primary: true);
+    private readonly TextBlock status = EditorTheme.Label("");
+    private readonly Button disconnect = EditorStrings.Button("Disconnect server");
     private readonly TextBox displayName = new() { MaxLength = 60 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
     private readonly ListBox clipList = new() { Background = Brushes.Transparent };
@@ -64,6 +64,9 @@ public sealed partial class EditorView : UserControl
         this.compact = compact;
         if (compact) address.Text = "https://animastory.vertoker.net";
         timeline = new TimelineEditor(mediaBackend, compact);
+        EditorStrings.Bind(address, TextBox.PlaceholderTextProperty, "Server address");
+        EditorStrings.Bind(projectId, TextBox.PlaceholderTextProperty, "Project ID");
+        EditorStrings.Bind(token, TextBox.PlaceholderTextProperty, "Access token");
         sessionPanel = new SessionPanel(compact);
         toolbar = new WorkspaceToolbar(compact, sessionPanel.Button);
         pane = new WorkspacePane(compact);
@@ -72,7 +75,7 @@ public sealed partial class EditorView : UserControl
         displayName.Text = actor.Name;
         status.TextWrapping = TextWrapping.Wrap;
         storageNotice.TextWrapping = TextWrapping.Wrap;
-        var saveFolder = EditorTheme.Button("Save to folder");
+        var saveFolder = EditorStrings.Button("Save to folder");
         saveFolder.HorizontalAlignment = HorizontalAlignment.Left;
         markdown = new MarkdownView(script, compact);
         var profile = new StackPanel
@@ -86,16 +89,16 @@ public sealed partial class EditorView : UserControl
                     Spacing = 3, Margin = new Thickness(0, 0, 0, 6),
                     Children = { EditorTheme.Title(ProjectActor.PlatformName, 16), status }
                 },
-                EditorTheme.Label("Display name"), displayName,
+                EditorStrings.Label("Display name"), displayName,
                 new Separator { Margin = new Thickness(0, 8, 0, 5) },
-                EditorTheme.Title("Project storage", 14), storageNotice, saveFolder
+                EditorStrings.Title("Project storage", 14), storageNotice, saveFolder
             }
         };
         var server = new StackPanel
         {
             Margin = new Thickness(0, 13, 0, 3),
             Spacing = 8,
-            Children = { EditorTheme.Label("Server address"), address, EditorTheme.Label("Access token"), token, connect, disconnect }
+            Children = { EditorStrings.Label("Server address"), address, EditorStrings.Label("Access token"), token, connect, disconnect }
         };
         accountPanel = EditorTheme.DialogTabs(("Profile", EditorTheme.DialogScroll(profile)), ("Server", EditorTheme.DialogScroll(server)));
         disconnect.IsVisible = false;
@@ -168,7 +171,7 @@ public sealed partial class EditorView : UserControl
             ? new InputPaneAwareDecorator { Behavior = InputPaneAwareBehavior.Resize, Child = editorLayers }
             : editorLayers;
         ApplyScriptDefaults();
-        toolbar.SetAccount(actor.Name, null, "On this device", false, false);
+        toolbar.SetAccount(actor.Name, null, EditorStrings.Get("On this device"), false, false);
         SelectWorkspace(WorkspaceSection.Media);
         toolbar.Selected += next => SelectWorkspace(next);
         toolbar.Account.Click += (_, _) => TogglePane(toolbar.Account, "Account", accountPanel);
@@ -190,6 +193,7 @@ public sealed partial class EditorView : UserControl
         connect.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: true);
         saveFolder.Click += async (_, _) => await SaveToFolderAsync();
         folderTimer.Tick += OnFolderTimer;
+        saveTimer.Tick += OnSaveTimer;
         disconnect.Click += async (_, _) =>
         {
             projectId.Text = currentId;
@@ -216,6 +220,8 @@ public sealed partial class EditorView : UserControl
             host = TopLevel.GetTopLevel(this);
             if (host is not null) host.BackRequested += OnBackRequested;
             folderTimer.Start();
+            saveTimer.Start();
+            EditorStrings.Changed += OnLanguageChanged;
             var configured = Environment.GetEnvironmentVariable("ANIMASTORY_PROJECT");
             try
             {
@@ -225,6 +231,18 @@ public sealed partial class EditorView : UserControl
             catch (Exception error) { projects.Refresh(error.Message); }
         };
         RefreshPreview();
+    }
+
+    private void OnLanguageChanged()
+    {
+        RefreshStatus();
+        RefreshSyncActivity();
+        sessionPanel.Localize();
+        timeline.Localize();
+        projects.Localize();
+        if (scriptModeButton is not null)
+            ToolTip.SetTip(scriptModeButton, EditorStrings.Get(scriptMode == ScriptMode.LivePreview ? "Live Preview" : scriptMode.ToString()));
+        UpdateProjectSaveStatus();
     }
 
     private void SelectWorkspace(WorkspaceSection next)
@@ -335,7 +353,7 @@ public sealed partial class EditorView : UserControl
     private static Control Panel(string title, ListBox list)
     {
         var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 6 };
-        grid.Children.Add(EditorTheme.Title(title));
+        grid.Children.Add(EditorStrings.Title(title));
         Grid.SetRow(list, 1);
         grid.Children.Add(list);
         return EditorTheme.Card(grid, new Thickness(10));
@@ -351,7 +369,7 @@ public sealed partial class EditorView : UserControl
                 new TextBlock { Text = clip.Name, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
                 new TextBlock
                 {
-                    Text = clip.Start is null ? "Text removed · " + clip.Quote : clip.Quote,
+                    Text = clip.Start is null ? EditorStrings.Format("Text removed · {0}", clip.Quote) : clip.Quote,
                     Opacity = 0.7,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -377,7 +395,7 @@ public sealed partial class EditorView : UserControl
         var accessToken = token.Text ?? "";
         switching = true;
         connect.IsEnabled = false;
-        status.Text = linkServer ? "Linking workspace…" : "Opening workspace…";
+        status.Text = EditorStrings.Get(linkServer ? "Linking workspace…" : "Opening workspace…");
         script.IsReadOnly = true;
         RefreshActions();
         var directory = Path.Combine(WorkspaceRoot, id);
@@ -435,9 +453,10 @@ public sealed partial class EditorView : UserControl
             return;
         }
         connection = replica;
+        saveProgress = new SaveProgress(replica);
         ObserveTransfers(replica.Timeline);
         folderLink = WorkspaceFolders.ReadLink(Path.Combine(WorkspaceRoot, id));
-        storageNotice.Text = folderLink?.Label ?? "Stored on this device";
+        storageNotice.Text = folderLink?.Label ?? EditorStrings.Get("Stored on this device");
         if (replica.Timeline is not null) replica.Timeline.Changed += WorkspaceChanged;
         await UpdateActorAsync();
         sessionPanel.SetSession(replica.Session);
@@ -456,6 +475,7 @@ public sealed partial class EditorView : UserControl
         rendering = false;
         timeline.SetWorkspace(replica.Timeline);
         currentId = id;
+        UpdateProjectName(id);
         projects.IsVisible = false;
         workspaceRoot.IsVisible = true;
         UpdatePreviewVisibility();
@@ -492,8 +512,9 @@ public sealed partial class EditorView : UserControl
         await current.Session.SetActivityAsync(activity);
     }
 
-    private void OnReplicaUpdated(BcrdtUpdateEventArgs _)
+    private void OnReplicaUpdated(BcrdtUpdateEventArgs update)
     {
+        if (update.Transaction.Local) MarkProjectChange();
         WorkspaceChanged();
         Dispatcher.UIThread.Post(RefreshDocument);
     }
@@ -545,9 +566,10 @@ public sealed partial class EditorView : UserControl
     {
         if (connection is null) return;
         var connected = connection.Shared.Sync is not null && connection.Shared.IsSynced;
-        status.Text = connected ? "Synced" : connection.Shared.Sync is null ? "On this device" : "Offline · reconnecting";
-        toolbar.SetAccount(actor.Name, currentId, status.Text, connected, connection.Shared.Sync is not null && !connected);
+        status.Text = EditorStrings.Get(connected ? "Synced" : connection.Shared.Sync is null ? "On this device" : "Offline · reconnecting");
+        toolbar.SetAccount(actor.Name, projectDisplayName ?? currentId, status.Text, connected, connection.Shared.Sync is not null && !connected);
         disconnect.IsVisible = connection.Shared.Sync is not null;
+        sessionPanel.SetContext(currentId, projectDisplayName, connection.Server, folderLink?.Label);
         sessionPanel.SetConnected(connected);
         RefreshActions();
     }
@@ -601,6 +623,7 @@ public sealed partial class EditorView : UserControl
     private async void OnClosed(object? sender, EventArgs args)
     {
         if (host is not null) host.BackRequested -= OnBackRequested;
+        EditorStrings.Changed -= OnLanguageChanged;
         await CloseProjectAsync();
     }
 
@@ -616,6 +639,7 @@ public sealed partial class EditorView : UserControl
         if (lifetime.IsCancellationRequested) return;
         lifetime.Cancel();
         folderTimer.Stop();
+        saveTimer.Stop();
         try { await ReleaseReplicaAsync(); }
         finally { timeline.Dispose(); }
         lifetime.Dispose();
@@ -633,6 +657,9 @@ public sealed partial class EditorView : UserControl
         if (connection is { } closing)
         {
             connection = null;
+            saveProgress = null;
+            projectDisplayName = null;
+            UpdateProjectSaveStatus();
             ObserveTransfers(null);
             if (closing.Timeline is not null) closing.Timeline.Changed -= WorkspaceChanged;
             sessionPanel.SetSession(null);

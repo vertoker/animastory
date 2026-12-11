@@ -10,7 +10,7 @@ namespace AnimaStory;
 
 public class EditorApp : Application
 {
-    public const string ProductName = "Animastery";
+    public const string ProductName = "Animastory";
 
     protected virtual bool MotionEnabled => true;
 
@@ -25,6 +25,10 @@ public class EditorApp : Application
         Styles.Add(theme);
         EditorMotion.Enabled = MotionEnabled;
         Resources["EditorActionDuration"] = EditorMotion.Duration(80);
+        Resources["CaptionButtonBackground"] = Brush.Parse("#383838");
+        Resources["CaptionButtonBorderBrush"] = Brush.Parse("#555555");
+        Resources["CaptionButtonCloseBackground"] = Brush.Parse("#7D4246");
+        Resources["CaptionButtonCloseBorderBrush"] = Brush.Parse("#6D373B");
         Styles.Add(new StyleInclude(new Uri("avares://AnimaStory.Editor/"))
         {
             Source = new Uri("avares://AnimaStory.Editor/EditorInteractions.axaml")

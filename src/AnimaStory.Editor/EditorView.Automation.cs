@@ -91,6 +91,7 @@ public sealed partial class EditorView
         {
             project,
             workspace = section.ToString(),
+            dirty = HasUnsavedChanges,
             positionMs = timeline.Position,
             playing = timeline.IsPlaying,
             text.script,

@@ -6,7 +6,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using AvaloniaEdit.Document;
 
 namespace AnimaStory;
@@ -30,7 +29,6 @@ public sealed partial class EditorView
         script.FontSize = compact ? 15 : 17;
         var modeButton = WorkspaceToolbar.DockButton("Live Preview", EditorIcons.Create(EditorIcon.Edit));
         scriptModeButton = modeButton;
-        markdown.LinkInvoked += async value => await FollowScriptLinkAsync(value);
         modeButton.Flyout = Menu(new[] { "Live Preview", "Source", "Reading" }.Select(mode => ActionItem(mode, () =>
         {
             SetScriptMode(mode);
@@ -45,46 +43,27 @@ public sealed partial class EditorView
             ActionItem("Task list", () => FormatLines("- [ ] ")), ActionItem("Quote", () => FormatLines("> ")));
         var table = Tool("Insert table", EditorIcon.Table,
             () => InsertTable(replacePipe: false));
-        var links = WorkspaceToolbar.DockButton("Insert link", EditorIcons.Create(EditorIcon.Link));
-        links.Flyout = Menu(ActionItem("Markdown link", () => Wrap("[", "](https://)", "Link text")),
-            ActionItem("Wiki link", () => Wrap("[[", "]]", "Note title")));
+        var highlight = Tool("Highlight", EditorIcon.Highlight, () => Wrap("=="));
+        var strike = Tool("Strikethrough", EditorIcon.Strikethrough, () => Wrap("~~"));
+        var code = Tool("Inline code", EditorIcon.Code, () => Wrap("`"));
+        var codeBlock = Tool("Code block", EditorIcon.CodeBlock, () => InsertBlock("```\n", "\n```", "Code"));
         scriptClipButton = WorkspaceToolbar.DockButton("Link clip to selected text",
             EditorIcons.Create(EditorIcon.Clip));
         var clipMenu = Menu();
         clipMenu.Opening += (_, _) => PopulateClipMenu(clipMenu.Items);
         scriptClipButton.Flyout = clipMenu;
-        var extras = WorkspaceToolbar.DockButton("More script tools", EditorIcons.Create(EditorIcon.More));
-        var callouts = new MenuItem { Header = "Callout" };
-        foreach (var kind in new[] { "Note", "Tip", "Attention", "Success", "Summary", "Question", "Example", "Important", "Warning", "Danger", "Quote" })
-            callouts.Items.Add(ActionItem(kind, () => InsertCallout(kind.ToLowerInvariant())));
-        var extrasMenu = Menu(ActionItem("Highlight", () => Wrap("==")),
-            ActionItem("Strikethrough", () => Wrap("~~")), ActionItem("Inline code", () => Wrap("`")),
-            ActionItem("Code block", () => InsertBlock("```\n", "\n```", "Code")), callouts,
-            ActionItem("Undo", () => { if (!script.IsReadOnly) script.Undo(); script.Focus(); }),
-            ActionItem("Redo", () => { if (!script.IsReadOnly) script.Redo(); script.Focus(); }));
-        var clipSubmenu = new MenuItem { Header = "Link clip to selected text" };
-        extrasMenu.Opening += (_, _) =>
-        {
-            clipSubmenu.IsEnabled = script.SelectionLength > 0;
-            if (clipSubmenu.IsEnabled) PopulateClipMenu(clipSubmenu.Items);
-        };
-        extrasMenu.Items.Add(clipSubmenu);
-        extrasMenu.Items.Add(ActionItem("Insert table", () => InsertTable(replacePipe: false)));
-        extrasMenu.Items.Add(ActionItem("Markdown link", () => Wrap("[", "](https://)", "Link text")));
-        extrasMenu.Items.Add(ActionItem("Wiki link", () => Wrap("[[", "]]", "Note title")));
-        extras.Flyout = extrasMenu;
-        scriptTools = [bold, italic, blocks, table, links, extras];
+        var callouts = WorkspaceToolbar.DockButton("Insert callout", EditorIcons.Create(EditorIcon.Callout));
+        callouts.Flyout = Menu(new[] { "Note", "Tip", "Attention", "Success", "Summary", "Question", "Example", "Important", "Warning", "Danger", "Quote" }
+            .Select(kind => ActionItem(kind, () => InsertCallout(kind.ToLowerInvariant()))).ToArray());
+        scriptTools = [bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts];
         var bar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, bold, italic, blocks, extras }
+            Children = { modeButton, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
         };
         if (!compact)
         {
-            bar.Children.Insert(4, table);
-            bar.Children.Insert(5, links);
-            bar.Children.Insert(6, scriptClipButton);
             foreach (var button in bar.Children.OfType<Button>()) button.MinWidth = button.MinHeight = 38;
         }
         var edge = new Border
@@ -95,25 +74,23 @@ public sealed partial class EditorView
         };
         var scrollTools = new ScrollViewer
         {
-                Content = bar, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                Content = bar, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
+        scrollTools.AddHandler(PointerWheelChangedEvent, (_, args) =>
+        {
+            if (args.Delta.X == 0 && args.Delta.Y != 0 && scrollTools.Extent.Width > scrollTools.Viewport.Width)
+            {
+                var next = Math.Clamp(scrollTools.Offset.X - args.Delta.Y * 52, 0,
+                    scrollTools.Extent.Width - scrollTools.Viewport.Width);
+                scrollTools.Offset = new Vector(next, 0);
+                args.Handled = true;
+            }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var zoomControls = BuildScriptZoom();
         zoomControls.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(zoomControls, 1);
-        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            RowDefinitions = new RowDefinitions("Auto,Auto"), Children = { scrollTools, zoomControls } };
-        if (compact)
-        {
-            edge.SizeChanged += (_, args) =>
-            {
-                var narrow = args.NewSize.Width < 375;
-                Grid.SetColumnSpan(scrollTools, narrow ? 2 : 1);
-                Grid.SetColumn(zoomControls, narrow ? 0 : 1);
-                Grid.SetColumnSpan(zoomControls, narrow ? 2 : 1);
-                Grid.SetRow(zoomControls, narrow ? 1 : 0);
-            };
-        }
+        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { scrollTools, zoomControls } };
         edge.Child = toolLayout;
         var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { edge, script } };
         Grid.SetRow(script, 1);
@@ -130,24 +107,39 @@ public sealed partial class EditorView
         scriptZoom = new NumericUpDown
         {
             Value = 100, Minimum = 60, Maximum = 180, Increment = 10, FormatString = "0", ShowButtonSpinner = false,
-            MinWidth = 0, MinHeight = 0, Width = 36, Height = 28, FontSize = 11, Padding = new Thickness(2),
+            MinWidth = 0, MinHeight = 0, Width = 59, Height = 38, FontSize = 14, Padding = new Thickness(3),
             VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(scriptZoom, "Script zoom percent");
-        ToolTip.SetTip(scriptZoom, "Script zoom %");
+        EditorStrings.Bind(scriptZoom, ToolTip.TipProperty, "Script zoom %");
+        var zoomButton = EditorStrings.IconButton("Script text size", quiet: true);
+        AutomationProperties.SetName(zoomButton, "Script text size");
+        var scriptZoomCaption = EditorTheme.Label("100%", 12);
+        zoomButton.Content = scriptZoomCaption;
+        zoomButton.MinHeight = compact ? 44 : 38;
         scriptZoom.ValueChanged += (_, args) =>
         {
             if (args.NewValue is decimal value)
+            {
                 script.FontSize = (compact ? 15 : 17) * (double)value / 100;
+                scriptZoomCaption.Text = $"{value:0}%";
+            }
         };
         var unit = EditorTheme.Label("%", 11);
-        var zoom = new StackPanel
+        var controls = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2,
-            Margin = new Thickness(4, 0, 0, 0), Children = { down, scriptZoom, unit, up }
+            Children = { down, scriptZoom, unit, up }
         };
-        return zoom;
+        var reset = EditorStrings.Button("Reset to 100%", quiet: true);
+        reset.Click += (_, _) => ChangeScriptZoom(0);
+        zoomButton.Flyout = new Flyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            Content = new StackPanel { Spacing = 8, Children = { EditorStrings.Title("Text size", 14), controls, reset } }
+        };
+        return zoomButton;
     }
 
     private void SetScriptMode(string mode)
@@ -161,113 +153,8 @@ public sealed partial class EditorView
             _ => EditorIcon.Edit
         });
         AutomationProperties.SetName(button, mode);
-        ToolTip.SetTip(button, mode);
+        ToolTip.SetTip(button, EditorStrings.Get(mode));
         RefreshPreview();
-    }
-
-    private async Task FollowScriptLinkAsync(string target)
-    {
-        try
-        {
-            if (Uri.TryCreate(target, UriKind.Absolute, out var address) && address.Scheme is "http" or "https" or "mailto"
-                && host is not null)
-            {
-                if (!await host.Launcher.LaunchUriAsync(address)) ShowLinkMessage("No application can open this link.");
-                return;
-            }
-
-            var split = target.Split('#', 2);
-            var path = Uri.UnescapeDataString(split[0]).Trim();
-            var heading = split.Length == 2 ? Uri.UnescapeDataString(split[1]).Trim() : "";
-            if (path.Length == 0 || path.Equals("script.md", StringComparison.OrdinalIgnoreCase))
-            {
-                if (heading.Length == 0) JumpToHeading(0);
-                else if (markdown.FindHeading(heading) is { } start) JumpToHeading(start);
-                else ShowLinkMessage("This heading could not be found.");
-                return;
-            }
-            if (heading.Length == 0 && markdown.FindHeading(path) is { } localStart)
-            {
-                JumpToHeading(localStart);
-                return;
-            }
-
-            var project = LocalProjects().FirstOrDefault(item => item.Id.Equals(path, StringComparison.OrdinalIgnoreCase)).Id;
-            if (project is not null && !switching)
-            {
-                if (currentId != project) await OpenFromProjectsAsync(project);
-                SelectWorkspace(WorkspaceSection.Script);
-                if (heading.Length > 0)
-                {
-                    if (markdown.FindHeading(heading) is { } destination) JumpToHeading(destination);
-                    else ShowLinkMessage("This heading could not be found in the linked project.");
-                }
-                return;
-            }
-
-            if (host is not null && folderLink is { } bookmark)
-            {
-                var name = path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? path : path + ".md";
-                if (name.IndexOfAny(['/', '\\', ':', '\0']) < 0 && name is not ("." or ".."))
-                {
-                    using var folder = await WorkspaceFolders.ResolveAsync(host.StorageProvider, bookmark);
-                    using var note = await folder.GetFileAsync(name);
-                    if (note is not null)
-                    {
-                        await OpenScriptNoteAsync(note, heading);
-                        return;
-                    }
-                }
-            }
-            ShowLinkMessage("This note or project could not be found.");
-        }
-        catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
-        {
-            ShowLinkMessage("The linked item could not be opened.");
-        }
-    }
-
-    private void JumpToHeading(int offset)
-    {
-        script.CaretOffset = offset;
-        script.ScrollToLine(script.Document.GetLineByOffset(offset).LineNumber);
-    }
-
-    private async Task OpenScriptNoteAsync(IStorageFile file, string heading)
-    {
-        await using var stream = await file.OpenReadAsync();
-        using var reader = new StreamReader(stream);
-        var text = await reader.ReadToEndAsync(lifetime.Token);
-        var note = new AvaloniaEdit.TextEditor
-        {
-            Text = text, IsReadOnly = true, WordWrap = true, FontSize = script.FontSize,
-            Padding = new Thickness(12), Height = compact ? 330 : 425, Width = compact ? 315 : 510
-        };
-        var preview = new MarkdownView(note, compact) { Preview = true, Reading = true };
-        preview.Update(text, []);
-        preview.LinkInvoked += async destination =>
-        {
-            if (destination.StartsWith('#') && preview.FindHeading(Uri.UnescapeDataString(destination[1..])) is { } start)
-                note.ScrollToLine(note.Document.GetLineByOffset(start).LineNumber);
-            else await FollowScriptLinkAsync(destination);
-        };
-        if (heading.Length > 0 && preview.FindHeading(heading) is { } location)
-            note.Loaded += (_, _) => note.ScrollToLine(note.Document.GetLineByOffset(location).LineNumber);
-        ShowScriptFlyout(new StackPanel { Spacing = 6, Children = { EditorTheme.Title(file.Name, 14), note } });
-    }
-
-    private void ShowLinkMessage(string message)
-    {
-        var label = EditorTheme.Label(message);
-        label.TextWrapping = TextWrapping.Wrap;
-        label.MaxWidth = 265;
-        ShowScriptFlyout(label);
-    }
-
-    private void ShowScriptFlyout(Control body)
-    {
-        if (scriptModeButton is not { } anchor) return;
-        new Flyout { Content = body, Placement = PlacementMode.BottomEdgeAlignedLeft }.ShowAt(anchor);
     }
 
     private void ChangeScriptZoom(int step)
@@ -283,9 +170,9 @@ public sealed partial class EditorView
         return menu;
     }
 
-    private static MenuItem ActionItem(string name, Action run)
+    private static MenuItem ActionItem(string name, Action run, bool localize = true)
     {
-        var item = new MenuItem { Header = name };
+        var item = localize ? EditorStrings.Menu(name) : new MenuItem { Header = name };
         item.Click += (_, _) => run();
         return item;
     }
@@ -325,9 +212,14 @@ public sealed partial class EditorView
                 source.Project.Attach(start, end - start, name);
                 RefreshDocument();
                 script.Focus();
-            }));
+            }, localize: false));
         }
-        if (items.Count == 0) items.Add(new MenuItem { Header = "Import a clip in Media first", IsEnabled = false });
+        if (items.Count == 0)
+        {
+            var hint = EditorStrings.Menu("Import a clip in Media first");
+            hint.IsEnabled = false;
+            items.Add(hint);
+        }
     }
 
     private void Wrap(string prefix, string? suffix = null, string empty = "")
@@ -430,7 +322,6 @@ public sealed partial class EditorView
             SetScriptMode(scriptMode == ScriptMode.Reading ? "Live Preview" : "Reading");
         else if (settings.ShortcutMatches(AppCommand.Bold, args)) Wrap("**");
         else if (settings.ShortcutMatches(AppCommand.Italic, args)) Wrap("*");
-        else if (settings.ShortcutMatches(AppCommand.InsertLink, args)) Wrap("[", "](https://)", "Link text");
         else
         {
             EditBlockAtCaret(args);

@@ -8,19 +8,19 @@ namespace AnimaStory;
 
 public static class EditorTheme
 {
-    public static readonly IBrush Canvas = Brush.Parse("#151719");
-    public static readonly IBrush Panel = Brush.Parse("#21252A");
-    public static readonly IBrush Lane = Brush.Parse("#1B1E22");
-    public static readonly IBrush Surface = Brush.Parse("#2D343B");
-    public static readonly IBrush Frame = Brush.Parse("#3C444D");
-    public static readonly IBrush Text = Brush.Parse("#F0F2F4");
-    public static readonly IBrush Muted = Brush.Parse("#B8C0C9");
-    public static readonly Color AccentColor = Color.Parse("#78DEA0");
+    public static readonly IBrush Canvas = Brush.Parse("#1A1A1A");
+    public static readonly IBrush Panel = Brush.Parse("#1E1E1E");
+    public static readonly IBrush Lane = Brush.Parse("#202020");
+    public static readonly IBrush Surface = Brush.Parse("#252525");
+    public static readonly IBrush Frame = Brush.Parse("#3D3F41");
+    public static readonly IBrush Text = Brush.Parse("#DEE4E6");
+    public static readonly IBrush Muted = Brush.Parse("#AEB4BB");
+    public static readonly Color AccentColor = Color.Parse("#8DD5A4");
     public static readonly IBrush Accent = new SolidColorBrush(AccentColor);
-    public static readonly IBrush AccentSurface = Brush.Parse("#21392B");
+    public static readonly IBrush AccentSurface = Brush.Parse("#2B4134");
     public static readonly IBrush OnAccent = Brush.Parse("#0E2115");
 
-    public static Border Card(Control content, Thickness padding = default, int radius = 12) => new()
+    public static Border Card(Control content, Thickness padding = default, int radius = 8) => new()
     {
         Background = Panel,
         CornerRadius = new CornerRadius(radius),
@@ -60,12 +60,13 @@ public static class EditorTheme
             Padding = new Thickness(11, 6),
             BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(6),
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
         button.Classes.Set("primary", primary);
         button.Classes.Set("quiet", quiet);
+        ToolTip.SetTip(button, text);
         return button;
     }
 
@@ -87,12 +88,11 @@ public static class EditorTheme
     public static TabControl DialogTabs(params (string Label, Control Body)[] tabs) => new()
     {
         Padding = new Thickness(0),
-        ItemsSource = tabs.Select(tab => new TabItem
+        ItemsSource = tabs.Select(tab =>
         {
-            Header = tab.Label,
-            FontSize = 14,
-            Padding = new Thickness(12, 8),
-            Content = tab.Body
+            var item = new TabItem { FontSize = 14, Padding = new Thickness(12, 8), Content = tab.Body };
+            EditorStrings.Bind(item, HeaderedContentControl.HeaderProperty, tab.Label);
+            return item;
         }).ToArray(),
         SelectedIndex = 0
     };

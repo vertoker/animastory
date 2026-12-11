@@ -8,7 +8,7 @@ internal enum EditorIcon
 {
     Media, Script, Video, Inspector, Projects, Settings, Play, Pause, Previous, Next,
     Edit, Source, Reading, Bold, Italic, Blocks, Table, Link, Clip, More,
-    Home, Add, Search, Close, Back, Folder, Minus
+    Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout
 }
 
 internal static class EditorIcons
@@ -41,7 +41,12 @@ internal static class EditorIcons
         [EditorIcon.Minus] = Shape("M4,11 H20 V13 H4 Z"),
         [EditorIcon.Search] = Shape("M10,3 A7,7 0 1 0 14.5,15.4 L20,21 L21.5,19.5 L16,14 A7,7 0 0 0 10,3 Z M10,5 A5,5 0 1 1 10,15 A5,5 0 1 1 10,5 Z"),
         [EditorIcon.Close] = Shape("M5,3.6 L12,10.6 L19,3.6 L20.4,5 L13.4,12 L20.4,19 L19,20.4 L12,13.4 L5,20.4 L3.6,19 L10.6,12 L3.6,5 Z"),
-        [EditorIcon.Back] = Shape("M12,3 L3,12 L12,21 L13.5,19.5 L7,13 H21 V11 H7 L13.5,4.5 Z")
+        [EditorIcon.Back] = Shape("M12,3 L3,12 L12,21 L13.5,19.5 L7,13 H21 V11 H7 L13.5,4.5 Z"),
+        [EditorIcon.Highlight] = Shape("M14,2 L22,10 L12,20 L7,20 L4,17 L4,12 Z M14,5 L7,12 V15 L9,17 H11 L19,10 Z M2,21 H15 V23 H2 Z"),
+        [EditorIcon.Strikethrough] = Shape("M6,8 C6,5 8,3 12,3 C15,3 17,4 18,6 L16,8 C15,6 14,6 12,6 C10,6 9,7 9,8 Z M3,10 H21 V12 H3 Z M15,14 H18 C19,18 16,21 12,21 C9,21 6,20 5,18 L7,16 C8,18 10,18 12,18 C14,18 16,17 15,14 Z"),
+        [EditorIcon.Code] = Shape("M8,5 L1,12 L8,19 L10,17 L5,12 L10,7 Z M16,5 L14,7 L19,12 L14,17 L16,19 L23,12 Z"),
+        [EditorIcon.CodeBlock] = Shape("M2,3 H22 V21 H2 Z M4,5 V19 H20 V5 Z M9,8 L5,12 L9,16 L10.5,14.5 L8,12 L10.5,9.5 Z M15,8 L13.5,9.5 L16,12 L13.5,14.5 L15,16 L19,12 Z"),
+        [EditorIcon.Callout] = Shape("M3,3 H21 V17 H11 L5,22 V17 H3 Z M5,5 V15 H7 V18 L10,15 H19 V5 Z M11,7 H13 V11 H11 Z M11,12 H13 V14 H11 Z")
     };
 
     private static Geometry Shape(string path) => Geometry.Parse(path);

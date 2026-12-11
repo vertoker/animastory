@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace AnimaStory;
 
@@ -25,6 +26,8 @@ internal sealed class TimelineSurface : Control
 
     private Point pressed;
     private IPointer? pressedPointer;
+    private DispatcherTimer? holdTimer;
+    private bool contextOpened;
     private IPointer? rulerDrag;
     private long scrubPosition;
     private Guid? hoveredClip;
@@ -40,6 +43,7 @@ internal sealed class TimelineSurface : Control
     public double RulerTop { get; set; }
     public event Action<long, TimelineClip?, TimelineTrack?>? Picked;
     public event Action<long, bool>? Scrubbed;
+    public event Action<long, TimelineClip, TimelineTrack>? ClipContextRequested;
 
     public Control CreateRulerInput() => new RulerInput(this)
     {
@@ -173,30 +177,54 @@ internal sealed class TimelineSurface : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         var point = e.GetCurrentPoint(this);
+        if (point.Properties.IsRightButtonPressed)
+        {
+            OpenContext(point.Position);
+            e.Handled = true;
+            return;
+        }
         if (!point.Properties.IsLeftButtonPressed || pressedPointer is not null) return;
+        if (e.Pointer.Type == PointerType.Mouse) Focus();
         pressed = point.Position;
         pressedPointer = e.Pointer;
+        contextOpened = false;
+        if (e.Pointer.Type == PointerType.Touch)
+        {
+            holdTimer?.Stop();
+            holdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
+            holdTimer.Tick += (_, _) =>
+            {
+                holdTimer.Stop();
+                if (pressedPointer is null) return;
+                contextOpened = OpenContext(pressed);
+            };
+            holdTimer.Start();
+        }
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        if (e.Pointer.Type == PointerType.Mouse) UpdateHover(e.GetPosition(this));
+        var position = e.GetPosition(this);
+        if (e.Pointer == pressedPointer && (Math.Abs(position.X - pressed.X) >= 10 || Math.Abs(position.Y - pressed.Y) >= 10))
+            holdTimer?.Stop();
+        if (e.Pointer.Type == PointerType.Mouse) UpdateHover(position);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         var point = e.GetPosition(this);
+        holdTimer?.Stop();
         if (e.Pointer == pressedPointer)
         {
             pressedPointer = null;
-            if (Math.Abs(point.X - pressed.X) < 10 && Math.Abs(point.Y - pressed.Y) < 10) Pick(point);
+            if (!contextOpened && Math.Abs(point.X - pressed.X) < 10 && Math.Abs(point.Y - pressed.Y) < 10) Pick(point);
         }
         if (e.Pointer.Type == PointerType.Mouse) UpdateHover(point);
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
-        if (e.Pointer == pressedPointer) pressedPointer = null;
+        if (e.Pointer == pressedPointer) { pressedPointer = null; holdTimer?.Stop(); }
     }
 
     protected override void OnPointerExited(PointerEventArgs e) => UpdateHover(new Point(-1, -1));
@@ -232,6 +260,16 @@ internal sealed class TimelineSurface : Control
         if (hoveredTime == time) return;
         hoveredTime = time;
         InvalidateVisual();
+    }
+
+    private bool OpenContext(Point point)
+    {
+        var time = TimeAt(point.X);
+        var track = TrackAt(point.Y);
+        var clip = track is null ? null : Document.At(track.Id, time);
+        if (track is null || clip is null) return false;
+        ClipContextRequested?.Invoke(time, clip, track);
+        return true;
     }
 
     private void Pick(Point point)

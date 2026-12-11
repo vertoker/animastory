@@ -116,11 +116,6 @@ internal sealed partial class MarkdownView
                     if (look.Struck) span.TextDecorations = TextDecorations.Strikethrough;
                     if (look.Fill is { } fill) span.Background = fill;
                 }
-                else if (item is LinkInline)
-                {
-                    span.Foreground = LinkColor;
-                    span.TextDecorations = TextDecorations.Underline;
-                }
                 AppendInlines(span.Inlines, children);
                 target.Add(span);
             }

@@ -20,6 +20,12 @@ internal sealed class WorkspaceToolbar : Border
         VerticalAlignment = VerticalAlignment.Bottom, Background = EditorTheme.Muted
     };
     private readonly TextBlock project = EditorTheme.Label("", 13);
+    private readonly TextBlock dirty = new()
+    {
+        Text = "*", FontSize = 14, Foreground = Brush.Parse("#E3BC77"), IsVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, -6, -6, 0)
+    };
 
     public WorkspaceToolbar(bool compact, Button session)
     {
@@ -39,6 +45,7 @@ internal sealed class WorkspaceToolbar : Border
 
         initials.HorizontalAlignment = HorizontalAlignment.Center;
         var avatar = new Grid { Width = 22, Height = 22, Children = { initials, signal } };
+        if (compact) avatar.Children.Add(dirty);
         Account = DockButton("Account", avatar);
         Inspector = DockButton("Inspector", EditorIcons.Create(EditorIcon.Inspector), !compact);
         Projects = DockButton("Projects", EditorIcons.Create(EditorIcon.Projects), !compact);
@@ -91,7 +98,7 @@ internal sealed class WorkspaceToolbar : Border
 
     private static MenuItem MenuAction(string title, Button button)
     {
-        var item = new MenuItem { Header = title };
+        var item = EditorStrings.Menu(title);
         item.Click += (_, _) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         return item;
     }
@@ -113,21 +120,31 @@ internal sealed class WorkspaceToolbar : Border
 
     public static Button DockButton(string name, Control icon, bool showLabel = false)
     {
-        var button = EditorTheme.Button(name, quiet: true);
+        var button = EditorStrings.IconButton(name, quiet: true);
         button.MinHeight = button.MinWidth = 44;
         button.Padding = new Thickness(3);
         button.BorderThickness = new Thickness(1);
         button.HorizontalContentAlignment = HorizontalAlignment.Center;
-        button.Content = showLabel
-            ? new StackPanel { Spacing = 3, Children = { icon, new TextBlock { Text = name, FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center } } }
-            : icon;
+        var label = EditorStrings.Label(name, 10);
+        label.ClearValue(TextBlock.ForegroundProperty);
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        button.Content = showLabel ? new StackPanel { Spacing = 3, Children = { icon, label } } : icon;
         SetActive(button, false);
         AutomationProperties.SetName(button, name);
-        ToolTip.SetTip(button, name);
         return button;
     }
 
     public static PathIcon Glyph(string geometry) => new() { Data = Geometry.Parse(geometry), Width = 17, Height = 17 };
+
+    public string DirtyStatusText { get; private set; } = "";
+
+    public void SetDirty(bool value, string description)
+    {
+        dirty.IsVisible = value;
+        DirtyStatusText = description;
+        ToolTip.SetTip(dirty, description);
+    }
 
     public void SetAccount(string name, string? projectName, string state, bool connected, bool reconnecting)
     {

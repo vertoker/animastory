@@ -11,22 +11,27 @@ namespace AnimaStory;
 
 internal sealed class SessionPanel
 {
-    private readonly StackPanel people = new() { Spacing = 6 };
+    private readonly StackPanel devices = new() { Spacing = 4 };
+    private readonly StackPanel info = new() { Spacing = 13 };
     private readonly ListBox history;
-    private readonly TextBlock emptyHistory = EditorTheme.Label("No project actions yet");
+    private readonly TextBlock emptyHistory = EditorStrings.Label("No project actions yet");
     private readonly TextBlock count = EditorTheme.Title("", 9);
     private readonly Border countBadge;
     private readonly TextBlock overview = EditorTheme.Label("");
     private ProjectSession? session;
     private IReadOnlyList<ParticipantRow> displayed = [];
     private IReadOnlyList<ProjectAction>? displayedActions;
+    private string? projectId;
+    private string? projectName;
+    private Uri? server;
+    private string? location;
 
     public SessionPanel(bool compact)
     {
         history = new ListBox
         {
             Background = Brushes.Transparent,
-            ItemTemplate = new FuncDataTemplate<HistoryGraph.Row>((entry, _) => entry is null ? null : BuildAction(entry, compact))
+            ItemTemplate = new FuncDataTemplate<HistoryGraph.Row>((entry, _) => entry is null ? null : BuildAction(entry))
         };
         history.Styles.Add(new Style(selector => selector.OfType<ListBoxItem>())
         {
@@ -36,17 +41,17 @@ internal sealed class SessionPanel
         ScrollViewer.SetHorizontalScrollBarVisibility(history, ScrollBarVisibility.Disabled);
         var presence = new StackPanel
         {
-            Margin = new Thickness(0, 13, 0, 3),
-            Spacing = 8,
+            Margin = new Thickness(0, 2, 0, 3),
+            Spacing = 6,
             Children =
             {
                 overview,
-                people
+                devices
             }
         };
         var activity = new Grid
         {
-            Margin = new Thickness(0, 8, 0, 0),
+            Margin = new Thickness(0, 2, 0, 0),
             RowDefinitions = new RowDefinitions("Auto,*"),
             Children =
             {
@@ -55,7 +60,13 @@ internal sealed class SessionPanel
             }
         };
         Grid.SetRow(history, 1);
-        Content = EditorTheme.DialogTabs(("People", EditorTheme.DialogScroll(presence)), ("History", activity));
+        var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 3 };
+        var body = new ContentControl();
+        RenderTabs(tabs, body, ("Devices", EditorTheme.DialogScroll(presence)),
+            ("History", activity), ("Info", EditorTheme.DialogScroll(info)));
+        var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 6, Children = { tabs, body } };
+        Grid.SetRow(body, 1);
+        Content = panel;
         var icon = new PathIcon { Width = 18, Height = 18, Data = Geometry.Parse("M 6,3 A 3,3 0 1 1 6,9 A 3,3 0 0 1 6,3 Z M 13,4 A 2.5,2.5 0 1 1 13,9 A 2.5,2.5 0 0 1 13,4 Z M 0,16 V 14 C 0,11 3,10 6,10 C 9,10 12,11 12,14 V 16 Z M 13,16 V 14 C 13,12.5 12.5,11.3 11.6,10.5 C 14.5,10.2 18,11.4 18,14 V 16 Z") };
         count.Foreground = EditorTheme.OnAccent;
         count.HorizontalAlignment = HorizontalAlignment.Center;
@@ -77,46 +88,63 @@ internal sealed class SessionPanel
         Refresh(force: true);
     }
 
-    public void SetConnected(bool connected) { IsConnected = connected; Refresh(force: false); }
+    public void SetConnected(bool connected)
+    {
+        if (IsConnected == connected) return;
+        IsConnected = connected;
+        Refresh(force: true);
+        BuildInfo();
+    }
+
+    public void SetContext(string? id, string? name, Uri? endpoint, string? folder)
+    {
+        if ((projectId, projectName, server, location) == (id, name, endpoint, folder)) return;
+        (projectId, projectName, server, location) = (id, name, endpoint, folder);
+        Refresh(force: true);
+        BuildInfo();
+    }
+
+    public void Localize()
+    {
+        displayedActions = null;
+        Refresh(force: true);
+        BuildInfo();
+    }
 
     private bool IsConnected { get; set; }
     private void OnSessionChanged() => Dispatcher.UIThread.Post(() => Refresh(force: false));
 
     private void Refresh(bool force)
     {
-        var active = IsConnected ? session?.Participants ?? [] : [];
-        var offline = (session?.KnownParticipants ?? []).Where(member => !active.Any(person => person.ProfileId == member.Id));
-        var rows = active.Select(person => new ParticipantRow(person.ProfileId, person.Name, person.Device, person.Activity, true, person.IsLocal))
-            .Concat(offline.Select(member => new ParticipantRow(member.Id, member.Name, member.Device, null, false, member.Id == session?.LocalActor.Id))).ToArray();
-        overview.Text = rows.Length == 0 ? "Participants" : $"Participants · {active.Count} connected";
-        countBadge.IsVisible = active.Count > 0;
-        count.Text = active.Count > 9 ? "9+" : active.Count.ToString();
-        ToolTip.SetTip(Button, $"{active.Count} connected");
+        var local = session?.LocalActor;
+        var active = IsConnected ? (session?.Participants ?? []).Where(p => p.ProfileId != local?.Id).ToArray() : [];
+        var remote = (session?.KnownParticipants ?? []).Where(member => member.Id != local?.Id &&
+            !active.Any(person => person.ProfileId == member.Id));
+        var rows = new List<ParticipantRow>();
+        if (local is not null) rows.Add(new ParticipantRow(local.Id, local.Name, local.Device, null, IsConnected, true));
+        rows.AddRange(active.Select(person => new ParticipantRow(person.ProfileId, person.Name, person.Device, person.Activity, true, false)));
+        rows.AddRange(remote.Select(member => new ParticipantRow(member.Id, member.Name, member.Device, null, false, false)));
+        var connectedCount = active.Length + (IsConnected && local is not null ? 1 : 0);
+        overview.Text = server is null ? EditorStrings.Get("Local project") : EditorStrings.Format("{0} connected", connectedCount);
+        countBadge.IsVisible = connectedCount > 0;
+        count.Text = connectedCount > 9 ? "9+" : connectedCount.ToString(EditorStrings.Culture);
         if (force || !displayed.SequenceEqual(rows))
         {
             displayed = rows;
-            people.Children.Clear();
-            if (rows.Length == 0) people.Children.Add(EditorTheme.Label("No participants yet"));
+            devices.Children.Clear();
+            if (server is not null)
+                AddDevice(EditorStrings.Get("Server"), server.Authority,
+                    EditorStrings.Get(IsConnected ? "Connected" : "Offline"), IsConnected);
+            if (rows.Count == 0) devices.Children.Add(EditorStrings.Label("No devices yet"));
             foreach (var person in rows)
             {
-                var name = EditorTheme.Title(person.Name + (person.IsLocal ? " · you" : ""), 13);
-                name.TextTrimming = TextTrimming.CharacterEllipsis;
-                var matchingDevices = rows.Count(candidate => candidate.Name == person.Name && candidate.Device == person.Device);
-                var device = person.IsLocal ? "This device" : matchingDevices > 1
-                    ? $"{person.Device} · {person.DeviceId[^Math.Min(6, person.DeviceId.Length)..]}"
-                    : person.Device;
-                var context = EditorTheme.Label(device + (person.Activity is null ? "" : " · " + person.Activity), 11);
-                context.TextTrimming = TextTrimming.CharacterEllipsis;
-                var activity = EditorTheme.Label(person.Connected ? "Connected" : "Disconnected", 11);
-                activity.TextTrimming = TextTrimming.CharacterEllipsis;
-                if (person.Connected) activity.Foreground = EditorTheme.Accent;
-                var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
-                    Background = person.Connected ? EditorTheme.Accent : EditorTheme.Muted };
-                var presence = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { dot, activity } };
-                var entry = EditorTheme.Card(new StackPanel { Spacing = 3, Children = { name, context, presence } },
-                    new Thickness(10, 7), radius: 8);
-                entry.Background = EditorTheme.Lane;
-                people.Children.Add(entry);
+                var name = person.Name + (person.IsLocal ? " · " + EditorStrings.Get("You") : "");
+                var shortId = person.DeviceId[^Math.Min(8, person.DeviceId.Length)..];
+                var context = $"{person.Device} · {shortId}";
+                if (!string.IsNullOrEmpty(person.Activity)) context += " · " + EditorStrings.Get(person.Activity);
+                var activity = EditorStrings.Get(person.IsLocal ? "This device" : person.Connected ? "Connected" : "Offline");
+                AddDevice(name, context, activity, person.Connected || person.IsLocal,
+                    EditorStrings.Format("Full device ID: {0}", person.DeviceId));
             }
         }
         var entries = session?.Actions;
@@ -129,24 +157,82 @@ internal sealed class SessionPanel
         history.IsVisible = !emptyHistory.IsVisible;
     }
 
+    private void AddDevice(string name, string detail, string status, bool active, string? tooltip = null)
+    {
+        var heading = EditorTheme.Title(name, 13);
+        var subtitle = EditorTheme.Label(detail, 11);
+        heading.TextTrimming = subtitle.TextTrimming = TextTrimming.CharacterEllipsis;
+        var state = EditorTheme.Label(status, 10);
+        state.TextWrapping = TextWrapping.Wrap;
+        state.MaxWidth = 100;
+        state.Foreground = active ? EditorTheme.Accent : EditorTheme.Muted;
+        var entry = new Grid { ColumnSpacing = 8, ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children =
+            { new StackPanel { Spacing = 3, Children = { heading, subtitle } }, state } };
+        Grid.SetColumn(state, 1);
+        var card = EditorTheme.Card(entry, new Thickness(9, 7), 5);
+        card.Background = EditorTheme.Lane;
+        ToolTip.SetTip(card, tooltip ?? detail);
+        devices.Children.Add(card);
+    }
+
+    private void BuildInfo()
+    {
+        info.Children.Clear();
+        Add("Project", projectName ?? projectId ?? EditorStrings.Get("No project open"));
+        if (projectId is not null) Add("Project ID", projectId);
+        Add("Project storage", location ?? EditorStrings.Get("Stored on this device"));
+        Add("Server", server?.Authority ?? EditorStrings.Get("No server configured"));
+        void Add(string label, string value)
+        {
+            var title = EditorStrings.Title(label, 12);
+            var description = EditorTheme.Label(value, 12);
+            description.TextWrapping = TextWrapping.Wrap;
+            info.Children.Add(new StackPanel { Spacing = 3, Children = { title, description } });
+        }
+    }
+
+    private static void RenderTabs(Grid rail, ContentControl body, params (string Label, Control Page)[] entries)
+    {
+        var tabs = new List<Button>();
+        foreach (var (label, page) in entries)
+        {
+            var button = EditorStrings.Button(label, quiet: true);
+            button.MinWidth = 0;
+            button.MinHeight = 38;
+            button.Padding = new Thickness(3);
+            button.FontSize = 11;
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.Click += (_, _) => Select(button, page);
+            Grid.SetColumn(button, tabs.Count);
+            rail.Children.Add(button);
+            tabs.Add(button);
+        }
+        Select(tabs[0], entries[0].Page);
+        void Select(Button selected, Control page)
+        {
+            body.Content = page;
+            foreach (var button in tabs) WorkspaceToolbar.SetActive(button, button == selected);
+        }
+    }
+
     private sealed record ParticipantRow(string DeviceId, string Name, string Device, string? Activity, bool Connected, bool IsLocal);
 
-    private static Control BuildAction(HistoryGraph.Row row, bool compact)
+    private static Control BuildAction(HistoryGraph.Row row)
     {
         var entry = row.Action;
-        var title = EditorTheme.Title(entry.Action, 12);
+        var title = EditorTheme.Title(EditorStrings.Get(entry.Action), 12);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         var who = entry.Actor.Name == entry.Actor.Device ? entry.Actor.Name : $"{entry.Actor.Name} · {entry.Actor.Device}";
         var author = EditorTheme.Label(who, 10);
         author.TextTrimming = TextTrimming.CharacterEllipsis;
-        var when = EditorTheme.Label(entry.Time.ToLocalTime().ToString("HH:mm"), 10);
+        var when = EditorTheme.Label(entry.Time.ToLocalTime().ToString("t", EditorStrings.Culture), 10);
         var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, author } };
-        var grid = new Grid { Height = 34, ColumnSpacing = 6, Margin = new Thickness(0, 0, compact ? 12 : 0, 0),
+        var grid = new Grid { Height = 31, ColumnSpacing = 6, Margin = new Thickness(0, 0, 14, 0),
             ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
             Children = { new HistoryGraphCell(row), copy, when } };
         Grid.SetColumn(copy, 1);
         Grid.SetColumn(when, 2);
-        ToolTip.SetTip(grid, $"{entry.Action}\n{entry.Detail}\n{who} · {entry.Time.ToLocalTime():g}");
+        ToolTip.SetTip(grid, $"{EditorStrings.Get(entry.Action)}\n{entry.Detail}\n{who} · {entry.Time.ToLocalTime().ToString("g", EditorStrings.Culture)}");
         return grid;
     }
 }

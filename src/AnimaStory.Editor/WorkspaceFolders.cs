@@ -75,6 +75,49 @@ internal static class WorkspaceFolders
             await target.Shared.FlushAsync();
         }
 
+        using (var metadataFile = await folder.GetFileAsync(ProjectMetadataStore.FileName))
+        {
+            if (metadataFile is not null)
+            {
+                await using var metadataInput = await metadataFile.OpenReadAsync();
+                using var buffer = new MemoryStream();
+                var metadataChunk = new byte[4096];
+                int metadataCount;
+                while ((metadataCount = await metadataInput.ReadAsync(metadataChunk, cancellation)) > 0)
+                {
+                    if (buffer.Length + metadataCount > 16384) throw new InvalidDataException("Project metadata is too large.");
+                    buffer.Write(metadataChunk, 0, metadataCount);
+                }
+                ProjectMetadata? metadata;
+                try { metadata = JsonSerializer.Deserialize<ProjectMetadata>(buffer.ToArray(), Json); }
+                catch (JsonException) { metadata = null; }
+                if (metadata is not null && !string.IsNullOrWhiteSpace(metadata.Name) && metadata.Name.Length <= 120 &&
+                    metadata.Logo is null or "project-logo.png" or "project-logo.jpg")
+                {
+                    ProjectMetadataStore.Write(cache, metadata);
+                    if (metadata.Logo is { } logo)
+                    {
+                        using var logoFile = await folder.GetFileAsync(logo);
+                        if (logoFile is not null)
+                        {
+                            await using var input = await logoFile.OpenReadAsync();
+                            using var image = new MemoryStream();
+                            var chunk = new byte[16384];
+                            int count;
+                            while ((count = await input.ReadAsync(chunk, cancellation)) > 0)
+                            {
+                                if (image.Length + count > ProjectMetadataStore.MaxLogoBytes) throw new InvalidDataException("Project logo is too large.");
+                                image.Write(chunk, 0, count);
+                            }
+                            var bytes = image.ToArray();
+                            if (ProjectMetadataStore.LogoName(bytes) == logo)
+                                await File.WriteAllBytesAsync(Path.Combine(cache, logo), bytes, cancellation);
+                        }
+                    }
+                }
+            }
+        }
+
         if (info.Media.Length == 0) return;
         using var media = await folder.GetFolderAsync("media") ?? throw new InvalidDataException("The project is missing its media folder.");
         var destination = Path.Combine(cache, "editing", "media");
@@ -99,7 +142,7 @@ internal static class WorkspaceFolders
         }
     }
 
-    public static async Task SaveAsync(IStorageFolder folder, string id, ProjectConnection source, CancellationToken cancellation)
+    public static async Task SaveAsync(IStorageFolder folder, string id, string cache, ProjectConnection source, CancellationToken cancellation)
     {
         var state = source.Shared.Sync is { } sync
             ? await sync.InvokeAsync(Read, cancellation) : Read();
@@ -125,12 +168,23 @@ internal static class WorkspaceFolders
         state.Timeline.Write(timeline);
         timeline.Position = 0;
         await WriteAsync(folder, "timeline.json", timeline, cancellation);
+        await SaveMetadataAsync(folder, cache, id, cancellation);
         var metadata = new ProjectFolder(1, id, assets.Select(asset => asset.Sha256!).ToArray());
         await WriteAsync(folder, Manifest, new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(metadata, Json)), cancellation);
         return;
 
         (byte[] Update, string Script, TimelineDocument Timeline) Read() =>
             (source.Shared.Crdt.EncodeStateAsUpdate(), source.Project.Script, source.Timeline?.Snapshot() ?? new TimelineDocument());
+    }
+
+    public static async Task SaveMetadataAsync(IStorageFolder folder, string cache, string id, CancellationToken cancellation)
+    {
+        var path = Path.Combine(cache, ProjectMetadataStore.FileName);
+        if (!File.Exists(path)) return;
+        var display = ProjectMetadataStore.Read(cache, id);
+        if (display.Logo is { } logo && File.Exists(Path.Combine(cache, logo)))
+            await WriteAsync(folder, logo, File.OpenRead(Path.Combine(cache, logo)), cancellation);
+        await WriteAsync(folder, ProjectMetadataStore.FileName, File.OpenRead(path), cancellation);
     }
 
     private static async Task WriteAsync(IStorageFolder folder, string name, Stream bytes, CancellationToken cancellation)

@@ -22,10 +22,8 @@ internal sealed partial class MarkdownView
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().UseTaskLists()
         .UseEmphasisExtras(EmphasisExtraOptions.Strikethrough | EmphasisExtraOptions.Marked).Build();
     private static readonly Regex ListMarker = new(@"^[ \t]*(?:[-+*]|\d+\.)[ \t]+(?<task>\[[ xX]\])?");
-    private static readonly Regex WikiLink = new(@"\[\[(?<target>[^|\]\r\n]+)(?:\|(?<label>[^\]\r\n]+))?\]\]");
     private static readonly Regex AlertMarker = new(@"^[ \t]*>[ \t]*\[!(?<kind>[\w-]+)\][+-]?[ \t]*(?<title>.*)$");
     private static readonly Regex QuoteMarker = new(@"^[ \t]*>[ \t]?");
-    private static readonly IBrush LinkColor = Brush.Parse("#96CBEF");
     private static readonly TextDecoration ClipUnderline = new()
     {
         Location = TextDecorationLocation.Underline, Stroke = EditorTheme.Accent,
@@ -43,7 +41,6 @@ internal sealed partial class MarkdownView
     {
         this.editor = editor;
         this.compact = compact;
-        TrackLinks();
         View.ElementGenerators.Add(new Markers(this));
         View.LineTransformers.Add(new Formatting(this));
         View.BackgroundRenderers.Add(new BlockBackground(this));
@@ -72,7 +69,6 @@ internal sealed partial class MarkdownView
     {
         ClearTables();
         lines.Clear();
-        destinations.Clear();
         clips = links;
         if (Preview && editor.Document is { } doc)
         {
@@ -139,9 +135,12 @@ internal sealed partial class MarkdownView
             var start = line.Offset + doc.GetText(line).TakeWhile(char.IsWhiteSpace).Count();
             Replace(start, marker + 3, control: () =>
             {
-                var box = new CheckBox { IsChecked = checkedTask, MinHeight = 19, MinWidth = 24, Padding = new Thickness(0),
-                    FontSize = 12, Focusable = false, IsEnabled = !editor.IsReadOnly };
+                var size = Math.Clamp(editor.FontSize - 1, 13, 22);
+                var box = new CheckBox { IsChecked = checkedTask, Classes = { "script-task" },
+                    Width = size, Height = size, MinHeight = 0, MinWidth = 0, Padding = new Thickness(0),
+                    Focusable = false, IsEnabled = !editor.IsReadOnly };
                 AutomationProperties.SetName(box, checkedTask ? "Completed task" : "Incomplete task");
+                ToolTip.SetTip(box, EditorStrings.Get(checkedTask ? "Mark incomplete" : "Mark complete"));
                 box.IsCheckedChanged += (_, _) =>
                 {
                     if (editor.IsReadOnly || editor.Document != doc || marker + 3 > doc.TextLength ||
@@ -234,7 +233,7 @@ internal sealed partial class MarkdownView
     private static readonly Skin CodeSkin = new(Brush.Parse("#232323"), EditorTheme.Muted, "‹›");
     private static readonly Skin AttentionSkin = new(Brush.Parse("#382D24"), Brush.Parse("#E0A970"), "△");
     private static readonly Skin SuccessSkin = new(Brush.Parse("#26342B"), EditorTheme.Accent, "✓");
-    private static readonly Skin NoteSkin = new(Brush.Parse("#25323B"), LinkColor, "◇");
+    private static readonly Skin NoteSkin = new(Brush.Parse("#25323B"), Brush.Parse("#96CBEF"), "◇");
     private static readonly Skin SummarySkin = new(Brush.Parse("#263438"), Brush.Parse("#90CAD0"), "≡");
     private static readonly Skin QuestionSkin = new(Brush.Parse("#323043"), Brush.Parse("#C3B3E3"), "?");
     private static readonly Skin DangerSkin = new(Brush.Parse("#3D292B"), Brush.Parse("#EF9A9F"), "!");
@@ -290,7 +289,7 @@ internal sealed partial class MarkdownView
     private sealed record BlockSurface(Skin Skin, int StartLine);
     private sealed record Part(int Start, int End, string Text, Func<Control>? Control);
     private readonly record struct StyleSpan(int Start, int End, Look Look);
-    private readonly record struct Look(bool Italic = false, bool Bold = false, bool Mono = false, bool Underlined = false,
+    private readonly record struct Look(bool Italic = false, bool Bold = false, bool Mono = false,
         bool Struck = false, double Size = 0, IBrush? Color = null, IBrush? Fill = null);
 
     private sealed class Markers(MarkdownView owner) : VisualLineElementGenerator
@@ -357,7 +356,6 @@ internal sealed partial class MarkdownView
                         if (look.Color is { } color) properties.SetForegroundBrush(color);
                         if (look.Fill is { } fill) properties.SetBackgroundBrush(fill);
                         if (look.Struck) properties.SetTextDecorations(TextDecorations.Strikethrough);
-                        if (look.Underlined) properties.SetTextDecorations(TextDecorations.Underline);
                     });
                 }
 

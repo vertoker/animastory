@@ -7,7 +7,7 @@ using Avalonia.Media;
 
 namespace AnimaStory;
 
-internal enum AppCommand { Bold, Italic, InsertLink, ZoomIn, ZoomOut, ResetZoom, ToggleReading }
+internal enum AppCommand { Bold, Italic, ZoomIn, ZoomOut, ResetZoom, ToggleReading }
 
 internal sealed class AppSettings
 {
@@ -18,7 +18,7 @@ internal sealed class AppSettings
     public Dictionary<string, string> Shortcuts { get; set; } = [];
     private static readonly Dictionary<AppCommand, string> Defaults = new()
     {
-        [AppCommand.Bold] = "Ctrl+B", [AppCommand.Italic] = "Ctrl+I", [AppCommand.InsertLink] = "Ctrl+K",
+        [AppCommand.Bold] = "Ctrl+B", [AppCommand.Italic] = "Ctrl+I",
         [AppCommand.ZoomIn] = "Ctrl+OemPlus", [AppCommand.ZoomOut] = "Ctrl+OemMinus",
         [AppCommand.ResetZoom] = "Ctrl+D0", [AppCommand.ToggleReading] = "Ctrl+E"
     };
@@ -83,6 +83,8 @@ public sealed partial class EditorView
 
     internal void ShowSettings()
     {
+        if (settingsScreen is not null && settingsLanguage != EditorStrings.Language)
+        { editorLayers.Children.Remove(settingsScreen); settingsScreen = null; }
         settingsScreen ??= BuildSettings();
         settingsScreen.IsVisible = true;
         UpdatePreviewVisibility();
@@ -94,94 +96,140 @@ public sealed partial class EditorView
         UpdatePreviewVisibility();
     }
 
+    private string settingsCategory = "Interface";
+    private string? settingsLanguage;
+
+    private void RebuildSettings()
+    {
+        if (settingsScreen is not null) editorLayers.Children.Remove(settingsScreen);
+        settingsScreen = BuildSettings();
+        settingsScreen.IsVisible = true;
+    }
+
     private Control BuildSettings()
     {
-        var close = WorkspaceToolbar.DockButton("Close settings", EditorIcons.Create(EditorIcon.Close));
-        close.Click += (_, _) => CloseSettings();
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { EditorTheme.Title("Settings", 27), close } };
-        Grid.SetColumn(close, 1);
-        var mode = new ComboBox { ItemsSource = new[] { "Live Preview", "Source", "Reading" }, SelectedItem = settings.DefaultScriptMode, HorizontalAlignment = HorizontalAlignment.Stretch };
-        mode.SelectionChanged += (_, _) => { if (mode.SelectedItem is string value) { settings.DefaultScriptMode = value; settings.Save(); SetScriptMode(value); } };
-        var zoom = new NumericUpDown { Minimum = 60, Maximum = 180, Increment = 10, Value = settings.ScriptZoom,
-            FormatString = "0", Width = 136, HorizontalAlignment = HorizontalAlignment.Left };
-        Avalonia.Automation.AutomationProperties.SetName(zoom, "Default text size");
-        Avalonia.Automation.AutomationProperties.SetName(mode, "Default script view");
-        zoom.ValueChanged += (_, e) => { if (e.NewValue is decimal value) { settings.ScriptZoom = (int)value; settings.Save(); if (scriptZoom is not null) scriptZoom.Value = value; } };
-        var wrap = new CheckBox { Content = "Wrap long lines", IsChecked = settings.WordWrap };
-        wrap.IsCheckedChanged += (_, _) => { settings.WordWrap = wrap.IsChecked == true; script.WordWrap = settings.WordWrap; settings.Save(); };
-        var resetScript = EditorTheme.Button("Restore script defaults");
-        resetScript.HorizontalAlignment = HorizontalAlignment.Left;
-        resetScript.Click += (_, _) => { mode.SelectedItem = "Live Preview"; zoom.Value = 100; wrap.IsChecked = true; };
-        var scriptOptions = new StackPanel
+        string L(string value) => EditorStrings.Get(value);
+        settingsLanguage = EditorStrings.Language;
+        var detail = new ContentControl();
+        var categories = compact ? new[] { "Interface", "Script" } : new[] { "Interface", "Script", "Controls" };
+        if (!categories.Contains(settingsCategory)) settingsCategory = "Interface";
+        var navigation = new StackPanel { Orientation = compact ? Orientation.Horizontal : Orientation.Vertical, Spacing = 2 };
+        var navButtons = new Dictionary<string, Button>();
+        var heading = EditorTheme.Title("", 23);
+
+        Control Row(string label, Control field, string? help = null)
         {
-            Spacing = 13,
-            Children =
+            var title = EditorTheme.Label(L(label), 14);
+            title.TextWrapping = TextWrapping.Wrap;
+            Control labelControl = title;
+            if (help is not null)
             {
-                new StackPanel { Spacing = 5, Children = { EditorTheme.Label("Default view"), mode } },
-                new StackPanel { Spacing = 5, Children = { EditorTheme.Label("Default text size (%)"), zoom } },
-                wrap,
-                new Separator { Margin = new Thickness(0, 3) },
-                resetScript
+                var tip = EditorTheme.Button("?", quiet: true);
+                tip.Width = tip.Height = tip.MinWidth = tip.MinHeight = 28;
+                tip.Padding = new Thickness(0);
+                Avalonia.Automation.AutomationProperties.SetName(tip, L(help));
+                ToolTip.SetTip(tip, L(help));
+                tip.Flyout = new Flyout { Content = new TextBlock { Text = L(help), MaxWidth = 280, TextWrapping = TextWrapping.Wrap } };
+                var labelGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 5, Children = { title, tip } };
+                Grid.SetColumn(tip, 1);
+                labelControl = labelGrid;
             }
-        };
-        var format = EditorTheme.Card(scriptOptions, new Thickness(compact ? 14 : 18));
-        format.Width = compact ? double.NaN : 420;
-        format.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        format.Margin = new Thickness(0, 7, 0, 10);
-        var tabs = new List<(string, Control)> { ("Script", format) };
-        if (!compact)
-        {
-            var search = new TextBox { PlaceholderText = "Search shortcuts" };
-            var rows = new StackPanel { Spacing = 7 };
-            var notice = EditorTheme.Label("Select a shortcut and press a key combination. Escape cancels; Backspace clears.");
-            notice.TextWrapping = TextWrapping.Wrap;
-            void RefreshRows()
-            {
-                rows.Children.Clear();
-                foreach (var command in Enum.GetValues<AppCommand>())
-                {
-                    var name = command switch { AppCommand.InsertLink => "Insert link", AppCommand.ZoomIn => "Increase script size", AppCommand.ZoomOut => "Decrease script size", AppCommand.ResetZoom => "Reset script size", AppCommand.ToggleReading => "Toggle reading view", _ => command.ToString() };
-                    if (!name.Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase)) continue;
-                    string Display() => string.IsNullOrEmpty(settings.Shortcut(command)) ? "Unassigned" : settings.Shortcut(command);
-                    var binding = EditorTheme.Button(Display());
-                    binding.MinWidth = 120;
-                    binding.Click += (_, _) => { binding.Content = "Press keys…"; binding.Focus(); };
-                    binding.KeyDown += (_, e) =>
-                    {
-                        if (!Equals(binding.Content, "Press keys…")) return;
-                        e.Handled = true;
-                        if (e.Key == Key.Escape) { binding.Content = Display(); return; }
-                        if (e.Key == Key.Back) { settings.Shortcuts[command.ToString()] = ""; settings.Save(); binding.Content = Display(); notice.Text = "Shortcut cleared."; return; }
-                        if (e.Key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin) return;
-                        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0) { notice.Text = "Use Ctrl, Alt, or the system key with another key."; return; }
-                        var gesture = AppSettings.Gesture(e);
-                        if (Enum.GetValues<AppCommand>().Any(other => other != command && settings.Shortcut(other) == gesture)) { notice.Text = "That shortcut is already assigned."; return; }
-                        settings.Shortcuts[command.ToString()] = gesture;
-                        settings.Save(); binding.Content = gesture; notice.Text = "Shortcut saved.";
-                    };
-                    binding.LostFocus += (_, _) => binding.Content = Display();
-                    var resetOne = EditorTheme.Button("Reset");
-                    resetOne.Click += (_, _) =>
-                    {
-                        var defaultGesture = AppSettings.DefaultShortcut(command);
-                        if (Enum.GetValues<AppCommand>().Any(other => other != command && settings.Shortcut(other) == defaultGesture)) { notice.Text = "The default shortcut is already assigned."; return; }
-                        settings.Shortcuts.Remove(command.ToString()); settings.Save(); binding.Content = Display(); notice.Text = "Shortcut restored.";
-                    };
-                    var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 10, Children = { EditorTheme.Title(name, 13), binding, resetOne } };
-                    Grid.SetColumn(binding, 1); Grid.SetColumn(resetOne, 2); rows.Children.Add(row);
-                }
-            }
-            search.TextChanged += (_, _) => RefreshRows();
-            var reset = EditorTheme.Button("Restore default shortcuts");
-            reset.HorizontalAlignment = HorizontalAlignment.Left;
-            reset.Click += (_, _) => { settings.Shortcuts.Clear(); settings.Save(); RefreshRows(); notice.Text = "Default shortcuts restored."; };
-            RefreshRows();
-            tabs.Add(("Shortcuts", EditorTheme.Card(new StackPanel { Spacing = 12,
-                Children = { search, notice, rows, reset } }, new Thickness(18))));
+            if (compact)
+                return new StackPanel { Spacing = 6, Margin = new Thickness(0, 5), Children = { labelControl, field } };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 18, MinHeight = 48,
+                Children = { labelControl, field } };
+            Grid.SetColumn(field, 1);
+            field.VerticalAlignment = VerticalAlignment.Center;
+            return row;
         }
-        var content = new StackPanel { Spacing = 18, Margin = compact ? new Thickness(15, 20) : new Thickness(28, 30), MaxWidth = 760,
-            Children = { header, EditorTheme.DialogTabs(tabs.ToArray()) } };
-        var screen = new Border { Background = EditorTheme.Canvas, Child = EditorTheme.DialogScroll(content), IsVisible = false };
+        Control Page(Control content) => new Border
+        {
+            Background = EditorTheme.Panel, Padding = new Thickness(compact ? 14 : 22),
+            Child = EditorTheme.DialogScroll(content)
+        };
+        var languages = EditorStrings.Languages;
+        var language = new ComboBox { ItemsSource = languages.Select(item => item.Name).ToArray(),
+            SelectedIndex = Math.Max(0, languages.ToList().FindIndex(item => item.Code == EditorStrings.Language)), HorizontalAlignment = HorizontalAlignment.Stretch };
+        language.SelectionChanged += (_, _) =>
+        {
+            if (language.SelectedIndex < 0 || language.SelectedIndex >= languages.Count) return;
+            var next = languages[language.SelectedIndex].Code;
+            if (next == EditorStrings.Language) return;
+            EditorStrings.SetLanguage(next);
+            RebuildSettings();
+        };
+        var interfacePage = Page(new StackPanel { Spacing = 8, Children = { Row("Language", language, "Choose the application language.") } });
+
+        string[] modeValues = ["Live Preview", "Source", "Reading"];
+        var mode = new ComboBox { ItemsSource = modeValues.Select(L).ToArray(),
+            SelectedIndex = Math.Max(0, Array.IndexOf(modeValues, settings.DefaultScriptMode)), HorizontalAlignment = HorizontalAlignment.Stretch };
+        mode.SelectionChanged += (_, _) =>
+        {
+            if (mode.SelectedIndex < 0) return;
+            var value = modeValues[mode.SelectedIndex];
+            settings.DefaultScriptMode = value; settings.Save(); SetScriptMode(value);
+        };
+        var zoom = new NumericUpDown { Minimum = 60, Maximum = 180, Increment = 10, Value = settings.ScriptZoom,
+            FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+        Avalonia.Automation.AutomationProperties.SetName(zoom, L("Default text size"));
+        Avalonia.Automation.AutomationProperties.SetName(mode, L("Default script view"));
+        zoom.ValueChanged += (_, e) => { if (e.NewValue is decimal value) { settings.ScriptZoom = (int)value; settings.Save(); if (scriptZoom is not null) scriptZoom.Value = value; } };
+        var wrap = new CheckBox { IsChecked = settings.WordWrap };
+        Avalonia.Automation.AutomationProperties.SetName(wrap, L("Wrap long lines"));
+        wrap.IsCheckedChanged += (_, _) => { settings.WordWrap = wrap.IsChecked == true; script.WordWrap = settings.WordWrap; settings.Save(); };
+        var resetScript = EditorTheme.Button(L("Restore script defaults"));
+        resetScript.HorizontalAlignment = HorizontalAlignment.Left;
+        resetScript.Click += (_, _) => { mode.SelectedIndex = 0; zoom.Value = 100; wrap.IsChecked = true; };
+        var scriptPage = Page(new StackPanel { Spacing = 8, Children =
+        {
+            Row("Default view", mode, "Choose how the script opens by default."), Row("Default text size (%)", zoom, "Set the default script text size."), Row("Wrap long lines", wrap, "Wrap long script lines to fit the editor."),
+            new Separator { Margin = new Thickness(0, 8) }, resetScript
+        } });
+
+        Control? controlsPage = compact ? null : Page(BuildControlsPage());
+        void SelectCategory(string category)
+        {
+            settingsCategory = category;
+            heading.Text = L(category);
+            detail.Content = category switch { "Script" => scriptPage, "Controls" => controlsPage, _ => interfacePage };
+            foreach (var (key, button) in navButtons)
+            {
+                button.Background = key == category ? EditorTheme.AccentSurface : Brushes.Transparent;
+                button.Foreground = key == category ? EditorTheme.Accent : EditorTheme.Text;
+            }
+        }
+        foreach (var category in categories)
+        {
+            var button = EditorTheme.Button(L(category));
+            button.CornerRadius = new CornerRadius(0);
+            button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            button.MinWidth = compact ? 95 : 0;
+            button.Click += (_, _) => SelectCategory(category);
+            navButtons.Add(category, button); navigation.Children.Add(button);
+        }
+        SelectCategory(settingsCategory);
+        var close = WorkspaceToolbar.DockButton(L("Close settings"), EditorIcons.Create(EditorIcon.Close));
+        close.Click += (_, _) => CloseSettings();
+        Control content;
+        if (compact)
+        {
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { EditorTheme.Title(L("Settings"), 24), close } };
+            Grid.SetColumn(close, 1);
+            var navScroll = new ScrollViewer { Content = navigation, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+            var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), RowSpacing = 10, Margin = new Thickness(15, 16), Children = { header, navScroll, heading, detail } };
+            Grid.SetRow(navScroll, 1); Grid.SetRow(heading, 2); Grid.SetRow(detail, 3); content = grid;
+        }
+        else
+        {
+            var sidebar = new StackPanel { Spacing = 10, Margin = new Thickness(0, 0, 16, 0), Children = { close, EditorTheme.Title(L("Settings"), 30), navigation } };
+            close.HorizontalAlignment = HorizontalAlignment.Left;
+            var page = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10, Children = { heading, detail } };
+            Grid.SetRow(detail, 1);
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*"), Margin = new Thickness(24, 16), Children = { sidebar, page } };
+            Grid.SetColumn(page, 1); content = grid;
+        }
+        var screen = new Border { Background = EditorTheme.Canvas, Child = content, IsVisible = false };
         editorLayers.Children.Add(screen);
         return screen;
     }

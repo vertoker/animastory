@@ -17,8 +17,8 @@ internal sealed class InspectorAppearance : StackPanel
     public InspectorAppearance()
     {
         Spacing = 6;
-        var title = EditorTheme.Title("Transform", 13);
-        var reset = EditorTheme.Button("Reset");
+        var title = EditorStrings.Title("Transform", 13);
+        var reset = EditorStrings.Button("Reset");
         reset.MinHeight = 26;
         reset.Padding = new Thickness(8, 1);
         reset.FontSize = 11;
@@ -31,7 +31,7 @@ internal sealed class InspectorAppearance : StackPanel
         Grid.SetColumn(reset, 1);
         Children.Add(header);
         Children.Add(Field("Scale", scale));
-        Children.Add(EditorTheme.Label("Position", 11));
+        Children.Add(EditorStrings.Label("Position", 11));
         var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 7 };
         var horizontal = Axis("X", x);
         var vertical = Axis("Y", y);
@@ -41,7 +41,7 @@ internal sealed class InspectorAppearance : StackPanel
         Children.Add(fields);
         var rule = new Separator { Margin = new Thickness(0, 6, 0, 3) };
         Children.Add(rule);
-        Children.Add(EditorTheme.Title("Compositing", 13));
+        Children.Add(EditorStrings.Title("Compositing", 13));
         Children.Add(Field("Opacity", opacity));
         x.ValueChanged += (_, _) => Report();
         y.ValueChanged += (_, _) => Report();
@@ -72,10 +72,12 @@ internal sealed class InspectorAppearance : StackPanel
         {
             if (args.NewValue is decimal value) slider.Value = (double)value;
         };
-        var caption = EditorTheme.Label(label, 12);
+        var caption = EditorStrings.Label(label, 12);
+        caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        NumericScrub.Attach(caption, number, 1m);
         var unit = EditorTheme.Label("%", 11);
         var values = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { number, unit } };
-        var field = new Grid { ColumnDefinitions = new ColumnDefinitions("54,*,80"), ColumnSpacing = 8,
+        var field = new Grid { ColumnDefinitions = new ColumnDefinitions("76,*,80"), ColumnSpacing = 8,
             Children = { caption, slider, values } };
         Grid.SetColumn(slider, 1);
         Grid.SetColumn(values, 2);
@@ -85,6 +87,7 @@ internal sealed class InspectorAppearance : StackPanel
     private static Grid Axis(string label, NumericUpDown number)
     {
         var axis = EditorTheme.Label(label, 11);
+        NumericScrub.Attach(axis, number, 1m);
         var unit = EditorTheme.Label("%", 11);
         number.Width = double.NaN;
         number.HorizontalAlignment = HorizontalAlignment.Stretch;

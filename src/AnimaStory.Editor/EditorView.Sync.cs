@@ -44,18 +44,19 @@ public sealed partial class EditorView
             observedExchange?.Uploading == true || observedExchange?.Downloading == true;
         var media = observedTransfers?.ActiveTransfer;
         syncActivity.IsVisible = exchanging || media is not null;
-        syncActivity.Content = (exchanging, media is not null) switch
+        syncActivity.Content = EditorStrings.Get((exchanging, media is not null) switch
         {
             (true, true) => "Syncing script and metadata · Media transfer",
             (true, false) => "Syncing script and metadata…",
             (false, true) => media!.Uploading ? "Uploading media…" : "Downloading media…",
             _ => ""
-        };
+        });
+        ToolTip.SetTip(syncActivity, EditorStrings.Get("Sync activity"));
         syncDetails.Children.Clear();
-        syncDetails.Children.Add(EditorTheme.Title("Sync activity", 16));
+        syncDetails.Children.Add(EditorStrings.Title("Sync activity", 16));
         if (exchanging)
         {
-            syncDetails.Children.Add(EditorTheme.Title("Script and metadata", 13));
+            syncDetails.Children.Add(EditorStrings.Title("Script and metadata", 13));
             var detail = observedExchange switch
             {
                 { Uploading: true, Downloading: true } => "Sending and receiving project state",
@@ -63,17 +64,18 @@ public sealed partial class EditorView
                 { Downloading: true } => "Receiving project state",
                 _ => "Exchanging project state"
             };
-            syncDetails.Children.Add(EditorTheme.Label(detail));
+            syncDetails.Children.Add(EditorStrings.Label(detail));
         }
         if (media is not null)
         {
-            syncDetails.Children.Add(EditorTheme.Title(media.Uploading ? "Uploading media" : "Downloading media", 13));
+            syncDetails.Children.Add(EditorStrings.Title(media.Uploading ? "Uploading media" : "Downloading media", 13));
             var file = EditorTheme.Label(media.Name);
             file.TextWrapping = TextWrapping.Wrap;
             syncDetails.Children.Add(file);
             var origin = new[] { media.AuthorName, media.AuthorDevice }.Where(value => !string.IsNullOrWhiteSpace(value));
             var label = string.Join(" · ", origin);
-            syncDetails.Children.Add(EditorTheme.Label(label.Length == 0 ? "Source unknown" : "Source: " + label));
+            syncDetails.Children.Add(EditorTheme.Label(label.Length == 0 ? EditorStrings.Get("Source unknown") :
+                EditorStrings.Format("Source: {0}", label)));
         }
         if (!syncActivity.IsVisible && syncActivity.Flyout is Flyout flyout) flyout.Hide();
     }

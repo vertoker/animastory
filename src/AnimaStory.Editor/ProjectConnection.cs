@@ -16,9 +16,11 @@ public sealed class ProjectConnection : IAsyncDisposable
 
     private readonly BcrdtCollaborationService service;
     private readonly FileStream? storageLock;
+    private readonly string? checkpointToken;
 
     private ProjectConnection(BcrdtCollaborationService service, BcrdtCollaborativeDocument shared, FileStream? storageLock,
-        WorkspaceTimeline? timeline, ProjectSession session, DocumentExchangeActivity exchangeActivity)
+        WorkspaceTimeline? timeline, ProjectSession session, DocumentExchangeActivity exchangeActivity,
+        Uri? server, string? checkpointToken)
     {
         this.service = service;
         this.storageLock = storageLock;
@@ -27,6 +29,8 @@ public sealed class ProjectConnection : IAsyncDisposable
         Timeline = timeline;
         Session = session;
         ExchangeActivity = exchangeActivity;
+        Server = server;
+        this.checkpointToken = checkpointToken;
     }
 
     public BcrdtCollaborativeDocument Shared { get; }
@@ -34,6 +38,8 @@ public sealed class ProjectConnection : IAsyncDisposable
     public WorkspaceTimeline? Timeline { get; }
     public ProjectSession Session { get; }
     public DocumentExchangeActivity ExchangeActivity { get; }
+    public Uri? Server { get; }
+    public bool CanConfirmServerSave => checkpointToken is not null;
 
     public static async Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null, string? workspaceDirectory = null)
     {
@@ -63,13 +69,17 @@ public sealed class ProjectConnection : IAsyncDisposable
             workspaceDirectory = Path.Combine(cacheRoot, scope);
         }
         MediaTransfer? media = null;
+        using var session = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
+            cancellationToken: cancellationToken);
+        bool Supports(string capability) => session.RootElement.TryGetProperty(capability, out var value) &&
+            value.TryGetInt32(out var version) && version == 1;
         if (workspaceDirectory is not null)
         {
-            using var session = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(cancellationToken));
-            if (session.RootElement.TryGetProperty("media", out var capability) && capability.TryGetInt32(out var version) && version == 1)
+            if (Supports("media"))
                 media = new MediaTransfer(uri, id, token);
         }
-        return await OpenReplicaAsync(id, transport, workspaceDirectory, cancellationToken, media);
+        return await OpenReplicaAsync(id, transport, workspaceDirectory, cancellationToken, media, uri,
+            Supports("checkpoint") ? token : null);
     }
 
     public static Task<ProjectConnection> OpenLocalAsync(string id, string workspaceDirectory, CancellationToken cancellationToken = default)
@@ -86,7 +96,8 @@ public sealed class ProjectConnection : IAsyncDisposable
     }
 
     private static async Task<ProjectConnection> OpenReplicaAsync(string id, IBcrdtTransportFactory? transport,
-        string? directory, CancellationToken cancellationToken, MediaTransfer? media = null)
+        string? directory, CancellationToken cancellationToken, MediaTransfer? media = null, Uri? server = null,
+        string? checkpointToken = null)
     {
         FileStream? storageLock = null;
         BcrdtFileSystemDocumentStore? store = null;
@@ -112,7 +123,7 @@ public sealed class ProjectConnection : IAsyncDisposable
             var shared = await service.OpenAsync(id, cancellationToken: cancellationToken);
             var session = await ProjectSession.OpenAsync(shared, cancellationToken);
             var timeline = directory is null ? null : await WorkspaceTimeline.OpenAsync(shared, directory, media, session, cancellationToken);
-            return new ProjectConnection(service, shared, storageLock, timeline, session, exchangeActivity);
+            return new ProjectConnection(service, shared, storageLock, timeline, session, exchangeActivity, server, checkpointToken);
         }
         catch
         {
@@ -120,6 +131,36 @@ public sealed class ProjectConnection : IAsyncDisposable
             finally { storageLock?.Dispose(); }
             throw;
         }
+    }
+
+    internal async Task<bool> IsSavedOnServerAsync(string id, CancellationToken cancellation)
+    {
+        if (Server is null || checkpointToken is null || Shared.Sync is not { } sync || !Shared.IsSynced)
+            return false;
+        var target = await sync.InvokeAsync(() => BcrdtSnapshot.Capture(Shared.Crdt), cancellation);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(Server, $"api/session/{id}/checkpoint"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", checkpointToken);
+        using var response = await Http.SendAsync(request, cancellation);
+        if (!response.IsSuccessStatusCode) return false;
+        var saved = BcrdtSnapshot.Decode(await response.Content.ReadAsByteArrayAsync(cancellation));
+        return CoversCheckpoint(saved, target);
+    }
+
+    internal static bool CoversCheckpoint(BcrdtSnapshot saved, BcrdtSnapshot target)
+    {
+        if (!saved.StateVector.IsSupersetOf(target.StateVector)) return false;
+        foreach (var (client, deletions) in target.DeleteSet.Clients)
+        {
+            if (!saved.DeleteSet.Clients.TryGetValue(client, out var persisted)) return false;
+            var index = 0;
+            foreach (var deletion in deletions)
+            {
+                while (index < persisted.Count && persisted[index].End <= deletion.Clock) index++;
+                if (index >= persisted.Count || persisted[index].Clock > deletion.Clock || persisted[index].End < deletion.End)
+                    return false;
+            }
+        }
+        return true;
     }
 
     public async ValueTask DisposeAsync()

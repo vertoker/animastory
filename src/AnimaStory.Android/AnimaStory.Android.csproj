@@ -7,7 +7,7 @@
     <RuntimeIdentifiers>$(RuntimeIdentifier)</RuntimeIdentifiers>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <ApplicationId>net.vertoker.animastory</ApplicationId>
-    <ApplicationTitle>Animastery</ApplicationTitle>
+    <ApplicationTitle>Animastory</ApplicationTitle>
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
     <ImplicitUsings>enable</ImplicitUsings>
