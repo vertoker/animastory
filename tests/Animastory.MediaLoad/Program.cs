@@ -2,14 +2,19 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using Animastory;
 
-// Opt-in: creates a new isolated server project. ANIMASTORY_TOKEN must be supplied in the environment.
-var token = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN") ?? throw new InvalidOperationException("Set ANIMASTORY_TOKEN.");
+// Uploading excerpts always requires the explicit --upload-test-excerpts option.
+var localOnly = args is ["--generate-test-excerpts", _];
+var source = args is ["--generate-test-excerpts" or "--upload-test-excerpts", var media] ? Path.GetFullPath(media) : null;
+if (source is not null && !File.Exists(source)) throw new FileNotFoundException("Source media not found.", source);
+if (args.Length != 0 && source is null && args is not ["--layout", _, _] && args is not ["--edit" or "--edit-long", _, _, _])
+    throw new ArgumentException("Use no arguments, --upload-test-excerpts <local-media>, or --generate-test-excerpts <local-media>.");
+var token = localOnly ? null : Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN") ?? throw new InvalidOperationException("Set ANIMASTORY_TOKEN.");
 var url = Environment.GetEnvironmentVariable("ANIMASTORY_URL") ?? "https://animastory.vertoker.net";
 if (args is ["--layout", var layoutProject, var layoutDirectory])
 {
     CheckLoadProject(layoutProject);
     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-    await using var connection = await ProjectConnection.OpenAsync(url, layoutProject, token, timeout.Token, workspaceDirectory: layoutDirectory);
+    await using var connection = await ProjectConnection.OpenAsync(url, layoutProject, token!, timeout.Token, workspaceDirectory: layoutDirectory);
     while (!connection.Shared.IsSynced || connection.Timeline!.Snapshot().Clips.Count != 360) await Task.Delay(250, timeout.Token);
     var changed = await connection.Timeline!.EditAsync(d =>
     {
@@ -28,11 +33,11 @@ if (args is ["--layout", var layoutProject, var layoutDirectory])
     Console.WriteLine("Updated 120 picture-in-picture clips.");
     return;
 }
-if (args is ["--edit", var editProject, var editDirectory, var marker])
+if (args is ["--edit" or "--edit-long", var editProject, var editDirectory, var marker])
 {
     CheckLoadProject(editProject);
     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-    await using var edit = await ProjectConnection.OpenAsync(url, editProject, token, timeout.Token, workspaceDirectory: editDirectory);
+    await using var edit = await ProjectConnection.OpenAsync(url, editProject, token!, timeout.Token, workspaceDirectory: editDirectory);
     while (!edit.Shared.IsSynced || edit.Timeline!.Snapshot().Clips.Count != 360) await Task.Delay(250, timeout.Token);
     Console.WriteLine("Observer ready.");
     while (!File.Exists(marker)) await Task.Delay(100, timeout.Token);
@@ -44,6 +49,12 @@ if (args is ["--edit", var editProject, var editDirectory, var marker])
     var target = edit.Timeline!.Snapshot().Clips.First(c => c.Asset.Kind == MediaKind.Video && c.StartMs >= 80000);
     await edit.Timeline.EditAsync(d => d.SetAppearance(target.Id, target.Visual with { X = target.Visual.X == .12 ? .13 : .12 }), timeout.Token, "Load run transform");
     Console.WriteLine("Transform edit sent at " + DateTimeOffset.UtcNow.ToString("O") + ", clip " + target.Id);
+    if (args[0] == "--edit-long")
+    {
+        await DelayUntil(start.AddSeconds(60));
+        await edit.Shared.Sync!.InvokeAsync(() => edit.Project.Append("\nLong load midpoint " + start.ToString("O")), timeout.Token);
+        Console.WriteLine("Midpoint edit sent at " + DateTimeOffset.UtcNow.ToString("O"));
+    }
     await edit.Shared.FlushAsync();
     await Task.Delay(1500, timeout.Token);
     return;
@@ -60,20 +71,42 @@ var workspace = Directory.CreateDirectory(Path.Combine(root, "workspace"));
 var observerDirectory = Directory.CreateDirectory(Path.Combine(root, "observer"));
 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20));
 var cancel = deadline.Token;
-Console.WriteLine($"Project: {project}\nWorkspace: {workspace.FullName}");
+Console.WriteLine(localOnly ? $"Local excerpts: {fixtures.FullName}" : $"Project: {project}\nWorkspace: {workspace.FullName}");
 var backendType = System.Reflection.Assembly.Load("Animastory").GetType("Animastory.DesktopMediaBackend", throwOnError: true)!;
 var backend = (IMediaBackend)Activator.CreateInstance(backendType, nonPublic: true)!;
 var timer = Stopwatch.StartNew();
-for (var i = 0; i < 12; i++)
+var fileCount = source is null ? 24 : 6;
+for (var i = 0; i < fileCount / 2; i++)
 {
     var file = Path.Combine(fixtures.FullName, $"video-{i:D2}.mp4");
+    if (source is not null)
+    {
+        var start = (11 + i * 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await Run("ffmpeg", ["-v", "error", "-y", "-ss", start, "-i", source, "-t", "3", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-b:a", "96k", file]);
+        file = Path.Combine(fixtures.FullName, $"audio-{i:D2}.wav");
+        await Run("ffmpeg", ["-v", "error", "-y", "-ss", start, "-i", source, "-t", "3", "-vn", "-c:a", "pcm_s16le", file]);
+        continue;
+    }
     await Run("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", $"testsrc2=size=1280x720:rate=30:duration=3,drawtext=text='Source {i:D2}  %{{pts\\:hms}}':x=40:y=40:fontsize=36:fontcolor=white:box=1:boxcolor=black@0.7", "-f", "lavfi", "-i", $"sine=frequency={330 + i * 19}:duration=3", "-filter:a", "volume=0.02", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "29", "-c:a", "aac", "-b:a", "48k", "-shortest", file]);
     file = Path.Combine(fixtures.FullName, $"audio-{i:D2}.wav");
     await Run("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", $"sine=frequency={220 + i * 17}:duration=3", "-filter:a", "volume=0.02", "-c:a", "pcm_s16le", file]);
 }
 var size = fixtures.EnumerateFiles().Sum(f => f.Length);
 if (size > 150L * 1024 * 1024) throw new InvalidOperationException("Fixtures exceed the 150 MiB limit.");
-Console.WriteLine($"Generated 24 files, {size / 1048576d:F1} MiB in {timer.Elapsed}.");
+Console.WriteLine($"Generated {fileCount} files, {size / 1048576d:F1} MiB in {timer.Elapsed}.");
+if (source is not null)
+{
+    var hashes = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var file in fixtures.EnumerateFiles())
+    {
+        if ((await backend.ProbeAsync(file.FullName, cancel)).DurationMs < 2900)
+            throw new InvalidOperationException("Source must contain at least 20 seconds of video and audio.");
+        await using var stream = file.OpenRead();
+        if (!hashes.Add(Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancel))))
+            throw new InvalidOperationException("The six excerpts must have distinct content.");
+    }
+}
+if (localOnly) return;
 await using (var local = await ProjectConnection.OpenLocalAsync(project, workspace.FullName, cancel))
 {
     var timeline = local.Timeline!;
@@ -105,9 +138,9 @@ await using (var local = await ProjectConnection.OpenLocalAsync(project, workspa
     }, cancel, "Created media load fixture");
     if (timeline.Snapshot().Clips.Count != 360) throw new InvalidOperationException("Expected 360 clips.");
 }
-await using var linked = await ProjectConnection.OpenAsync(url, project, token, cancel, workspaceDirectory: workspace.FullName);
-await using var observer = await ProjectConnection.OpenAsync(url, project, token, cancel, workspaceDirectory: observerDirectory.FullName);
-while (!observer.Shared.IsSynced || observer.Timeline!.Snapshot().Clips.Count != 360 || observer.Timeline.Assets().Count != 24 || observer.Timeline.Assets().Any(a => !observer.Timeline.HasAsset(a)))
+await using var linked = await ProjectConnection.OpenAsync(url, project, token!, cancel, workspaceDirectory: workspace.FullName);
+await using var observer = await ProjectConnection.OpenAsync(url, project, token!, cancel, workspaceDirectory: observerDirectory.FullName);
+while (!observer.Shared.IsSynced || observer.Timeline!.Snapshot().Clips.Count != 360 || observer.Timeline.Assets().Count != fileCount || observer.Timeline.Assets().Any(a => !observer.Timeline.HasAsset(a)))
 {
     await Task.Delay(500, cancel);
 }
@@ -116,7 +149,7 @@ foreach (var asset in observer.Timeline!.Assets())
     await using var stream = File.OpenRead(observer.Timeline.AssetPath(asset));
     if (Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancel)) != asset.Sha256) throw new InvalidOperationException("Media hash mismatch: " + asset.Name);
 }
-Console.WriteLine($"Observer verified 360 clips, 24 files and all SHA-256 hashes in {timer.Elapsed}.");
+Console.WriteLine($"Observer verified 360 clips, {fileCount} files and all SHA-256 hashes in {timer.Elapsed}.");
 
 async Task Run(string executable, string[] arguments)
 {
