@@ -26,6 +26,7 @@ internal sealed class PlaybackProfile : IDisposable
     private long lastFrame;
     private long lastTick;
     private long playbackStarted;
+    private Guid runId;
     private double? firstFrameDelay;
     private int frameCount;
     private int errors;
@@ -74,6 +75,7 @@ internal sealed class PlaybackProfile : IDisposable
     {
         Pause();
         playbackStarted = Stopwatch.GetTimestamp();
+        runId = Guid.NewGuid();
         started = playbackStarted;
     }
     public void Transition(bool open, long startedAt) =>
@@ -108,7 +110,7 @@ internal sealed class PlaybackProfile : IDisposable
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception) { }
         var record = new
         {
-            utc = DateTimeOffset.UtcNow, positionMs = position, elapsedSeconds = elapsed,
+            utc = DateTimeOffset.UtcNow, runId, positionMs = position, elapsedSeconds = elapsed,
             topVideoRenderedFrames = frameCount, topVideoRenderedFps = frameCount / elapsed,
             frameGapP95Ms = Percentile(frames), frameGapMaxMs = Max(frames),
             frameGapsOver250Ms = frames.Count(value => value > 250),
