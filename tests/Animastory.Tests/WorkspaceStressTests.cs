@@ -6,6 +6,53 @@ namespace Animastory.Tests;
 public sealed class WorkspaceStressTests
 {
     [Fact]
+    public async Task BadMediaDoesNotBlockOtherTransfersAndIsRetried()
+    {
+        var assets = new[]
+        {
+            new MediaAsset("bad", "bad.mp4", MediaKind.Video, 1000, false),
+            new MediaAsset("good", "good.mp4", MediaKind.Video, 1000, false)
+        };
+        var attempts = new List<string>();
+        var good = false;
+        var fail = true;
+        Task Exchange(MediaAsset asset)
+        {
+            attempts.Add(asset.Name);
+            if (asset.Name == "bad.mp4" && fail) throw new InvalidDataException("Bad hash");
+            if (asset.Name == "good.mp4") good = true;
+            return Task.CompletedTask;
+        }
+        var result = await WorkspaceTimeline.TransferBatchAsync(assets, Exchange, CancellationToken.None);
+        Assert.True(good);
+        Assert.Equal(1, result.Count);
+        Assert.Contains("bad.mp4", result.First);
+        fail = false;
+        result = await WorkspaceTimeline.TransferBatchAsync(assets.Take(1), Exchange, CancellationToken.None);
+        Assert.Equal(0, result.Count);
+        Assert.Equal(new[] { "bad.mp4", "good.mp4", "bad.mp4" }, attempts);
+    }
+
+    [Fact]
+    public async Task NetworkOutageStopsBatchPromptlyAndCancellationPropagates()
+    {
+        var assets = Enumerable.Range(0, 500)
+            .Select(index => new MediaAsset(index.ToString(), index.ToString(), MediaKind.Video, 1000, false));
+        var attempts = 0;
+        var result = await WorkspaceTimeline.TransferBatchAsync(assets, _ =>
+        {
+            attempts++;
+            throw new HttpRequestException("offline");
+        }, CancellationToken.None);
+        Assert.Equal(1, attempts);
+        Assert.Equal(1, result.Count);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            WorkspaceTimeline.TransferBatchAsync(assets, _ => Task.CompletedTask, cancelled.Token));
+    }
+
+    [Fact]
     public async Task HundredsOfEditsAndMediaSurviveReopening()
     {
         var root = Directory.CreateTempSubdirectory("animastory-stress-");

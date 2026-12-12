@@ -248,7 +248,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                     var catalog = current.Assets;
                     var pending = catalog.Where(asset => asset.Sha256 is not null &&
                         (!published.Contains(asset.Sha256) || !HasAsset(asset))).DistinctBy(asset => asset.Sha256).ToArray();
-                    foreach (var asset in pending.OrderByDescending(HasAsset))
+                    var failures = await TransferBatchAsync(pending.OrderByDescending(HasAsset), async asset =>
                     {
                         var wasAvailable = HasAsset(asset);
                         SetStatus(wasAvailable ? "Uploading media…" : "Downloading media…");
@@ -262,9 +262,10 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                             }
                         }
                         finally { SetActiveTransfer(null); }
-                    }
+                    }, cancel);
                     var waiting = pending.Count(asset => !HasAsset(asset));
-                    SetStatus(waiting > 0 ? $"Waiting for {waiting} media file(s)" :
+                    SetStatus(failures.Count > 0 ? $"Sync will retry · {failures.First} ({failures.Count})" :
+                        waiting > 0 ? $"Waiting for {waiting} media file(s)" :
                         catalog.Any(asset => asset.Sha256 is null) ? "Source files missing on this device" : null);
                 }
                 else SetStatus(shared.Sync is not null && transport is null ? "Server media support unavailable" : null);
@@ -278,6 +279,29 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             try { await wake.WaitAsync(TimeSpan.FromSeconds(2), cancel); }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { break; }
         }
+    }
+
+    internal static async Task<(int Count, string? First)> TransferBatchAsync(
+        IEnumerable<MediaAsset> assets, Func<MediaAsset, Task> exchange, CancellationToken cancel)
+    {
+        var count = 0;
+        string? first = null;
+        foreach (var asset in assets)
+        {
+            cancel.ThrowIfCancellationRequested();
+            try { await exchange(asset); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+            catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or
+                UnauthorizedAccessException or OperationCanceledException)
+            {
+                count++;
+                first ??= asset.Name + ": " + error.Message;
+                if (error is OperationCanceledException ||
+                    error is HttpRequestException http && (http.StatusCode is null || (int)http.StatusCode >= 500))
+                    break;
+            }
+        }
+        return (count, first);
     }
 
     private void Capture()
