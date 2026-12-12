@@ -79,6 +79,9 @@ internal static class Program
                 return true;
             }).AsTask();
             Wait(create);
+            var snapshot = timeline.Snapshot();
+            if (snapshot.Clips.Count != 500 || snapshot.DurationMs != 500000)
+                throw new InvalidOperationException("The test project must contain 500 clips over 500 seconds.");
             editor = new TimelineEditor(new FakeBackend(), false);
             window = new Window
             {
@@ -102,7 +105,10 @@ internal static class Program
                 {
                     var queued = Stopwatch.StartNew();
                     Dispatcher.UIThread.Post(() => delays.Add(queued.Elapsed.TotalMilliseconds), DispatcherPriority.Background);
-                    editor.Seek((index * 1371L) % 500000);
+                    var target = (index * 1371L) % 500000;
+                    editor.Seek(target);
+                    if (editor.Position != target)
+                        throw new InvalidOperationException($"Seek did not reach {target} ms.");
                     window.UpdateLayout();
                     Dispatcher.UIThread.RunJobs();
                     if (index % 10 == 0)
@@ -119,7 +125,7 @@ internal static class Program
                 delays.Sort();
                 Console.WriteLine($"pass {pass}, clips {timeline.Snapshot().Clips.Count}, operations {delays.Count}, " +
                     $"dispatch p50 {delays[149]:F2} ms, p95 {delays[284]:F2} ms, max {delays[^1]:F2} ms, " +
-                    $"peak RSS {peak / 1048576d:F1} MiB, after GC {process.WorkingSet64 / 1048576d:F1} MiB, " +
+                    $"sampled peak RSS {peak / 1048576d:F1} MiB, after GC {process.WorkingSet64 / 1048576d:F1} MiB, " +
                     $"managed {GC.GetTotalMemory(false) / 1048576d:F1} MiB");
             }
             return 0;
