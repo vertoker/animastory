@@ -19,6 +19,7 @@ internal sealed class TimelineEditor : IDisposable
     private readonly Grid picture = new() { ClipToBounds = true, Background = Brushes.Black };
     private readonly ScrollViewer scroll;
     private readonly TimelineSurface surface;
+    private readonly MenuFlyout clipActions;
     private readonly StackPanel headings = new() { Background = EditorTheme.Surface };
     private readonly ScrollViewer trackScroll;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
@@ -89,18 +90,23 @@ internal sealed class TimelineEditor : IDisposable
         applyStart.FontSize = 12;
         Avalonia.Automation.AutomationProperties.SetName(applyStart, "Set timeline start");
         Avalonia.Automation.AutomationProperties.SetName(inspectedStart, "Timeline start seconds");
-        applyStart.Click += async (_, _) =>
+        async Task CommitStartAsync()
         {
-            if (inspectedClip is { } clip && inspectedStart.Value is decimal start)
-                await RunTimelineActionAsync(() => MoveClipAsync(clip.Id, document.TrackFor(clip), (long)decimal.Round(start * 1000, 0, MidpointRounding.AwayFromZero)));
-        };
+            if (inspectedClip is not { } clip || inspectedStart.Value is not decimal start) return;
+            if (clip.StartMs / 1000m == start) return;
+            await RunTimelineActionAsync(() => MoveClipAsync(clip.Id, document.TrackFor(clip), (long)decimal.Round(start * 1000, 0, MidpointRounding.AwayFromZero)));
+            if (inspectedClip is { } current && current.Id == clip.Id && inspectedStart.Value == start)
+                inspectedStart.Value = current.StartMs / 1000m;
+        }
+        applyStart.Click += async (_, _) => await CommitStartAsync();
         inspectedName.TextWrapping = inspectedDetails.TextWrapping = TextWrapping.Wrap;
         var timing = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6,
             Children = { inspectedStart, applyStart } };
         Grid.SetColumn(applyStart, 1);
         inspectedFields.Children.Add(new Separator { Margin = new Thickness(0, 6, 0, 3) });
         inspectedFields.Children.Add(EditorStrings.Title("Timing", 13));
-        inspectedFields.Children.Add(NumericScrub.Label(EditorStrings.Label("Timeline start · s", 11), inspectedStart, 0.1m));
+        inspectedFields.Children.Add(NumericScrub.Label(EditorStrings.Label("Timeline start · s", 11), inspectedStart,
+            0.1m, () => _ = CommitStartAsync()));
         inspectedFields.Children.Add(timing);
         inspectorAppearance.IsVisible = false;
         inspectorAppearance.Changed += OnAppearanceChanged;
@@ -191,19 +197,12 @@ internal sealed class TimelineEditor : IDisposable
             clipMenu.ShowAt(surface);
         };
         surface.Focusable = true;
-        surface.KeyDown += (_, args) =>
-        {
-            if (selected is null || !(args.Key == Avalonia.Input.Key.Apps ||
-                (args.Key == Avalonia.Input.Key.F10 && args.KeyModifiers == Avalonia.Input.KeyModifiers.Shift))) return;
-            args.Handled = true;
-            clipMenu.Placement = PlacementMode.Bottom;
-            clipMenu.ShowAt(surface);
-        };
-        split.Click += async (_, _) => await ChangeAsync("Split clip", (copy, id) => copy.Split(id, position)?.Id);
-        trimStart.Click += async (_, _) => await ChangeAsync("Trimmed clip start", (copy, id) => copy.TrimStart(id, position) ? id : null);
-        trimEnd.Click += async (_, _) => await ChangeAsync("Trimmed clip end", (copy, id) => copy.TrimEnd(id, position) ? id : null);
-        move.Click += async (_, _) => await ChangeAsync("Moved clip", (copy, id) => copy.Move(id, position) ? id : null);
-        remove.Click += async (_, _) => await ChangeAsync("Removed clip", (copy, id) => copy.Remove(id) ? id : null);
+        clipActions = clipMenu;
+        split.Click += async (_, _) => await ChangeClipAsync(AppCommand.Split);
+        trimStart.Click += async (_, _) => await ChangeClipAsync(AppCommand.TrimStart);
+        trimEnd.Click += async (_, _) => await ChangeClipAsync(AppCommand.TrimEnd);
+        move.Click += async (_, _) => await ChangeClipAsync(AppCommand.MoveClip);
+        remove.Click += async (_, _) => await ChangeClipAsync(AppCommand.RemoveClip);
         add.Click += PickFiles;
         libraryImport.Click += PickFiles;
         var videoTrack = EditorStrings.Menu("Video track");
@@ -843,6 +842,50 @@ internal sealed class TimelineEditor : IDisposable
         else lane.Transport.Clear();
     }
 
+    private Task ChangeClipAsync(AppCommand command) => command switch
+    {
+        AppCommand.Split => ChangeAsync("Split clip", (copy, id) => copy.Split(id, position)?.Id),
+        AppCommand.TrimStart => ChangeAsync("Trimmed clip start", (copy, id) => copy.TrimStart(id, position) ? id : null),
+        AppCommand.TrimEnd => ChangeAsync("Trimmed clip end", (copy, id) => copy.TrimEnd(id, position) ? id : null),
+        AppCommand.MoveClip => ChangeAsync("Moved clip", (copy, id) => copy.Move(id, position) ? id : null),
+        AppCommand.RemoveClip => ChangeAsync("Removed clip", (copy, id) => copy.Remove(id) ? id : null),
+        _ => Task.CompletedTask
+    };
+
+    internal bool RunShortcut(AppCommand command, bool fromMedia)
+    {
+        if (workspace is null) return false;
+        switch (command)
+        {
+            case AppCommand.Import:
+                if ((fromMedia ? libraryImport : add) is { IsEnabled: true } importer)
+                    PickFiles(importer, new Avalonia.Interactivity.RoutedEventArgs());
+                else return false;
+                break;
+            case AppCommand.InsertAsset when fromMedia && insertAsset.IsEnabled: ShowInsertMenu(); break;
+            case AppCommand.Play when play.IsEnabled: Activated?.Invoke(); TogglePlayback(); break;
+            case AppCommand.PreviousClip when previous.IsEnabled: JumpToBoundary(false); break;
+            case AppCommand.NextClip when next.IsEnabled: JumpToBoundary(true); break;
+            case AppCommand.ClipActions or AppCommand.MoveTrack when selected is not null:
+                clipActions.Placement = PlacementMode.Bottom;
+                clipActions.ShowAt(surface);
+                break;
+            case AppCommand.Split when split.IsEnabled:
+            case AppCommand.TrimStart when trimStart.IsEnabled:
+            case AppCommand.TrimEnd when trimEnd.IsEnabled:
+            case AppCommand.MoveClip when move.IsEnabled:
+            case AppCommand.RemoveClip when selected is not null:
+                _ = ChangeClipAsync(command);
+                break;
+            case AppCommand.TimelineZoomIn: Zoom(2); break;
+            case AppCommand.TimelineZoomOut: Zoom(0.5); break;
+            case AppCommand.VideoTrack: _ = AddTrackFromUiAsync(MediaKind.Video); break;
+            case AppCommand.AudioTrack: _ = AddTrackFromUiAsync(MediaKind.Audio); break;
+            default: return false;
+        }
+        return true;
+    }
+
     public void StopPlayback() => Pause();
 
     internal long Position => position;
@@ -854,12 +897,18 @@ internal sealed class TimelineEditor : IDisposable
 
     private void JumpToBoundary(bool forward)
     {
-        if (document.ClipBoundary(position, forward) is not long start) return;
+        if (NavigationBoundary(forward) is not long start) return;
         Activated?.Invoke();
         var clip = document.Clips.FirstOrDefault(clip => clip.StartMs == start && document.TrackFor(clip) == selectedTrack?.Id)
             ?? document.Clips.First(clip => clip.StartMs == start);
         SelectTrack(document.Tracks.First(track => track.Id == document.TrackFor(clip)), clip.Id);
         Seek(start);
+    }
+
+    private long? NavigationBoundary(bool forward)
+    {
+        var track = document.Clips.Any(clip => document.TrackFor(clip) == selectedTrack?.Id) ? selectedTrack?.Id : null;
+        return document.ClipBoundary(position, forward, track);
     }
 
     private void SetPlaying(bool playing)
@@ -931,8 +980,8 @@ internal sealed class TimelineEditor : IDisposable
         add.IsEnabled = libraryImport.IsEnabled = workspace is not null && !loading;
         tracksMenu.IsEnabled = workspace is not null;
         play.IsEnabled = document.DurationMs > 0;
-        previous.IsEnabled = document.ClipBoundary(position, forward: false) is not null;
-        next.IsEnabled = document.ClipBoundary(position, forward: true) is not null;
+        previous.IsEnabled = NavigationBoundary(forward: false) is not null;
+        next.IsEnabled = NavigationBoundary(forward: true) is not null;
         var label = clock.IsRunning ? "Pause" : "Play";
         if (playGlyph.Data != (clock.IsRunning ? PauseIcon : PlayIcon)) playGlyph.Data = clock.IsRunning ? PauseIcon : PlayIcon;
         if (Avalonia.Automation.AutomationProperties.GetName(play) != label)

@@ -309,5 +309,14 @@
   "Open a project first.": "Спочатку відкрийте проєкт.",
   "Text removed · {0}": "Текст видалено · {0}",
   "Preview data unavailable for {0}. {1}": "Дані попереднього перегляду недоступні для {0}. {1}",
-  "Waiting for file": "Очікування файлу"
+  "Waiting for file": "Очікування файлу",
+  "Cut": "Вирізати",
+  "Copy": "Копіювати",
+  "Paste": "Вставити",
+  "Play / Pause": "Відтворити / Пауза",
+  "Mouse wheel up": "Колесо миші вгору",
+  "Mouse wheel down": "Колесо миші вниз",
+  "Press keys or use the mouse…": "Натисніть клавіші або скористайтеся мишею…",
+  "Use a modifier with this mouse button.": "Використовуйте модифікатор із цією кнопкою миші.",
+  "Cancelling…": "Скасування…"
 }

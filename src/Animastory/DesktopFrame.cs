@@ -37,11 +37,10 @@ internal static class DesktopFrame
                 window.WindowState = WindowState.FullScreen;
             }
         }
+        editor.DesktopFullScreenAction = ToggleFullScreen;
         window.AddHandler(InputElement.KeyDownEvent, (_, args) =>
         {
-            if (args.Key != Key.F11 || args.KeyModifiers != KeyModifiers.None) return;
-            ToggleFullScreen();
-            args.Handled = true;
+            if (editor.DesktopTryFullScreen(args)) args.Handled = true;
         }, RoutingStrategies.Bubble);
 
         MenuItem Item(string title, Action run)
@@ -52,13 +51,18 @@ internal static class DesktopFrame
         }
         var file = EditorStrings.Menu("File");
         file.Items.Add(Item("Projects", async () => await editor.DesktopShowProjectsAsync()));
-        file.Items.Add(Item("Open Project…", async () => await editor.DesktopOpenFolderAsync()));
+        var open = Item("Open Project…", async () => await editor.DesktopOpenFolderAsync());
+        file.Items.Add(open);
         var save = Item("Save to folder…", async () => await editor.DesktopSaveToFolderAsync());
         file.Items.Add(save);
         file.Items.Add(new Separator());
         file.Items.Add(Item("Settings", editor.DesktopShowSettings));
         file.Items.Add(Item("Exit", window.Close));
-        file.SubmenuOpened += (_, _) => save.IsEnabled = editor.DesktopHasProject;
+        file.SubmenuOpened += (_, _) =>
+        {
+            open.IsEnabled = editor.DesktopCanOpenProject;
+            save.IsEnabled = editor.DesktopHasProject;
+        };
 
         var edit = EditorStrings.Menu("Edit");
         var undo = Item("Undo", editor.DesktopUndo);
@@ -74,7 +78,6 @@ internal static class DesktopFrame
         foreach (var section in new[] { "Media", "Script", "Video" })
             view.Items.Add(Item(section, () => editor.DesktopShowSection(section)));
         var fullScreen = Item("Toggle full screen", ToggleFullScreen);
-        fullScreen.InputGesture = new KeyGesture(Key.F11);
         view.Items.Add(new Separator());
         view.Items.Add(fullScreen);
         view.SubmenuOpened += (_, _) =>

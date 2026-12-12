@@ -309,5 +309,14 @@
   "Open a project first.": "Сначала откройте проект.",
   "Text removed · {0}": "Текст удалён · {0}",
   "Preview data unavailable for {0}. {1}": "Данные предпросмотра недоступны для {0}. {1}",
-  "Waiting for file": "Ожидание файла"
+  "Waiting for file": "Ожидание файла",
+  "Cut": "Вырезать",
+  "Copy": "Копировать",
+  "Paste": "Вставить",
+  "Play / Pause": "Воспроизведение / Пауза",
+  "Mouse wheel up": "Колесо мыши вверх",
+  "Mouse wheel down": "Колесо мыши вниз",
+  "Press keys or use the mouse…": "Нажмите клавиши или воспользуйтесь мышью…",
+  "Use a modifier with this mouse button.": "Используйте эту кнопку мыши с клавишей-модификатором.",
+  "Cancelling…": "Отмена…"
 }

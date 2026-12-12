@@ -309,5 +309,14 @@
   "Open a project first.": "请先打开项目。",
   "Text removed · {0}": "已移除文本 · {0}",
   "Preview data unavailable for {0}. {1}": "无法获取 {0} 的预览数据。{1}",
-  "Waiting for file": "正在等待文件"
+  "Waiting for file": "正在等待文件",
+  "Cut": "剪切",
+  "Copy": "复制",
+  "Paste": "粘贴",
+  "Play / Pause": "播放 / 暂停",
+  "Mouse wheel up": "滚轮向上",
+  "Mouse wheel down": "滚轮向下",
+  "Press keys or use the mouse…": "请按键或使用鼠标…",
+  "Use a modifier with this mouse button.": "此鼠标按键需配合修饰键使用。",
+  "Cancelling…": "正在取消…"
 }

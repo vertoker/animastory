@@ -309,5 +309,14 @@
   "Open a project first.": "Nejprve otevřete projekt.",
   "Text removed · {0}": "Text odebrán · {0}",
   "Preview data unavailable for {0}. {1}": "Data náhledu pro {0} nejsou k dispozici. {1}",
-  "Waiting for file": "Čekání na soubor"
+  "Waiting for file": "Čekání na soubor",
+  "Cut": "Vyjmout",
+  "Copy": "Kopírovat",
+  "Paste": "Vložit",
+  "Play / Pause": "Přehrát / Pozastavit",
+  "Mouse wheel up": "Kolečko myši nahoru",
+  "Mouse wheel down": "Kolečko myši dolů",
+  "Press keys or use the mouse…": "Stiskněte klávesy nebo použijte myš…",
+  "Use a modifier with this mouse button.": "Použijte s tímto tlačítkem myši modifikační klávesu.",
+  "Cancelling…": "Ruší se…"
 }

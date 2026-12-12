@@ -309,5 +309,14 @@
   "Open a project first.": "먼저 프로젝트를 여세요.",
   "Text removed · {0}": "텍스트 삭제됨 · {0}",
   "Preview data unavailable for {0}. {1}": "{0}의 미리보기 데이터를 사용할 수 없습니다. {1}",
-  "Waiting for file": "파일 대기 중"
+  "Waiting for file": "파일 대기 중",
+  "Cut": "잘라내기",
+  "Copy": "복사",
+  "Paste": "붙여넣기",
+  "Play / Pause": "재생/일시정지",
+  "Mouse wheel up": "마우스 휠 위로",
+  "Mouse wheel down": "마우스 휠 아래로",
+  "Press keys or use the mouse…": "키를 누르거나 마우스를 사용하세요…",
+  "Use a modifier with this mouse button.": "이 마우스 버튼과 함께 보조 키를 누르세요.",
+  "Cancelling…": "취소 중…"
 }

@@ -10,7 +10,6 @@ using Avalonia.Media;
 
 namespace Animastory;
 
-internal enum AppCommand { Bold, Italic, ZoomIn, ZoomOut, ResetZoom, ToggleReading }
 internal enum ShortcutChange { Saved, Conflict, SaveFailed }
 
 internal sealed class AppSettings
@@ -22,12 +21,6 @@ internal sealed class AppSettings
     public string DefaultScriptMode { get; set; } = "Live Preview";
     public string KeyboardLayout { get; set; } = KeyboardProfiles.Auto;
     public Dictionary<string, string> Shortcuts { get; set; } = [];
-    private static readonly Dictionary<AppCommand, string> Defaults = new()
-    {
-        [AppCommand.Bold] = "Ctrl+B", [AppCommand.Italic] = "Ctrl+I",
-        [AppCommand.ZoomIn] = "Ctrl+OemPlus", [AppCommand.ZoomOut] = "Ctrl+OemMinus",
-        [AppCommand.ResetZoom] = "Ctrl+D0", [AppCommand.ToggleReading] = "Ctrl+E"
-    };
     public static AppSettings Load(string? path = null)
     {
         path ??= DefaultFilePath;
@@ -68,9 +61,9 @@ internal sealed class AppSettings
     // A null override restores the defaults. An empty override leaves the command unassigned.
     public ShortcutChange ChangeShortcut(AppCommand command, string? value)
     {
-        bool IsTaken(string gesture) => gesture.Length > 0 && Defaults.Keys.Any(other => other != command &&
+        bool IsTaken(string gesture) => gesture.Length > 0 && EditorShortcuts.Definitions.Keys.Any(other => other != command &&
             (Shortcut(other) == gesture || ShortcutAlias(other) == gesture));
-        if (IsTaken(value ?? Defaults[command]) ||
+        if (IsTaken(value ?? EditorShortcuts.Definitions[command].Default) ||
             value is null && DefaultShortcutAlias(command) is { } alias && IsTaken(alias))
             return ShortcutChange.Conflict;
 
@@ -94,27 +87,28 @@ internal sealed class AppSettings
         return false;
     }
 
-    public string Shortcut(AppCommand command) => Shortcuts.GetValueOrDefault(command.ToString(), Defaults[command]);
-    public string? ShortcutAlias(AppCommand command) => Shortcuts.ContainsKey(command.ToString()) ? null : DefaultShortcutAlias(command);
-    private static string? DefaultShortcutAlias(AppCommand command) => command switch
-    {
-        AppCommand.ZoomIn => "Ctrl+Add",
-        AppCommand.ZoomOut => "Ctrl+Subtract",
-        _ => null
-    };
-    public bool ShortcutMatches(AppCommand command, KeyEventArgs args)
-    {
-        var actual = Gesture(args);
-        return Shortcut(command) == actual || ShortcutAlias(command) == actual;
-    }
-    public static string Gesture(KeyEventArgs args)
-    {
-        var mods = args.KeyModifiers;
-        return (mods.HasFlag(KeyModifiers.Control) ? "Ctrl+" : "") +
-            (mods.HasFlag(KeyModifiers.Alt) ? "Alt+" : "") +
-            (mods.HasFlag(KeyModifiers.Shift) ? "Shift+" : "") +
-            (mods.HasFlag(KeyModifiers.Meta) ? "Meta+" : "") + KeyboardProfiles.Position(args);
-    }
+    public string Shortcut(AppCommand command) => Shortcuts.TryGetValue(command.ToString(), out var custom)
+        ? custom : AvailableDefault(command, EditorShortcuts.Definitions[command].Default) ?? "";
+
+    public string? ShortcutAlias(AppCommand command) => Shortcuts.ContainsKey(command.ToString())
+        ? null : AvailableDefault(command, DefaultShortcutAlias(command));
+
+    private string? AvailableDefault(AppCommand owner, string? gesture) =>
+        gesture is not null && Shortcuts.Any(entry => entry.Value == gesture && entry.Key != owner.ToString()) ? null : gesture;
+
+    private static string? DefaultShortcutAlias(AppCommand command) => EditorShortcuts.Definitions[command].Alias;
+
+    public bool ShortcutMatches(AppCommand command, KeyEventArgs args) => ShortcutMatches(command, Gesture(args));
+    public bool ShortcutMatches(AppCommand command, string actual) =>
+        actual.Length > 0 && (Shortcut(command) == actual || ShortcutAlias(command) == actual);
+
+    public static string Gesture(KeyEventArgs args) => Gesture(KeyboardProfiles.Position(args), args.KeyModifiers);
+
+    public static string Gesture(string position, KeyModifiers modifiers) =>
+        (modifiers.HasFlag(KeyModifiers.Control) ? "Ctrl+" : "") +
+        (modifiers.HasFlag(KeyModifiers.Alt) ? "Alt+" : "") +
+        (modifiers.HasFlag(KeyModifiers.Shift) ? "Shift+" : "") +
+        (modifiers.HasFlag(KeyModifiers.Meta) ? "Meta+" : "") + position;
 }
 
 public sealed partial class EditorView

@@ -8,10 +8,11 @@ public sealed partial class EditorView
             throw new InvalidOperationException("The editor is switching or closing its workspace.");
         if (command.Action == "open")
         {
+            if (IsOpeningProject) throw new InvalidOperationException("The editor is switching its workspace.");
             var id = Required(command.Project, "project");
             ProjectConnection.ValidateProjectId(id);
             if (string.Equals(currentId, id, StringComparison.Ordinal)) return await ReadAutomationStateAsync(cancellation);
-            await OpenFromProjectsAsync(id);
+            await OpenFromProjectsAsync(id, cancellation: cancellation);
             if (!string.Equals(currentId, id, StringComparison.Ordinal))
                 throw new InvalidOperationException(status.Text ?? "Could not open the project.");
             return await ReadAutomationStateAsync(cancellation);

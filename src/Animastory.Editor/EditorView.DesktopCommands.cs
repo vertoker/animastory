@@ -3,12 +3,14 @@ namespace Animastory;
 public sealed partial class EditorView
 {
     public bool DesktopHasProject => HasOpenProject;
+    public bool DesktopCanOpenProject => !IsOpeningProject;
     public bool DesktopCanEditScript => HasOpenProject && workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && section == WorkspaceSection.Script && !script.IsReadOnly;
     public Task DesktopShowProjectsAsync() { CloseSettings(); return ShowProjectsAsync(); }
     public void DesktopShowSettings() => ShowSettings();
     public Task DesktopSaveToFolderAsync() => SaveToFolderAsync();
     public async Task DesktopOpenFolderAsync()
     {
+        if (IsOpeningProject) return;
         CloseSettings();
         await ShowProjectsAsync();
         try { await PickExistingProjectAsync(); }

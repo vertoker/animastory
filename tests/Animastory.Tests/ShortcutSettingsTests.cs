@@ -92,5 +92,36 @@ public sealed class ShortcutSettingsTests : IDisposable
         Assert.Empty(directory.GetFiles("*.tmp"));
     }
 
+    [Fact]
+    public void UndoRedoAndMouseBindingsSurviveReloadWithoutDefaultConflicts()
+    {
+        var settings = AppSettings.Load(SettingsPath);
+        Assert.True(settings.ShortcutMatches(AppCommand.Undo, "Ctrl+Z"));
+        Assert.True(settings.ShortcutMatches(AppCommand.Redo, "Ctrl+Shift+Z"));
+        Assert.True(settings.ShortcutMatches(AppCommand.Redo, "Ctrl+Y"));
+        Assert.Equal(ShortcutChange.Conflict, settings.ChangeShortcut(AppCommand.Highlight, "Ctrl+Shift+Z"));
+        Assert.Equal(ShortcutChange.Saved, settings.ChangeShortcut(AppCommand.Redo, "MouseBack"));
+        Assert.Equal(ShortcutChange.Saved, settings.ChangeShortcut(AppCommand.Highlight, "Ctrl+Shift+Z"));
+        Assert.Equal(ShortcutChange.Conflict, settings.ChangeShortcut(AppCommand.Redo, null));
+        var reloaded = AppSettings.Load(SettingsPath);
+        Assert.True(reloaded.ShortcutMatches(AppCommand.Redo, "MouseBack"));
+        Assert.False(reloaded.ShortcutMatches(AppCommand.Redo, "Ctrl+Y"));
+        Assert.True(reloaded.ShortcutMatches(AppCommand.Highlight, "Ctrl+Shift+Z"));
+    }
+
+    [Fact]
+    public void OlderOverridesTakePrecedenceOverNewDefaults()
+    {
+        File.WriteAllText(SettingsPath, """{"Shortcuts":{"Bold":"Ctrl+Z","Italic":"Ctrl+Y"}}""");
+        var settings = AppSettings.Load(SettingsPath);
+        Assert.Empty(settings.Shortcut(AppCommand.Undo));
+        Assert.Null(settings.ShortcutAlias(AppCommand.Redo));
+        Assert.True(settings.ShortcutMatches(AppCommand.Bold, "Ctrl+Z"));
+        Assert.True(settings.ShortcutMatches(AppCommand.Italic, "Ctrl+Y"));
+        Assert.True(settings.ResetShortcuts());
+        Assert.True(settings.ShortcutMatches(AppCommand.Undo, "Ctrl+Z"));
+        Assert.True(settings.ShortcutMatches(AppCommand.Redo, "Ctrl+Y"));
+    }
+
     public void Dispose() => directory.Delete(recursive: true);
 }

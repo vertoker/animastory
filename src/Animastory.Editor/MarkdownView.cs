@@ -35,6 +35,7 @@ internal sealed partial class MarkdownView
     private readonly bool compact;
     private string? parsedSource;
     private MarkdownDocument? syntax;
+    private ITextSourceVersion? markupVersion;
     private IReadOnlyList<ClipLink> clips = [];
 
     public MarkdownView(TextEditor editor, bool compact)
@@ -54,6 +55,7 @@ internal sealed partial class MarkdownView
     }
 
     private TextView View => editor.TextArea.TextView;
+    private bool HasCurrentMarkup => markupVersion is not null && ReferenceEquals(markupVersion, editor.Document.Version);
     public bool Preview { get; set; }
     public bool Reading { get; set; }
     public int ActiveLine { get; set; } = 1;
@@ -65,8 +67,12 @@ internal sealed partial class MarkdownView
         return syntax = Markdown.Parse(text, Pipeline);
     }
 
+    public bool IsCodeLine(DocumentLine line) => Parse(editor.Document.Text).Descendants<CodeBlock>()
+        .Any(block => block.Span.Start <= line.EndOffset && line.Offset <= block.Span.End);
+
     public void Update(string markdown, IReadOnlyList<ClipLink> links)
     {
+        markupVersion = null;
         ClearTables();
         lines.Clear();
         clips = links;
@@ -94,11 +100,17 @@ internal sealed partial class MarkdownView
             foreach (var table in parsed.Descendants<Table>()) RenderTable(doc, table);
             foreach (var markup in lines.Values) markup.Parts.Sort((a, b) => a.Start.CompareTo(b.Start));
         }
+        markupVersion = editor.Document.Version;
         Redraw();
     }
 
     public void Redraw()
     {
+        if (!HasCurrentMarkup)
+        {
+            View.Redraw();
+            return;
+        }
         foreach (var table in tableDelimiters)
         {
             var raw = IsEditing(table.Table);
@@ -300,7 +312,7 @@ internal sealed partial class MarkdownView
         {
             var line = CurrentContext.VisualLine.FirstDocumentLine;
             part = null;
-            if (!owner.Preview || !owner.lines.TryGetValue(line.LineNumber, out var markup)) return -1;
+            if (!owner.Preview || !owner.HasCurrentMarkup || !owner.lines.TryGetValue(line.LineNumber, out var markup)) return -1;
             if (markup.Table is { } table ? owner.IsEditing(table) : owner.IsEditing(line)) return -1;
             part = markup.Parts.Find(candidate => candidate.Start >= startOffset);
             return part?.Start ?? -1;
@@ -321,7 +333,7 @@ internal sealed partial class MarkdownView
 
         public void Draw(TextView textView, DrawingContext drawingContext)
         {
-            if (!owner.Preview || !textView.VisualLinesValid) return;
+            if (!owner.Preview || !owner.HasCurrentMarkup || !textView.VisualLinesValid) return;
             foreach (var group in textView.VisualLines
                 .Select(line => (Line: line, Block: owner.lines.GetValueOrDefault(line.FirstDocumentLine.LineNumber)?.Block))
                 .Where(item => item.Block is not null).GroupBy(item => item.Block!))
@@ -340,6 +352,7 @@ internal sealed partial class MarkdownView
     {
         protected override void ColorizeLine(DocumentLine line)
         {
+            if (!owner.HasCurrentMarkup) return;
             if (owner.Preview && owner.lines.TryGetValue(line.LineNumber, out var markup))
                 foreach (var span in markup.Styles)
                 {

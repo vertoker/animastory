@@ -62,62 +62,66 @@ internal static class WorkspaceFolders
         return info;
     }
 
-    public static async Task RestoreAsync(IStorageFolder folder, string id, string cache, ProjectConnection target, CancellationToken cancellation)
+    public static async Task RestoreAsync(IStorageFolder folder, string id, string cache, ProjectConnection target,
+        CancellationToken cancellation, Action readyToCommit)
     {
         var info = await ReadManifestAsync(folder, cancellation);
         if (id != info.Id) throw new InvalidDataException("The selected folder belongs to a different project.");
-        using (var state = await folder.GetFileAsync(State) ?? throw new InvalidDataException("The project is missing collaboration.bin."))
+        using var state = await folder.GetFileAsync(State) ?? throw new InvalidDataException("The project is missing collaboration.bin.");
+        await using var update = new MemoryStream();
         await using (var input = await state.OpenReadAsync())
-        {
-            using var update = new MemoryStream();
             await input.CopyToAsync(update, cancellation);
-            target.Shared.Crdt.ApplyUpdate(update.ToArray());
-            await target.Shared.FlushAsync();
-        }
 
-        using (var metadataFile = await folder.GetFileAsync(ProjectMetadataStore.FileName))
+        var (metadata, logoBytes) = await ReadMetadataAsync(folder, cancellation);
+        await RestoreMediaAsync(folder, info, cache, cancellation);
+
+        cancellation.ThrowIfCancellationRequested();
+        readyToCommit();
+        target.Shared.Crdt.ApplyUpdate(update.ToArray());
+        await target.Shared.FlushAsync();
+        if (metadata is not null)
         {
-            if (metadataFile is not null)
-            {
-                await using var metadataInput = await metadataFile.OpenReadAsync();
-                using var buffer = new MemoryStream();
-                var metadataChunk = new byte[4096];
-                int metadataCount;
-                while ((metadataCount = await metadataInput.ReadAsync(metadataChunk, cancellation)) > 0)
-                {
-                    if (buffer.Length + metadataCount > 16384) throw new InvalidDataException("Project metadata is too large.");
-                    buffer.Write(metadataChunk, 0, metadataCount);
-                }
-                ProjectMetadata? metadata;
-                try { metadata = JsonSerializer.Deserialize<ProjectMetadata>(buffer.ToArray(), Json); }
-                catch (JsonException) { metadata = null; }
-                if (metadata is not null && !string.IsNullOrWhiteSpace(metadata.Name) && metadata.Name.Length <= 120 &&
-                    metadata.Logo is null or "project-logo.png" or "project-logo.jpg")
-                {
-                    ProjectMetadataStore.Write(cache, metadata);
-                    if (metadata.Logo is { } logo)
-                    {
-                        using var logoFile = await folder.GetFileAsync(logo);
-                        if (logoFile is not null)
-                        {
-                            await using var input = await logoFile.OpenReadAsync();
-                            using var image = new MemoryStream();
-                            var chunk = new byte[16384];
-                            int count;
-                            while ((count = await input.ReadAsync(chunk, cancellation)) > 0)
-                            {
-                                if (image.Length + count > ProjectMetadataStore.MaxLogoBytes) throw new InvalidDataException("Project logo is too large.");
-                                image.Write(chunk, 0, count);
-                            }
-                            var bytes = image.ToArray();
-                            if (ProjectMetadataStore.LogoName(bytes) == logo)
-                                await File.WriteAllBytesAsync(Path.Combine(cache, logo), bytes, cancellation);
-                        }
-                    }
-                }
-            }
+            if (logoBytes is not null && metadata.Logo is { } logo)
+                await File.WriteAllBytesAsync(Path.Combine(cache, logo), logoBytes);
+            ProjectMetadataStore.Write(cache, metadata);
         }
+    }
 
+    private static async Task<(ProjectMetadata? Metadata, byte[]? Logo)> ReadMetadataAsync(
+        IStorageFolder folder, CancellationToken cancellation)
+    {
+        using var file = await folder.GetFileAsync(ProjectMetadataStore.FileName);
+        if (file is null) return default;
+        var bytes = await ReadLimitedAsync(file, 16384, "Project metadata is too large.", cancellation);
+        ProjectMetadata? metadata;
+        try { metadata = JsonSerializer.Deserialize<ProjectMetadata>(bytes, Json); }
+        catch (JsonException) { return default; }
+        if (metadata is null || string.IsNullOrWhiteSpace(metadata.Name) || metadata.Name.Length > 120 ||
+            metadata.Logo is not (null or "project-logo.png" or "project-logo.jpg"))
+            return default;
+        if (metadata.Logo is not { } logo) return (metadata, null);
+        using var logoFile = await folder.GetFileAsync(logo);
+        if (logoFile is null) return (metadata, null);
+        var image = await ReadLimitedAsync(logoFile, ProjectMetadataStore.MaxLogoBytes, "Project logo is too large.", cancellation);
+        return (metadata, ProjectMetadataStore.LogoName(image) == logo ? image : null);
+    }
+
+    private static async Task<byte[]> ReadLimitedAsync(IStorageFile file, int maximum, string error, CancellationToken cancellation)
+    {
+        await using var input = await file.OpenReadAsync();
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        int count;
+        while ((count = await input.ReadAsync(chunk, cancellation)) > 0)
+        {
+            if (buffer.Length + count > maximum) throw new InvalidDataException(error);
+            buffer.Write(chunk, 0, count);
+        }
+        return buffer.ToArray();
+    }
+
+    private static async Task RestoreMediaAsync(IStorageFolder folder, ProjectFolder info, string cache, CancellationToken cancellation)
+    {
         if (info.Media.Length == 0) return;
         using var media = await folder.GetFolderAsync("media") ?? throw new InvalidDataException("The project is missing its media folder.");
         var destination = Path.Combine(cache, "editing", "media");

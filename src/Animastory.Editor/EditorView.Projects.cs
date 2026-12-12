@@ -38,6 +38,7 @@ public sealed partial class EditorView
 
     internal async Task PickExistingProjectAsync()
     {
+        if (IsOpeningProject) return;
         var provider = host?.StorageProvider ?? throw new InvalidOperationException("The system file picker is unavailable.");
         IStorageFolder? selected = null;
         if (provider.CanOpen)
@@ -92,6 +93,7 @@ public sealed partial class EditorView
 
     internal async Task CreateProjectAsync(string name, IStorageFolder? parent)
     {
+        if (IsOpeningProject) throw new OperationCanceledException();
         name = name.Trim();
         if (name.Length is < 1 or > 120) throw new ArgumentException("Enter a project name of up to 120 characters.");
         var id = ProjectMetadataStore.NewId(name, candidate => Directory.Exists(Path.Combine(WorkspaceRoot, candidate)));
@@ -200,17 +202,17 @@ public sealed partial class EditorView
         finally { folderWriter.Release(); }
     }
 
-    internal async Task OpenFromProjectsAsync(string id, IStorageFolder? restore = null, WorkspaceFolderLink? link = null)
+    internal async Task OpenFromProjectsAsync(string id, IStorageFolder? restore = null, WorkspaceFolderLink? link = null,
+        CancellationToken cancellation = default)
     {
+        if (IsOpeningProject) throw new OperationCanceledException();
         ProjectConnection.ValidateProjectId(id);
         if (id == currentId && connection is not null && restore is null)
         {
             CloseProjects();
             return;
         }
-        projectId.Text = id;
-        await OpenWorkspaceAsync(linkServer: false, restore, link);
-        if (currentId != id || connection is null)
+        if (!await OpenWorkspaceAsync(linkServer: false, restore, link, requestedId: id, cancellation: cancellation))
             throw new InvalidOperationException(status.Text ?? "Could not open the project.");
     }
 

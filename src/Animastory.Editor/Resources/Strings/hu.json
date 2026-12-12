@@ -309,5 +309,14 @@
   "Open a project first.": "Először nyisson meg egy projektet.",
   "Text removed · {0}": "Szöveg eltávolítva · {0}",
   "Preview data unavailable for {0}. {1}": "{0} előnézeti adatai nem érhetők el. {1}",
-  "Waiting for file": "Várakozás a fájlra"
+  "Waiting for file": "Várakozás a fájlra",
+  "Cut": "Kivágás",
+  "Copy": "Másolás",
+  "Paste": "Beillesztés",
+  "Play / Pause": "Lejátszás / Szünet",
+  "Mouse wheel up": "Egérgörgő felfelé",
+  "Mouse wheel down": "Egérgörgő lefelé",
+  "Press keys or use the mouse…": "Nyomjon meg billentyűket vagy használja az egeret…",
+  "Use a modifier with this mouse button.": "Használjon módosító billentyűt ezzel az egérgombbal.",
+  "Cancelling…": "Megszakítás…"
 }

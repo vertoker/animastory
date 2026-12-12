@@ -309,5 +309,14 @@
   "Open a project first.": "Open a project first.",
   "Text removed · {0}": "Text removed · {0}",
   "Preview data unavailable for {0}. {1}": "Preview data unavailable for {0}. {1}",
-  "Waiting for file": "Waiting for file"
+  "Waiting for file": "Waiting for file",
+  "Cut": "Cut",
+  "Copy": "Copy",
+  "Paste": "Paste",
+  "Play / Pause": "Play / Pause",
+  "Mouse wheel up": "Mouse wheel up",
+  "Mouse wheel down": "Mouse wheel down",
+  "Press keys or use the mouse…": "Press keys or use the mouse…",
+  "Use a modifier with this mouse button.": "Use a modifier with this mouse button.",
+  "Cancelling…": "Cancelling…"
 }

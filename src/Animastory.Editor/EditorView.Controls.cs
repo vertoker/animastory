@@ -6,23 +6,27 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.VisualTree;
 using InputKey = Avalonia.Input.Key;
 
 namespace Animastory;
 
 public static class ControlShortcutFilter
 {
-    public static bool Matches(string binding, string? key, IReadOnlyCollection<string> modifiers)
+    public static bool Matches(string binding, string? key, IReadOnlyCollection<string> modifiers, bool exact = false)
     {
         if (string.IsNullOrEmpty(binding)) return key is null && modifiers.Count == 0;
         var parts = binding.Split('+', StringSplitOptions.RemoveEmptyEntries);
         if (key is not null && !string.Equals(parts.LastOrDefault(), key, StringComparison.OrdinalIgnoreCase)) return false;
+        if (exact && parts.Length != modifiers.Count + 1) return false;
         return modifiers.All(modifier => parts.Contains(modifier, StringComparer.OrdinalIgnoreCase));
     }
 }
 
 public sealed partial class EditorView
 {
+    private Func<PointerEventArgs, string, bool>? settingsPointerCapture;
+
     private Control BuildControlsPage()
     {
         string L(string value) => EditorStrings.Get(value);
@@ -50,6 +54,7 @@ public sealed partial class EditorView
         clear.Padding = new Thickness(4);
         Avalonia.Automation.AutomationProperties.SetName(clear, L("Clear filter"));
         var rows = new StackPanel { Spacing = 3 };
+        Button? recordingButton = null;
         var keyButtons = new List<(string Key, Button Button, Canvas Board)>();
         var modifiers = new HashSet<string>(StringComparer.Ordinal);
         var modifierButtons = new Dictionary<string, List<Button>>();
@@ -69,21 +74,18 @@ public sealed partial class EditorView
         var keyboard = Board("Keyboard", 620, 270);
         var numpad = Board("Numpad", 305, 200);
         var mouse = Board("Mouse", 157, 265);
-        var groups = new[]
-        {
-            (Title: "Script formatting", Commands: new[] { AppCommand.Bold, AppCommand.Italic }),
-            (Title: "Script view", Commands: new[] { AppCommand.ZoomIn, AppCommand.ZoomOut, AppCommand.ResetZoom, AppCommand.ToggleReading })
-        };
-        string Name(AppCommand command) => command switch
-        {
-            AppCommand.ZoomIn => "Increase script size", AppCommand.ZoomOut => "Decrease script size",
-            AppCommand.ResetZoom => "Reset script size", AppCommand.ToggleReading => "Toggle reading view", _ => command.ToString()
-        };
+        var groups = EditorShortcuts.Definitions.GroupBy(entry => entry.Value.Group).ToArray();
+        string Name(AppCommand command) => EditorShortcuts.Definitions[command].Label;
+        string PositionLabel(string position) => EditorShortcuts.MouseLabel(position) is { } label
+            ? L(label) : KeyboardProfiles.ShortcutLabel(position);
         string DisplayBinding(string value) => string.IsNullOrEmpty(value) ? L("Unassigned") :
-            string.Join("+", value.Split('+').Select(KeyboardProfiles.ShortcutLabel));
-        bool Matches(AppCommand command, string? position) =>
-            ControlShortcutFilter.Matches(settings.Shortcut(command), position, modifiers) ||
-            settings.ShortcutAlias(command) is { } alias && ControlShortcutFilter.Matches(alias, position, modifiers);
+            string.Join("+", value.Split('+').Select(PositionLabel));
+        bool Matches(AppCommand command, string? position)
+        {
+            if (position == "MouseWheel") return Matches(command, "WheelUp") || Matches(command, "WheelDown");
+            return ControlShortcutFilter.Matches(settings.Shortcut(command), position, modifiers, testing) ||
+                settings.ShortcutAlias(command) is { } alias && ControlShortcutFilter.Matches(alias, position, modifiers, testing);
+        }
         void Refresh()
         {
             var commands = Enum.GetValues<AppCommand>();
@@ -102,8 +104,11 @@ public sealed partial class EditorView
             }
             foreach (var button in mouseButtons)
             {
-                var active = mouseSelected && Equals(button.Tag, selectedKey);
-                button.Background = active ? EditorTheme.Accent : EditorTheme.Surface;
+                var position = (string)button.Tag!;
+                var active = mouseSelected && (position == selectedKey ||
+                    position == "MouseWheel" && selectedKey is "WheelUp" or "WheelDown");
+                var assigned = commands.Any(command => Matches(command, position));
+                button.Background = active ? EditorTheme.Accent : assigned ? EditorTheme.AccentSurface : EditorTheme.Surface;
                 button.Foreground = active ? EditorTheme.OnAccent : EditorTheme.Text;
             }
             var hasSelection = selectedKey is not null || modifiers.Count > 0;
@@ -112,10 +117,10 @@ public sealed partial class EditorView
             {
                 var key = selectedKey is null ? [] : new[]
                 {
-                    mouseSelected ? L(selectedKey) : KeyboardProfiles.ShortcutLabel(selectedKey)
+                    PositionLabel(selectedKey)
                 };
                 var chord = string.Join(" + ", new[] { "Ctrl", "Alt", "Shift", "Meta" }.Where(modifiers.Contains).Concat(key));
-                var actions = mouseSelected || selectedKey is null ? [] :
+                var actions = selectedKey is null ? [] :
                     commands.Where(command => Matches(command, selectedKey)).Select(command => L(Name(command))).ToArray();
                 filterLabel.Text = actions.Length > 0 ? chord + " · " + string.Join(", ", actions) : chord;
             }
@@ -123,35 +128,74 @@ public sealed partial class EditorView
                 filterLabel.Text = L(testing ? "Press keys or use the mouse. Escape stops the test." : "Select a control to see its actions");
             rows.Children.Clear();
             var count = 0;
-            foreach (var (group, groupCommands) in groups)
+            foreach (var group in groups)
             {
-                var matching = groupCommands.Where(command => !mouseSelected && Matches(command, selectedKey) &&
-                    L(Name(command)).Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase)).ToArray();
+                var query = search.Text?.Trim() ?? "";
+                var matching = group.Select(entry => entry.Key).Where(command => Matches(command, selectedKey) &&
+                    (L(Name(command)).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                        query.Length > 0 && (DisplayBinding(settings.Shortcut(command)).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                            DisplayBinding(settings.ShortcutAlias(command) ?? "").Contains(query, StringComparison.OrdinalIgnoreCase)))).ToArray();
                 if (matching.Length == 0) continue;
-                rows.Children.Add(EditorTheme.Title(L(group), 15));
+                rows.Children.Add(EditorTheme.Title(L(group.Key), 15));
                 foreach (var command in matching)
                 {
                     count++;
                     string Display() => DisplayBinding(settings.Shortcut(command));
                     var binding = EditorTheme.Button(Display());
                     binding.MinWidth = 120;
+                    if (settings.ShortcutAlias(command) is { } alternate)
+                        ToolTip.SetTip(binding, Display() + " / " + DisplayBinding(alternate));
                     bool capturing = false;
-                    binding.Click += (_, _) => { capturing = true; binding.Content = L("Press keys…"); binding.Focus(); };
-                    binding.KeyDown += (_, e) =>
+                    void StopRecording()
+                    {
+                        capturing = false;
+                        binding.Content = Display();
+                        if (recordingButton != binding) return;
+                        recordingButton = null;
+                        settingsPointerCapture = null;
+                    }
+                    void CapturePointer(string position, KeyModifiers modifiers)
+                    {
+                        if (!EditorShortcuts.CanBindPointer(position, modifiers))
+                        {
+                            Status("Use a modifier with this mouse button.");
+                            return;
+                        }
+                        if (!SaveShortcut(command, AppSettings.Gesture(position, modifiers), "Shortcut saved.")) return;
+                        StopRecording();
+                        Refresh();
+                    }
+                    binding.Click += (_, _) =>
+                    {
+                        binding.Focus();
+                        capturing = true;
+                        recordingButton = binding;
+                        settingsPointerCapture = (args, position) =>
+                        {
+                            if (!EditorShortcuts.CanBindPointer(position, args.KeyModifiers) &&
+                                (args.Source is not Control origin || origin != binding &&
+                                    !origin.GetVisualAncestors().Contains(binding))) return false;
+                            CapturePointer(position, args.KeyModifiers);
+                            return true;
+                        };
+                        binding.Content = L("Press keys…");
+                        ToolTip.SetTip(binding, L("Press keys or use the mouse…"));
+                    };
+                    binding.AddHandler(KeyDownEvent, (_, e) =>
                     {
                         if (!capturing) return;
                         e.Handled = true;
-                        if (e.Key == Avalonia.Input.Key.Escape) { capturing = false; binding.Content = Display(); return; }
-                        if (e.Key == Avalonia.Input.Key.Back)
+                        if (e.Key == Avalonia.Input.Key.Escape) { StopRecording(); return; }
+                        if (e.Key == Avalonia.Input.Key.Back && e.KeyModifiers == KeyModifiers.None)
                         {
-                            if (SaveShortcut(command, "", "Shortcut cleared.")) { capturing = false; Refresh(); }
+                            if (SaveShortcut(command, "", "Shortcut cleared.")) { StopRecording(); Refresh(); }
                             return;
                         }
                         if (e.Key is Avalonia.Input.Key.LeftCtrl or Avalonia.Input.Key.RightCtrl or Avalonia.Input.Key.LeftShift or Avalonia.Input.Key.RightShift or Avalonia.Input.Key.LeftAlt or Avalonia.Input.Key.RightAlt or Avalonia.Input.Key.LWin or Avalonia.Input.Key.RWin) return;
-                        if ((e.KeyModifiers & (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Alt | Avalonia.Input.KeyModifiers.Meta)) == 0) { Status("Use Ctrl, Alt, or the system key with another key."); return; }
-                        if (SaveShortcut(command, AppSettings.Gesture(e), "Shortcut saved.")) { capturing = false; Refresh(); }
-                    };
-                    binding.LostFocus += (_, _) => { capturing = false; binding.Content = Display(); };
+                        if (!EditorShortcuts.CanBindKey(e)) { Status("Use Ctrl, Alt, or the system key with another key."); return; }
+                        if (SaveShortcut(command, AppSettings.Gesture(e), "Shortcut saved.")) { StopRecording(); Refresh(); }
+                    }, RoutingStrategies.Tunnel);
+                    binding.LostFocus += (_, _) => StopRecording();
                     var resetOne = EditorTheme.Button(L("Reset"));
                     resetOne.Click += (_, _) => { if (SaveShortcut(command, null, "Shortcut restored.")) Refresh(); };
                     var label = EditorTheme.Label(L(Name(command)), 14); label.TextWrapping = TextWrapping.Wrap;
@@ -161,7 +205,7 @@ public sealed partial class EditorView
                     Grid.SetColumn(fields, 1); rows.Children.Add(row);
                 }
             }
-            if (count == 0) rows.Children.Add(EditorTheme.Label(L(mouseSelected ? "No configurable mouse shortcuts." : "No matching shortcuts.")));
+            if (count == 0) rows.Children.Add(EditorTheme.Label(L("No matching shortcuts.")));
         }
         void Place(Canvas board, Button button, double x, double y, double width, double height, bool keyboardKey = false)
         {
@@ -289,13 +333,13 @@ public sealed partial class EditorView
         Key("NumPadEnter", "Ent", 262, 122, 36, 73, numpad);
         foreach (var (glyph, name, x, y, width, height) in new[]
         {
-            ("L", "Left mouse button", 19d, 38d, 43d, 54d), ("M", "Middle mouse button", 62d, 45d, 33d, 43d),
-            ("R", "Right mouse button", 95d, 38d, 43d, 54d), ("↕", "Mouse wheel", 60d, 97d, 38d, 34d),
-            ("→", "Mouse forward button", 11d, 110d, 39d, 33d), ("←", "Mouse back button", 11d, 146d, 39d, 33d)
+            ("L", "MouseLeft", 19d, 38d, 43d, 54d), ("M", "MouseMiddle", 62d, 45d, 33d, 43d),
+            ("R", "MouseRight", 95d, 38d, 43d, 54d), ("↕", "MouseWheel", 60d, 97d, 38d, 34d),
+            ("→", "MouseForward", 11d, 110d, 39d, 33d), ("←", "MouseBack", 11d, 146d, 39d, 33d)
         })
         {
             var button = EditorTheme.Button(glyph); button.Tag = name;
-            Avalonia.Automation.AutomationProperties.SetName(button, L(name)); ToolTip.SetTip(button, L(name));
+            Avalonia.Automation.AutomationProperties.SetName(button, PositionLabel(name)); ToolTip.SetTip(button, PositionLabel(name));
             button.Click += (_, _) => { selectedKey = mouseSelected && selectedKey == name ? null : name; mouseSelected = selectedKey is not null; Refresh(); };
             mouseButtons.Add(button); Place(mouse, button, x, y, width, height);
         }
@@ -399,6 +443,14 @@ public sealed partial class EditorView
             mouseSelected = false;
             Refresh();
         };
+        panel.KeyUp += (_, e) =>
+        {
+            if (!testing) return;
+            e.Handled = true;
+            ObserveModifiers(e.KeyModifiers);
+            if (!mouseSelected && selectedKey == KeyboardProfiles.Position(e)) selectedKey = null;
+            Refresh();
+        };
         void ObserveMouse(string name, KeyModifiers flags)
         {
             ObserveModifiers(flags);
@@ -409,24 +461,25 @@ public sealed partial class EditorView
         panel.AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (!testing) return;
-            var name = e.GetCurrentPoint(panel).Properties.PointerUpdateKind switch
-            {
-                PointerUpdateKind.LeftButtonPressed => "Left mouse button",
-                PointerUpdateKind.MiddleButtonPressed => "Middle mouse button",
-                PointerUpdateKind.RightButtonPressed => "Right mouse button",
-                PointerUpdateKind.XButton1Pressed => "Mouse back button",
-                PointerUpdateKind.XButton2Pressed => "Mouse forward button",
-                _ => null
-            };
+            var name = EditorShortcuts.MouseButton(e.GetCurrentPoint(panel).Properties.PointerUpdateKind);
             if (name is null) return;
             e.Handled = true;
             ObserveMouse(name, e.KeyModifiers);
+        }, RoutingStrategies.Tunnel);
+        panel.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (!testing || !mouseSelected) return;
+            ObserveModifiers(e.KeyModifiers);
+            selectedKey = null;
+            mouseSelected = false;
+            e.Handled = true;
+            Refresh();
         }, RoutingStrategies.Tunnel);
         panel.AddHandler(PointerWheelChangedEvent, (_, e) =>
         {
             if (!testing) return;
             e.Handled = true;
-            ObserveMouse("Mouse wheel", e.KeyModifiers);
+            if (e.Delta.Y != 0) ObserveMouse(e.Delta.Y > 0 ? "WheelUp" : "WheelDown", e.KeyModifiers);
         }, RoutingStrategies.Tunnel);
         if (settings.KeyboardLayout == KeyboardProfiles.Auto)
         {

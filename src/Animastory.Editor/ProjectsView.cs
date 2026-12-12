@@ -6,11 +6,13 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 
 namespace Animastory;
 
 internal sealed class ProjectsView : UserControl
 {
+    private const string OpenActionClass = "project-open-action";
     private readonly EditorView editor;
     private readonly WrapPanel recent = new() { Orientation = Orientation.Horizontal, ItemSpacing = 12, LineSpacing = 12 };
     private readonly StackPanel createForm = new() { IsVisible = false };
@@ -65,6 +67,7 @@ internal sealed class ProjectsView : UserControl
             if (createForm.IsVisible) name.Focus();
         };
         var openFolder = EditorStrings.Button("Open project");
+        openFolder.Classes.Add(OpenActionClass);
         openFolder.MinHeight = 74;
         openFolder.HorizontalAlignment = HorizontalAlignment.Stretch;
         openFolder.Click += async (_, _) => await RunAsync(editor.PickExistingProjectAsync);
@@ -82,6 +85,7 @@ internal sealed class ProjectsView : UserControl
         var clear = EditorStrings.Button("Use device");
         clear.IsVisible = false;
         var confirm = EditorStrings.Button("Create", primary: true);
+        confirm.Classes.Add(OpenActionClass);
         choose.Click += async (_, _) => await RunAsync(async () =>
         {
             var parent = await editor.PickProjectFolderAsync("Choose a parent folder");
@@ -143,11 +147,6 @@ internal sealed class ProjectsView : UserControl
         var refresh = EditorStrings.Button("Refresh", quiet: true);
         refresh.Click += (_, _) => Refresh();
         Grid.SetColumn(refresh, 1); projectsHeader.Children.Add(refresh);
-        AddHandler(KeyDownEvent, (_, e) =>
-        {
-            if (e.Key == Key.R && e.KeyModifiers == KeyModifiers.Control) { Refresh(); e.Handled = true; }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-
         var content = new StackPanel
         {
             Spacing = 14,
@@ -167,6 +166,12 @@ internal sealed class ProjectsView : UserControl
     }
 
     public void Localize() => location.Text = pickedParent?.Name ?? EditorStrings.Get("On this device");
+
+    public void SetOpening(bool opening)
+    {
+        foreach (var button in this.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains(OpenActionClass)))
+            button.IsEnabled = !opening;
+    }
 
     public void Refresh(string? message = null)
     {
@@ -221,6 +226,8 @@ internal sealed class ProjectsView : UserControl
         }
 
         var button = EditorTheme.Button(id, quiet: true);
+        button.Classes.Add(OpenActionClass);
+        button.IsEnabled = !editor.IsOpeningProject;
         button.Padding = new Thickness(12, 12, 48, 12);
         button.HorizontalAlignment = HorizontalAlignment.Stretch;
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -247,7 +254,9 @@ internal sealed class ProjectsView : UserControl
         openProject.Click += async (_, _) => await RunAsync(() => editor.OpenFromProjectsAsync(id));
         openLocation.Click += async (_, _) => await RunAsync(() => editor.ShowProjectFolderAsync(id));
         projectSettings.Click += (_, _) => { editingId = id; editName.Text = metadata.Name; editForm.IsVisible = true; createForm.IsVisible = false; editName.Focus(); };
-        more.Flyout = new MenuFlyout { ItemsSource = new[] { openProject, openLocation, projectSettings } };
+        var actions = new MenuFlyout { ItemsSource = new[] { openProject, openLocation, projectSettings } };
+        actions.Opening += (_, _) => openProject.IsEnabled = !editor.IsOpeningProject;
+        more.Flyout = actions;
 
         var grid = new Grid();
         grid.Children.Add(button);

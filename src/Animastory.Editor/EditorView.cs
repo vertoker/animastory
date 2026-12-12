@@ -33,6 +33,13 @@ public sealed partial class EditorView : UserControl
     private IReadOnlyList<ClipLink> clips = [];
     private bool rendering;
     private bool switching;
+    private CancellationTokenSource? openingProject;
+    private Task? openingProjectFinished;
+    private string? linkedAccessToken;
+    private readonly Border projectLoadingBar = new() { IsVisible = false };
+    private readonly TextBlock projectLoadingText = EditorTheme.Label("");
+    private readonly Button cancelProjectLoading = EditorStrings.IconButton("Cancel", quiet: true);
+    internal bool IsOpeningProject => openingProject is not null;
     private string? currentId;
     private readonly WorkspaceToolbar toolbar;
     private readonly WorkspacePane pane;
@@ -170,9 +177,11 @@ public sealed partial class EditorView : UserControl
         workspaceRoot = new DockPanel { Children = { toolbar, syncActivity, workArea }, IsVisible = false };
         DockPanel.SetDock(toolbar, Dock.Bottom);
         editorLayers = new Grid { Children = { workspaceRoot, projects } };
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { BuildProjectLoadingBar(), editorLayers } };
+        Grid.SetRow(editorLayers, 1);
         Content = compact
-            ? new InputPaneAwareDecorator { Behavior = InputPaneAwareBehavior.Resize, Child = editorLayers }
-            : editorLayers;
+            ? new InputPaneAwareDecorator { Behavior = InputPaneAwareBehavior.Resize, Child = layout }
+            : layout;
         ApplyScriptDefaults();
         toolbar.SetAccount(actor.Name, null, EditorStrings.Get("On this device"), false, false);
         SelectWorkspace(WorkspaceSection.Media);
@@ -183,6 +192,7 @@ public sealed partial class EditorView : UserControl
         toolbar.Projects.Click += async (_, _) => await ShowProjectsAsync();
         toolbar.Settings.Click += (_, _) => ShowSettings();
         pane.Closed += ClosePane;
+        RegisterWorkspaceShortcuts();
         KeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape) return;
@@ -193,15 +203,21 @@ public sealed partial class EditorView : UserControl
             ClosePane();
         };
 
-        connect.Click += async (_, _) => await OpenWorkspaceAsync(linkServer: true);
+        connect.Click += async (_, _) =>
+        {
+            try { await OpenWorkspaceAsync(linkServer: true); }
+            catch (OperationCanceledException) { }
+        };
         saveFolder.Click += async (_, _) => await SaveToFolderAsync();
         folderTimer.Tick += OnFolderTimer;
         saveTimer.Tick += OnSaveTimer;
         disconnect.Click += async (_, _) =>
         {
-            projectId.Text = currentId;
-            await OpenWorkspaceAsync(linkServer: false);
-            token.Clear();
+            try
+            {
+                if (await OpenWorkspaceAsync(linkServer: false, requestedId: currentId)) token.Clear();
+            }
+            catch (OperationCanceledException) { }
         };
         displayName.LostFocus += async (_, _) => await UpdateActorAsync();
         timeline.Activated += async () => await PublishActivityAsync("Timeline");
@@ -222,7 +238,7 @@ public sealed partial class EditorView : UserControl
         Loaded += async (_, _) =>
         {
             host = TopLevel.GetTopLevel(this);
-            if (host is not null) host.BackRequested += OnBackRequested;
+            if (compact && host is not null) host.BackRequested += OnBackRequested;
             folderTimer.Start();
             saveTimer.Start();
             EditorStrings.Changed += OnLanguageChanged;
@@ -232,6 +248,7 @@ public sealed partial class EditorView : UserControl
                 if (!string.IsNullOrWhiteSpace(configured)) await OpenFromProjectsAsync(configured);
                 else projects.Refresh();
             }
+            catch (OperationCanceledException) { projects.Refresh(); }
             catch (Exception error) { projects.Refresh(error.Message); }
         };
         RefreshPreview();
@@ -387,66 +404,153 @@ public sealed partial class EditorView : UserControl
         grid.Children.Add(control);
     }
 
-    private async Task OpenWorkspaceAsync(bool linkServer, IStorageFolder? restore = null, WorkspaceFolderLink? location = null)
+    private Control BuildProjectLoadingBar()
     {
-        if (switching || lifetime.IsCancellationRequested) return;
-        var id = projectId.Text?.Trim() ?? "";
+        cancelProjectLoading.Content = EditorIcons.Create(EditorIcon.Close);
+        cancelProjectLoading.MinWidth = cancelProjectLoading.MinHeight = compact ? 44 : 34;
+        cancelProjectLoading.Click += (_, _) =>
+        {
+            cancelProjectLoading.IsEnabled = false;
+            projectLoadingText.Text = EditorStrings.Get("Cancelling…");
+            openingProject?.Cancel();
+        };
+        projectLoadingText.VerticalAlignment = VerticalAlignment.Center;
+        projectLoadingText.TextTrimming = TextTrimming.CharacterEllipsis;
+        var progress = new ProgressBar { IsIndeterminate = true, Height = 2 };
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(12, 0, 4, 0),
+            Children = { projectLoadingText, cancelProjectLoading }
+        };
+        Grid.SetColumn(cancelProjectLoading, 1);
+        projectLoadingBar.Background = EditorTheme.Panel;
+        projectLoadingBar.Child = new StackPanel { Children = { row, progress } };
+        return projectLoadingBar;
+    }
+
+    private async Task<bool> OpenWorkspaceAsync(bool linkServer, IStorageFolder? restore = null,
+        WorkspaceFolderLink? location = null, string? requestedId = null, CancellationToken cancellation = default)
+    {
+        if (IsOpeningProject || lifetime.IsCancellationRequested) return false;
+        var id = requestedId ?? projectId.Text?.Trim() ?? "";
         try { ProjectConnection.ValidateProjectId(id); }
-        catch (ArgumentException error) { status.Text = error.Message; return; }
-        if (!linkServer && restore is null && connection?.Shared.Sync is null && currentId == id) return;
+        catch (ArgumentException error) { status.Text = error.Message; return false; }
+        if (!linkServer && restore is null && connection is { Shared.Sync: null } && currentId == id) return true;
+
         var previousId = currentId;
+        var previousConnection = connection;
+        var previousToken = linkedAccessToken;
         var serverAddress = address.Text ?? "";
         var accessToken = token.Text ?? "";
-        switching = true;
-        connect.IsEnabled = false;
-        status.Text = EditorStrings.Get(linkServer ? "Linking workspace…" : "Opening workspace…");
-        script.IsReadOnly = true;
-        RefreshActions();
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellation);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        openingProject = operation;
+        openingProjectFinished = finished.Task;
+        projectLoadingText.Text = EditorStrings.Get(linkServer ? "Linking workspace…" : "Opening workspace…") + " " + id;
+        projectLoadingBar.IsVisible = true;
+        cancelProjectLoading.IsEnabled = true;
+        connect.IsEnabled = disconnect.IsEnabled = false;
+        projects.SetOpening(true);
         var directory = Path.Combine(WorkspaceRoot, id);
+
+        async Task ReleasePreviousAsync()
+        {
+            switching = true;
+            RefreshPreview();
+            await ReleaseReplicaAsync();
+        }
+
+        ProjectConnection? replica = null;
         try
         {
-            await ReleaseReplicaAsync();
-            var replica = linkServer
-                ? await ProjectConnection.OpenAsync(serverAddress, id, accessToken, lifetime.Token, workspaceDirectory: directory)
-                : await ProjectConnection.OpenLocalAsync(id, directory, lifetime.Token);
-            try
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            operation.Token.ThrowIfCancellationRequested();
+            var needsCurrentCache = previousConnection is not null && previousId == id;
+            if (linkServer)
             {
-                if (restore is not null)
-                {
-                    await WorkspaceFolders.RestoreAsync(restore, id, directory, replica, lifetime.Token);
-                    WorkspaceFolders.Remember(directory, location!);
-                }
-                await UseReplicaAsync(replica, id);
+                Func<Task>? releaseCache = needsCurrentCache ? ReleasePreviousAsync : null;
+                replica = await ProjectConnection.OpenServerAsync(serverAddress, id, accessToken, operation.Token,
+                    workspaceDirectory: directory, beforeStorage: releaseCache);
             }
-            catch
+            else
             {
-                if (replica != connection) await replica.DisposeAsync();
-                throw;
+                if (needsCurrentCache) await ReleasePreviousAsync();
+                replica = await ProjectConnection.OpenLocalAsync(id, directory, operation.Token);
             }
+            await PrepareReplicaAsync(replica, operation.Token);
+            if (restore is not null)
+            {
+                await WorkspaceFolders.RestoreAsync(restore, id, directory, replica, operation.Token,
+                    () => cancelProjectLoading.IsEnabled = false);
+                WorkspaceFolders.Remember(directory, location!);
+            }
+            else
+            {
+                operation.Token.ThrowIfCancellationRequested();
+                cancelProjectLoading.IsEnabled = false;
+            }
+            if (!switching) await ReleasePreviousAsync();
+            await UseReplicaAsync(replica, id);
+            linkedAccessToken = linkServer ? accessToken : null;
+            projectId.Text = id;
             ClosePane();
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
-        {
+            return true;
         }
         catch (Exception exception)
         {
-            if (previousId is not null && !lifetime.IsCancellationRequested)
+            if (replica is not null && replica != connection) await replica.DisposeAsync();
+            if (previousId is not null && connection is null && !lifetime.IsCancellationRequested)
             {
+                var previousDirectory = Path.Combine(WorkspaceRoot, previousId);
+                ProjectConnection? fallback = null;
                 try
                 {
-                    var fallback = await ProjectConnection.OpenLocalAsync(previousId, Path.Combine(WorkspaceRoot, previousId), lifetime.Token);
+                    if (previousConnection?.Server is { } server && previousToken is not null)
+                    {
+                        try
+                        {
+                            fallback = await ProjectConnection.OpenAsync(server.AbsoluteUri, previousId, previousToken,
+                                lifetime.Token, workspaceDirectory: previousDirectory);
+                        }
+                        catch (Exception reconnect) when (reconnect is IOException or HttpRequestException or
+                            TimeoutException or OperationCanceledException or InvalidOperationException) { }
+                    }
+                    fallback ??= await ProjectConnection.OpenLocalAsync(previousId, previousDirectory, lifetime.Token);
+                    await PrepareReplicaAsync(fallback, lifetime.Token);
                     await UseReplicaAsync(fallback, previousId);
+                    linkedAccessToken = fallback.Server is null ? null : previousToken;
                 }
-                catch (Exception fallback) { status.Text = exception.Message + " " + fallback.Message; return; }
+                catch (Exception recovery)
+                {
+                    if (fallback is not null && fallback != connection) await fallback.DisposeAsync();
+                    status.Text = recovery.Message;
+                }
             }
+            if (exception is OperationCanceledException && operation.IsCancellationRequested)
+                throw;
             status.Text = exception.Message;
+            return false;
         }
         finally
         {
             switching = false;
+            openingProject = null;
+            openingProjectFinished = null;
+            projectLoadingBar.IsVisible = false;
             connect.IsEnabled = true;
-            RefreshPreview();
+            disconnect.IsEnabled = true;
+            projects.SetOpening(false);
+            if (!lifetime.IsCancellationRequested) RefreshPreview();
+            finished.TrySetResult();
         }
+    }
+
+    private async Task PrepareReplicaAsync(ProjectConnection replica, CancellationToken cancellation)
+    {
+        var name = displayName.Text?.Trim();
+        if (!string.IsNullOrEmpty(name)) actor = actor with { Name = name };
+        await replica.Session.SetActorAsync(actor, cancellation);
+        await replica.Session.SetActivityAsync(section.ToString());
     }
 
     private async Task UseReplicaAsync(ProjectConnection replica, string id)
@@ -456,16 +560,28 @@ public sealed partial class EditorView : UserControl
             await replica.DisposeAsync();
             return;
         }
+        var nextBinding = new BcrdtTextInputBinding(replica.Shared.Text("script"), action => Dispatcher.UIThread.Post(action));
+        rendering = true;
+        try
+        {
+            script.Text = nextBinding.Value;
+            script.Document.UndoStack.ClearAll();
+        }
+        catch
+        {
+            nextBinding.Dispose();
+            throw;
+        }
+        finally { rendering = false; }
+
         connection = replica;
         saveProgress = new SaveProgress(replica);
         ObserveTransfers(replica.Timeline);
         folderLink = WorkspaceFolders.ReadLink(Path.Combine(WorkspaceRoot, id));
         storageNotice.Text = folderLink?.Label ?? EditorStrings.Get("Stored on this device");
         if (replica.Timeline is not null) replica.Timeline.Changed += WorkspaceChanged;
-        await UpdateActorAsync();
         sessionPanel.SetSession(replica.Session);
-        await PublishActivityAsync();
-        binding = new BcrdtTextInputBinding(replica.Shared.Text("script"), action => Dispatcher.UIThread.Post(action));
+        binding = nextBinding;
         binding.Changed += RefreshDocument;
         replica.Shared.Crdt.Updated += OnReplicaUpdated;
         if (replica.Shared.Sync is { } sync)
@@ -473,10 +589,6 @@ public sealed partial class EditorView : UserControl
             sync.StatusChanged += OnStatusChanged;
             sync.Synced += OnSynced;
         }
-        rendering = true;
-        script.Text = binding.Value;
-        script.Document.UndoStack.ClearAll();
-        rendering = false;
         timeline.SetWorkspace(replica.Timeline);
         currentId = id;
         UpdateProjectName(id);
@@ -626,7 +738,7 @@ public sealed partial class EditorView : UserControl
 
     private async void OnClosed(object? sender, EventArgs args)
     {
-        if (host is not null) host.BackRequested -= OnBackRequested;
+        if (compact && host is not null) host.BackRequested -= OnBackRequested;
         EditorStrings.Changed -= OnLanguageChanged;
         await CloseProjectAsync();
     }
@@ -644,7 +756,11 @@ public sealed partial class EditorView : UserControl
         lifetime.Cancel();
         folderTimer.Stop();
         saveTimer.Stop();
-        try { await ReleaseReplicaAsync(); }
+        try
+        {
+            if (openingProjectFinished is { } pending) await pending;
+            await ReleaseReplicaAsync();
+        }
         finally { timeline.Dispose(); }
         lifetime.Dispose();
     }

@@ -46,7 +46,24 @@ public sealed partial class EditorView
     public string DirtyStatusText => toolbar.DirtyStatusText;
     public bool HasUnsavedChanges { get; private set; }
 
-    private async void OnSaveTimer(object? sender, EventArgs args)
+    private async void OnSaveTimer(object? sender, EventArgs args) => await SavePendingChangesAsync();
+
+    private async Task SaveProjectFromShortcutAsync()
+    {
+        try
+        {
+            await timeline.FlushAppearancesAsync();
+            await SavePendingChangesAsync();
+            if (connection is { } current && currentId is { } id && folderLink is { } link)
+                await FlushFolderAsync(current, id, link, force: true);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or OperationCanceledException)
+        {
+            status.Text = exception.Message;
+        }
+    }
+
+    private async Task SavePendingChangesAsync()
     {
         if (switching || lifetime.IsCancellationRequested || saveProgress is not { Busy: false } state ||
             currentId is not { } id) return;

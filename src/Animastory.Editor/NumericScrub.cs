@@ -9,7 +9,7 @@ namespace Animastory;
 // Dragging a label adjusts the number while a normal tap still edits the field.
 internal static class NumericScrub
 {
-    public static Control Label(TextBlock caption, NumericUpDown number, decimal increment)
+    public static Control Label(TextBlock caption, NumericUpDown number, decimal increment, Action? commit = null)
     {
         var marker = EditorTheme.Label("↔", 10);
         marker.IsHitTestVisible = false;
@@ -21,11 +21,11 @@ internal static class NumericScrub
             Background = Brushes.Transparent, MinHeight = 32, Child = grid,
             VerticalAlignment = VerticalAlignment.Center
         };
-        Attach(handle, number, increment);
+        Attach(handle, number, increment, commit);
         return handle;
     }
 
-    private static void Attach(Control label, NumericUpDown number, decimal increment)
+    private static void Attach(Control label, NumericUpDown number, decimal increment, Action? commit)
     {
         IPointer? pointer = null;
         Point origin = default;
@@ -59,10 +59,20 @@ internal static class NumericScrub
         label.PointerReleased += (_, e) =>
         {
             if (e.Pointer != pointer) return;
-            if (dragging) { e.Pointer.Capture(null); e.Handled = true; }
+            var wasDragging = dragging;
+            pointer = null;
+            dragging = false;
+            if (!wasDragging) return;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            if (number.Value != initial) commit?.Invoke();
+        };
+        label.PointerCaptureLost += (_, e) =>
+        {
+            if (e.Pointer != pointer) return;
+            if (dragging && commit is not null) number.Value = initial;
             pointer = null;
             dragging = false;
         };
-        label.PointerCaptureLost += (_, e) => { if (e.Pointer == pointer) { pointer = null; dragging = false; } };
     }
 }

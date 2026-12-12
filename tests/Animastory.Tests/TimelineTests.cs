@@ -44,6 +44,9 @@ public sealed class TimelineTests
         Assert.Equal(1250, timeline.ClipBoundary(0, forward: true));
         Assert.Equal(0, timeline.ClipBoundary(1250, forward: false));
         Assert.Null(timeline.ClipBoundary(1250, forward: true));
+        Assert.Equal(0, timeline.ClipBoundary(2000, forward: false, timeline.TrackFor(first)));
+        Assert.Null(timeline.ClipBoundary(0, forward: true, timeline.TrackFor(first)));
+        Assert.Equal(1250, timeline.ClipBoundary(0, forward: true, overlay.Id));
         Assert.False(timeline.Move(second.Id, 1500, timeline.TrackFor(first)));
         Assert.Equal(overlay.Id, timeline.Split(second.Id, 2000)!.TrackId);
     }

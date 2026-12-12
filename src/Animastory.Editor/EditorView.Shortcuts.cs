@@ -1,0 +1,105 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+
+namespace Animastory;
+
+public sealed partial class EditorView
+{
+    public Action? DesktopFullScreenAction { get; set; }
+
+    public bool DesktopTryFullScreen(KeyEventArgs args) =>
+        settings.ShortcutMatches(AppCommand.FullScreen, args) && ToggleDesktopFullScreen();
+
+    private bool ToggleDesktopFullScreen()
+    {
+        if (DesktopFullScreenAction is not { } toggle) return false;
+        toggle();
+        return true;
+    }
+
+    private void RegisterWorkspaceShortcuts()
+    {
+        AddHandler(KeyDownEvent, (_, args) =>
+        {
+            if (args.Source is not Control origin) return;
+            var inScript = origin == script.TextArea || origin.GetVisualAncestors().Contains(script.TextArea);
+            var otherTextInput = origin is TextBox || origin.FindAncestorOfType<TextBox>() is not null;
+            if (!inScript && otherTextInput &&
+                (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0) return;
+            if (args.Key == Key.Space && args.KeyModifiers == KeyModifiers.None &&
+                (origin is Button || origin.FindAncestorOfType<Button>() is not null)) return;
+            args.Handled = TryRunWorkspaceShortcut(AppSettings.Gesture(args), allowScript: false);
+        }, RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, (_, args) =>
+        {
+            if (args.Pointer.Type != PointerType.Mouse) return;
+            var key = EditorShortcuts.MouseButton(args.GetCurrentPoint(this).Properties.PointerUpdateKind);
+            if (key is not null)
+                args.Handled = TryRunPointerShortcut(args, key);
+        }, RoutingStrategies.Tunnel);
+        if (!compact)
+        {
+            // TopLevel intercepts MouseBack before binding capture sees it. Handle navigation after
+            // the editor and Settings have had a chance to use the physical button.
+            AddHandler(PointerPressedEvent, (_, args) =>
+            {
+                if (args.Pointer.Type == PointerType.Mouse &&
+                    args.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.XButton1Pressed)
+                    OnBackRequested(this, args);
+            }, RoutingStrategies.Bubble);
+            AddHandler(KeyDownEvent, (_, args) =>
+            {
+                if (args.Key == Key.BrowserBack) OnBackRequested(this, args);
+            }, RoutingStrategies.Bubble);
+        }
+        AddHandler(PointerWheelChangedEvent, (_, args) =>
+        {
+            if (args.Pointer.Type == PointerType.Mouse && args.Delta.Y != 0)
+                args.Handled = TryRunPointerShortcut(args, args.Delta.Y > 0 ? "WheelUp" : "WheelDown");
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private bool TryRunPointerShortcut(PointerEventArgs args, string position) =>
+        settingsScreen?.IsVisible == true ? settingsPointerCapture?.Invoke(args, position) == true :
+        TryRunWorkspaceShortcut(AppSettings.Gesture(position, args.KeyModifiers), IsScriptSurface(args.Source));
+
+    private bool IsScriptSurface(object? source) =>
+        source is Control control && (control == script || control.GetVisualAncestors().Contains(script));
+
+    private bool TryRunWorkspaceShortcut(string gesture, bool allowScript)
+    {
+        if (settingsScreen?.IsVisible == true || switching || lifetime.IsCancellationRequested) return false;
+        foreach (var command in EditorShortcuts.Definitions.Keys)
+        {
+            if (command <= AppCommand.Source || !settings.ShortcutMatches(command, gesture)) continue;
+            if (command is >= AppCommand.Play and <= AppCommand.AudioTrack)
+                return HasOpenProject && workspaceRoot.IsVisible &&
+                    (section == WorkspaceSection.Video || section == WorkspaceSection.Media &&
+                        command is AppCommand.Import or AppCommand.InsertAsset) &&
+                    timeline.RunShortcut(command, fromMedia: section == WorkspaceSection.Media);
+            switch (command)
+            {
+                case AppCommand.Projects: _ = DesktopShowProjectsAsync(); break;
+                case AppCommand.OpenProject when !IsOpeningProject: _ = DesktopOpenFolderAsync(); break;
+                case AppCommand.SaveProject when HasOpenProject: _ = SaveProjectFromShortcutAsync(); break;
+                case AppCommand.SaveToFolder when HasOpenProject: _ = SaveToFolderAsync(); break;
+                case AppCommand.RefreshProjects when projects.IsVisible: projects.Refresh(); break;
+                case AppCommand.Settings: ShowSettings(); break;
+                case AppCommand.FullScreen: return ToggleDesktopFullScreen();
+                case AppCommand.Media when HasOpenProject: DesktopShowSection("Media"); break;
+                case AppCommand.Script when HasOpenProject: DesktopShowSection("Script"); break;
+                case AppCommand.Video when HasOpenProject: DesktopShowSection("Video"); break;
+                case AppCommand.Inspector when workspaceRoot.IsVisible && toolbar.Inspector.IsEnabled &&
+                    toolbar.Inspector.IsVisible: TogglePane(toolbar.Inspector, "Inspector", timeline.Inspector); break;
+                case AppCommand.Session when workspaceRoot.IsVisible:
+                    TogglePane(sessionPanel.Button, "Session", sessionPanel.Content); break;
+                case AppCommand.Account when workspaceRoot.IsVisible: TogglePane(toolbar.Account, "Account", accountPanel); break;
+                default: return false;
+            }
+            return true;
+        }
+        return allowScript && workspaceRoot.IsVisible && TryRunScriptShortcut(gesture);
+    }
+}

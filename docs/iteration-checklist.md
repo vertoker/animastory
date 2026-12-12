@@ -39,7 +39,7 @@
 - [x] Run the automated tests and build Windows, Android ARM64 and Android x86-64.
 - [x] Check playback, touch scrubbing, scale, X/Y and opacity on the 16 KiB x86-64 AVD with Android's page-size compatibility mode disabled.
 
-The local `Animastery_QA` AVD and the Redmi use 4 KiB pages. Use the Android 36 x86-64 **16 KB Page Size** system image for `Animastery_QA_16K` and confirm `adb shell getconf PAGE_SIZE` prints `16384`. Build with `dotnet build src/Animastory.Android -p:RuntimeIdentifier=android-x64` for the emulator or `-p:RuntimeIdentifier=android-arm64` for ARM64 devices. Install the signed APK with `adb install -r`.
+Use an Android 36 x86-64 **16 KB Page Size** system image for the 16 KiB test and confirm `adb shell getconf PAGE_SIZE` prints `16384`. Build with `dotnet build src/Animastory.Android -p:RuntimeIdentifier=android-x64` for the emulator or `-p:RuntimeIdentifier=android-arm64` for ARM64 devices. Install the signed APK with `adb install -r`.
 
 The Android client uses `VideoLAN.LibVLC.Android` `3.7.0-beta` for 16 KiB ELF alignment. The prior 3.6.5 build triggers Android's compatibility warning. Check the signed APKs with `zipalign -c -P 16 4 <apk>` and verify the ELF LOAD segments as described in the [Android page-size guide](https://developer.android.com/guide/practices/page-sizes).
 

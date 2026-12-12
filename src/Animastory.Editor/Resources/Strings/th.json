@@ -309,5 +309,14 @@
   "Open a project first.": "เปิดโปรเจกต์ก่อน.",
   "Text removed · {0}": "ลบข้อความแล้ว · {0}",
   "Preview data unavailable for {0}. {1}": "ข้อมูลพรีวิวสำหรับ {0} ไม่พร้อมใช้งาน. {1}",
-  "Waiting for file": "กำลังรอไฟล์"
+  "Waiting for file": "กำลังรอไฟล์",
+  "Cut": "ตัด",
+  "Copy": "คัดลอก",
+  "Paste": "วาง",
+  "Play / Pause": "เล่น/หยุดชั่วคราว",
+  "Mouse wheel up": "เลื่อนล้อเมาส์ขึ้น",
+  "Mouse wheel down": "เลื่อนล้อเมาส์ลง",
+  "Press keys or use the mouse…": "กดปุ่มหรือใช้เมาส์…",
+  "Use a modifier with this mouse button.": "ใช้ปุ่มปรับแต่งร่วมกับปุ่มเมาส์นี้",
+  "Cancelling…": "กำลังยกเลิก…"
 }

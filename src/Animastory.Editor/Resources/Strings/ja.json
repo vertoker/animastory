@@ -309,5 +309,14 @@
   "Open a project first.": "先にプロジェクトを開いてください。",
   "Text removed · {0}": "テキストを削除しました · {0}",
   "Preview data unavailable for {0}. {1}": "{0}のプレビューデータは利用できません。{1}",
-  "Waiting for file": "ファイルを待機中"
+  "Waiting for file": "ファイルを待機中",
+  "Cut": "切り取り",
+  "Copy": "コピー",
+  "Paste": "貼り付け",
+  "Play / Pause": "再生 / 一時停止",
+  "Mouse wheel up": "マウスホイール上",
+  "Mouse wheel down": "マウスホイール下",
+  "Press keys or use the mouse…": "キーを押すか、マウスで操作…",
+  "Use a modifier with this mouse button.": "このマウスボタンには修飾キーを併用してください。",
+  "Cancelling…": "キャンセル中…"
 }

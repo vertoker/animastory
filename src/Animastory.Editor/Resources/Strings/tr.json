@@ -309,5 +309,14 @@
   "Open a project first.": "Önce bir proje açın.",
   "Text removed · {0}": "Metin kaldırıldı · {0}",
   "Preview data unavailable for {0}. {1}": "{0} için önizleme verisi kullanılamıyor. {1}",
-  "Waiting for file": "Dosya bekleniyor"
+  "Waiting for file": "Dosya bekleniyor",
+  "Cut": "Kes",
+  "Copy": "Kopyala",
+  "Paste": "Yapıştır",
+  "Play / Pause": "Oynat / Duraklat",
+  "Mouse wheel up": "Fare tekerleği yukarı",
+  "Mouse wheel down": "Fare tekerleği aşağı",
+  "Press keys or use the mouse…": "Tuşlara basın veya fareyi kullanın…",
+  "Use a modifier with this mouse button.": "Bu fare düğmesiyle birlikte bir değiştirici tuş kullanın.",
+  "Cancelling…": "İptal ediliyor…"
 }

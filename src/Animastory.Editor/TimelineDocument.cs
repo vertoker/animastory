@@ -57,11 +57,12 @@ public sealed class TimelineDocument
 
     public Guid TrackFor(TimelineClip clip) => clip.TrackId == Guid.Empty ? DefaultTrack(clip.Asset.Kind).Id : clip.TrackId;
 
-    public long? ClipBoundary(long positionMs, bool forward)
+    public long? ClipBoundary(long positionMs, bool forward, Guid? track = null)
     {
         long? result = null;
         foreach (var clip in clips)
         {
+            if (track is not null && TrackFor(clip) != track) continue;
             var start = clip.StartMs;
             if (forward ? start > positionMs && (result is null || start < result)
                         : start < positionMs && (result is null || start > result)) result = start;

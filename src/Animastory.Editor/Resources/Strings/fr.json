@@ -309,5 +309,14 @@
   "Open a project first.": "Ouvrez d’abord un projet.",
   "Text removed · {0}": "Texte supprimé · {0}",
   "Preview data unavailable for {0}. {1}": "Aperçu indisponible pour {0}. {1}",
-  "Waiting for file": "En attente du fichier"
+  "Waiting for file": "En attente du fichier",
+  "Cut": "Couper",
+  "Copy": "Copier",
+  "Paste": "Coller",
+  "Play / Pause": "Lecture/Pause",
+  "Mouse wheel up": "Molette vers le haut",
+  "Mouse wheel down": "Molette vers le bas",
+  "Press keys or use the mouse…": "Appuyez sur une touche ou utilisez la souris…",
+  "Use a modifier with this mouse button.": "Utilisez une touche de modification avec ce bouton de la souris.",
+  "Cancelling…": "Annulation…"
 }

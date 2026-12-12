@@ -41,7 +41,11 @@ public sealed class ProjectConnection : IAsyncDisposable
     public Uri? Server { get; }
     public bool CanConfirmServerSave => checkpointToken is not null;
 
-    public static async Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null, string? workspaceDirectory = null)
+    public static Task<ProjectConnection> OpenAsync(string address, string id, string token, CancellationToken cancellationToken = default, string? cacheRoot = null, string? workspaceDirectory = null) =>
+        OpenServerAsync(address, id, token, cancellationToken, cacheRoot, workspaceDirectory);
+
+    internal static async Task<ProjectConnection> OpenServerAsync(string address, string id, string token, CancellationToken cancellationToken,
+        string? cacheRoot = null, string? workspaceDirectory = null, Func<Task>? beforeStorage = null)
     {
         if (!Uri.TryCreate(address.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
             || uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0
@@ -78,6 +82,8 @@ public sealed class ProjectConnection : IAsyncDisposable
             if (Supports("media"))
                 media = new MediaTransfer(uri, id, token);
         }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (beforeStorage is not null) await beforeStorage();
         return await OpenReplicaAsync(id, transport, workspaceDirectory, cancellationToken, media, uri,
             Supports("checkpoint") ? token : null);
     }
@@ -99,6 +105,7 @@ public sealed class ProjectConnection : IAsyncDisposable
         string? directory, CancellationToken cancellationToken, MediaTransfer? media = null, Uri? server = null,
         string? checkpointToken = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         FileStream? storageLock = null;
         BcrdtFileSystemDocumentStore? store = null;
         if (directory is not null)

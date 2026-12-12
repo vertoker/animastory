@@ -16,6 +16,7 @@ public sealed partial class EditorView
 
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)(?<marker>(?:[-+*]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?)");
     private static readonly Regex BlockPrefix = new(@"^(?<indent>[ \t]*)(?:(?:#{1,6}|>|[-+*]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?)?");
+    private static readonly Regex NumberedPrefix = new(@"^[ \t]*\d+\.[ \t]+");
 
     private ScriptMode scriptMode = ScriptMode.LivePreview;
     private Control[] scriptTools = [];
@@ -259,19 +260,24 @@ public sealed partial class EditorView
         var last = doc.GetLineByOffset(end);
         var original = doc.GetText(first.Offset, last.EndOffset - first.Offset);
         var lines = Regex.Split(original, @"(\r\n|\n|\r)");
-        var remove = !numbered && Enumerable.Range(0, (lines.Length + 1) / 2)
-            .All(i => lines[i * 2].TrimStart(' ', '\t').StartsWith(prefix, StringComparison.Ordinal));
+        var remove = Enumerable.Range(0, (lines.Length + 1) / 2)
+            .All(i => numbered ? NumberedPrefix.IsMatch(lines[i * 2])
+                : lines[i * 2].TrimStart(' ', '\t').StartsWith(prefix, StringComparison.Ordinal));
+        var caret = script.SelectionLength == 0;
+        var relativeCaret = script.CaretOffset - first.Offset;
         var number = 1;
         for (var i = 0; i < lines.Length; i += 2)
         {
             var match = BlockPrefix.Match(lines[i]);
             var indent = match.Groups["indent"].Value;
             var content = lines[i][match.Length..];
-            lines[i] = indent + (remove ? "" : numbered ? $"{number++}. " : prefix) + content;
+            var newPrefix = remove ? "" : numbered ? $"{number++}. " : prefix;
+            lines[i] = indent + newPrefix + content;
+            if (caret && i == 0 && relativeCaret >= indent.Length)
+                relativeCaret = indent.Length + newPrefix.Length + Math.Max(0, relativeCaret - match.Length);
         }
         var replacement = string.Concat(lines);
-        var caret = script.SelectionLength == 0;
-        EditScript(first.Offset, original.Length, replacement, caret ? replacement.Length : 0, caret ? 0 : replacement.Length);
+        EditScript(first.Offset, original.Length, replacement, caret ? relativeCaret : 0, caret ? 0 : replacement.Length);
     }
 
     private void InsertBlock(string before, string after, string placeholder)
@@ -315,19 +321,62 @@ public sealed partial class EditorView
 
     private void ScriptKeys(object? sender, KeyEventArgs args)
     {
-        if (settings.ShortcutMatches(AppCommand.ZoomIn, args)) ChangeScriptZoom(10);
-        else if (settings.ShortcutMatches(AppCommand.ZoomOut, args)) ChangeScriptZoom(-10);
-        else if (settings.ShortcutMatches(AppCommand.ResetZoom, args)) ChangeScriptZoom(0);
-        else if (settings.ShortcutMatches(AppCommand.ToggleReading, args))
-            SetScriptMode(scriptMode == ScriptMode.Reading ? "Live Preview" : "Reading");
-        else if (settings.ShortcutMatches(AppCommand.Bold, args)) Wrap("**");
-        else if (settings.ShortcutMatches(AppCommand.Italic, args)) Wrap("*");
-        else
+        var gesture = AppSettings.Gesture(args);
+        if (TryRunScriptShortcut(gesture) || EditorShortcuts.Definitions
+            .Where(item => item.Key <= AppCommand.Paste)
+            .Any(item => item.Value.Default == gesture || item.Value.Alias == gesture))
         {
-            EditBlockAtCaret(args);
+            args.Handled = true;
             return;
         }
-        args.Handled = true;
+        EditBlockAtCaret(args);
+    }
+
+    private bool TryRunScriptShortcut(string gesture)
+    {
+        if (!HasOpenProject || section != WorkspaceSection.Script) return false;
+        foreach (var command in EditorShortcuts.Definitions.Keys)
+        {
+            if (command > AppCommand.Source || !settings.ShortcutMatches(command, gesture)) continue;
+            if (script.IsReadOnly && command <= AppCommand.LinkClip && command is not (AppCommand.SelectAll or AppCommand.Copy))
+                return false;
+            switch (command)
+            {
+                case AppCommand.Undo: script.Undo(); break;
+                case AppCommand.Redo: script.Redo(); break;
+                case AppCommand.SelectAll: script.SelectAll(); break;
+                case AppCommand.Cut: script.Cut(); break;
+                case AppCommand.Copy: script.Copy(); break;
+                case AppCommand.Paste: script.Paste(); break;
+                case AppCommand.Bold: Wrap("**"); break;
+                case AppCommand.Italic: Wrap("*"); break;
+                case AppCommand.Highlight: Wrap("=="); break;
+                case AppCommand.Strikethrough: Wrap("~~"); break;
+                case AppCommand.InlineCode: Wrap("`"); break;
+                case AppCommand.CodeBlock: InsertBlock("```\n", "\n```", "Code"); break;
+                case AppCommand.Heading1: FormatLines("# "); break;
+                case AppCommand.Heading2: FormatLines("## "); break;
+                case AppCommand.Heading3: FormatLines("### "); break;
+                case AppCommand.BulletList: FormatLines("- "); break;
+                case AppCommand.NumberedList: FormatLines("1 ", numbered: true); break;
+                case AppCommand.TaskList: FormatLines("- [ ] "); break;
+                case AppCommand.Quote: FormatLines("> "); break;
+                case AppCommand.Table: InsertTable(replacePipe: false); break;
+                case AppCommand.Callout: InsertCallout("note"); break;
+                case AppCommand.LinkClip:
+                    if (scriptClipButton is not { IsEnabled: true } link) return false;
+                    link.Flyout?.ShowAt(link);
+                    break;
+                case AppCommand.ZoomIn: ChangeScriptZoom(10); break;
+                case AppCommand.ZoomOut: ChangeScriptZoom(-10); break;
+                case AppCommand.ResetZoom: ChangeScriptZoom(0); break;
+                case AppCommand.ToggleReading: SetScriptMode(scriptMode == ScriptMode.Reading ? "Live Preview" : "Reading"); break;
+                case AppCommand.LivePreview: SetScriptMode("Live Preview"); break;
+                case AppCommand.Source: SetScriptMode("Source"); break;
+            }
+            return true;
+        }
+        return false;
     }
 
     private void EditBlockAtCaret(KeyEventArgs args)
@@ -338,6 +387,7 @@ public sealed partial class EditorView
         var doc = script.Document;
         var offset = script.CaretOffset;
         var line = doc.GetLineByOffset(offset);
+        if (markdown.IsCodeLine(line)) return;
         var text = doc.GetText(line);
         var backward = args.KeyModifiers.HasFlag(KeyModifiers.Shift);
         if (args.Key == Key.Tab && !backward && text.Trim() == "|" && offset == line.EndOffset)
@@ -352,7 +402,7 @@ public sealed partial class EditorView
             return;
         }
         var list = ListPrefix.Match(text);
-        if (!list.Success) return;
+        if (!list.Success || offset - line.Offset < list.Length) return;
         var indent = list.Groups["indent"].Length;
         var marker = list.Groups["marker"].Value;
         if (args.Key == Key.Tab)
