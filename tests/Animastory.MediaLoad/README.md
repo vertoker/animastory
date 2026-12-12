@@ -1,0 +1,9 @@
+# Opt-in media load fixture
+
+This tool creates a new `load-` project on the configured server. It generates twelve distinct three-second 720p30 H.264/AAC videos with a moving test pattern and timecode and twelve quiet WAV tones using FFmpeg. It imports the originals through the desktop media backend, creates 360 two-second clips across three video and three audio tracks, and checks all 24 downloaded SHA-256 hashes with a second client. The two upper video layers are picture-in-picture. The fixture never imports user media and caps the total generated media at 150 MiB.
+
+Install FFmpeg and ffprobe on PATH, set `ANIMASTORY_URL` to the intended HTTPS origin and `ANIMASTORY_TOKEN` in the process environment, then run `dotnet run --project tests/Animastory.MediaLoad`. The printed project and temporary workspace paths are unique. No generated media, credentials, or workspace should be committed.
+
+An isolated desktop test instance can use an absolute `ANIMASTORY_TEST_ROOT` for its app data and `ANIMASTORY_PIPE_SUFFIX` for a dedicated named pipe. A suffix is limited to 32 ASCII letters, digits and hyphens; without a valid suffix the normal pipe is used. Use a dedicated test root and project; do not operate on a user's active editor. `ANIMASTORY_PROFILE=1` enables the optional playback JSONL profile.
+
+`RunDesktop.ps1` seeks that isolated editor to zero and waits for a shared ISO-8601 UTC timestamp file, starts playback, samples process RSS, pauses after 45 seconds, and records editor state. `Summarize.ps1 -Path <profile.jsonl>` summarizes a live or closed profile. `--edit <load-id> <observer-workspace> <start-file>` on the fixture tool sends separate script and distant clip transform changes at +12 and +25 seconds. Use a separate observer workspace and process for each run. These tools restrict edit actions to generated load IDs.

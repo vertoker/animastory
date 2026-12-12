@@ -42,9 +42,10 @@ public sealed class TimelineDocument
     internal static readonly TimelineTrack MainAudio = new(new Guid("00000000-0000-0000-0000-000000000002"), MediaKind.Audio, 0);
     private readonly List<TimelineClip> clips = [];
     private readonly List<TimelineTrack> tracks = [MainVideo, MainAudio];
+    private ClipIndex? index;
     public IReadOnlyList<TimelineClip> Clips => clips;
     public IReadOnlyList<TimelineTrack> Tracks => tracks;
-    public long DurationMs => clips.Select(clip => clip.EndMs).DefaultIfEmpty().Max();
+    public long DurationMs => Index.Duration;
     public TimelineClip? At(MediaKind kind, long timeMs)
     {
         for (var index = tracks.Count - 1; index >= 0; index--)
@@ -52,22 +53,59 @@ public sealed class TimelineDocument
         return null;
     }
 
-    public TimelineClip? At(Guid track, long timeMs) => clips.Find(clip =>
-        TrackFor(clip) == track && timeMs >= clip.StartMs && timeMs < clip.EndMs);
+    public TimelineClip? At(Guid track, long timeMs)
+    {
+        if (!Index.ByTrack.TryGetValue(track, out var lane)) return null;
+        var position = UpperBound(lane, timeMs) - 1;
+        return position >= 0 && timeMs < lane[position].EndMs ? lane[position] : null;
+    }
+
+    public TimelineClip? FindClip(Guid id) => Index.ById.GetValueOrDefault(id);
+    public bool HasClips(Guid track) => Index.ByTrack.ContainsKey(track);
+
+    // Sorted, allocation-free view for rendering a single non-overlapping lane.
+    public ReadOnlySpan<TimelineClip> TrackRange(Guid track, long startMs, long endMs)
+    {
+        if (endMs <= startMs || !Index.ByTrack.TryGetValue(track, out var lane)) return ReadOnlySpan<TimelineClip>.Empty;
+        var low = 0;
+        var high = lane.Length;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (lane[middle].EndMs <= startMs) low = middle + 1; else high = middle;
+        }
+        var first = low;
+        high = lane.Length;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (lane[middle].StartMs < endMs) low = middle + 1; else high = middle;
+        }
+        return lane.AsSpan(first, low - first);
+    }
+
+    private static int UpperBound(TimelineClip[] lane, long time)
+    {
+        var low = 0;
+        var high = lane.Length;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (lane[middle].StartMs <= time) low = middle + 1; else high = middle;
+        }
+        return low;
+    }
 
     public Guid TrackFor(TimelineClip clip) => clip.TrackId == Guid.Empty ? DefaultTrack(clip.Asset.Kind).Id : clip.TrackId;
 
     public long? ClipBoundary(long positionMs, bool forward, Guid? track = null)
     {
-        long? result = null;
-        foreach (var clip in clips)
-        {
-            if (track is not null && TrackFor(clip) != track) continue;
-            var start = clip.StartMs;
-            if (forward ? start > positionMs && (result is null || start < result)
-                        : start < positionMs && (result is null || start > result)) result = start;
-        }
-        return result;
+        var starts = track is Guid id ? Index.ByTrack.GetValueOrDefault(id) : Index.ByStart;
+        if (starts is null) return null;
+        var at = UpperBound(starts, positionMs);
+        if (forward) return at < starts.Length ? starts[at].StartMs : null;
+        while (at > 0 && starts[at - 1].StartMs >= positionMs) at--;
+        return at > 0 ? starts[at - 1].StartMs : null;
     }
 
     internal TimelineDocument Copy()
@@ -121,6 +159,7 @@ public sealed class TimelineDocument
         if (!IsValid(clip) || !Accepts(clip)) throw new InvalidDataException("Choose a compatible track and valid clip range.");
         if (Overlaps(clip)) throw new InvalidOperationException("The clip overlaps another clip on this track.");
         clips.Add(clip);
+        index = null;
         return clip;
     }
 
@@ -131,6 +170,7 @@ public sealed class TimelineDocument
         var moved = clips[index] with { StartMs = timeMs, TrackId = track ?? clips[index].TrackId };
         if (!IsValid(moved) || !Accepts(moved) || Overlaps(moved)) return false;
         clips[index] = moved;
+        this.index = null;
         return true;
     }
 
@@ -139,6 +179,7 @@ public sealed class TimelineDocument
         var index = clips.FindIndex(clip => clip.Id == id && clip.Asset.Kind == MediaKind.Video);
         if (index < 0 || !appearance.IsValid) return false;
         clips[index] = clips[index] with { Appearance = appearance == ClipAppearance.Default ? null : appearance };
+        this.index = null;
         return true;
     }
 
@@ -150,6 +191,7 @@ public sealed class TimelineDocument
         var right = left with { Id = Guid.NewGuid(), StartMs = timeMs, InMs = left.SourceTime(timeMs), LengthMs = left.EndMs - timeMs };
         clips[index] = left with { LengthMs = timeMs - left.StartMs };
         clips.Add(right);
+        this.index = null;
         return right;
     }
 
@@ -159,6 +201,7 @@ public sealed class TimelineDocument
         if (index < 0) return false;
         var clip = clips[index];
         clips[index] = clip with { StartMs = timeMs, InMs = clip.SourceTime(timeMs), LengthMs = clip.EndMs - timeMs };
+        this.index = null;
         return true;
     }
 
@@ -167,10 +210,27 @@ public sealed class TimelineDocument
         var index = InteriorClip(id, timeMs);
         if (index < 0) return false;
         clips[index] = clips[index] with { LengthMs = timeMs - clips[index].StartMs };
+        this.index = null;
         return true;
     }
 
-    public bool Remove(Guid id) => clips.RemoveAll(clip => clip.Id == id) != 0;
+    public bool Remove(Guid id)
+    {
+        var removed = clips.RemoveAll(clip => clip.Id == id) != 0;
+        if (removed) index = null;
+        return removed;
+    }
+
+    private ClipIndex Index => index ??= BuildIndex();
+    private ClipIndex BuildIndex()
+    {
+        var byTrack = clips.GroupBy(TrackFor).ToDictionary(group => group.Key,
+            group => group.OrderBy(clip => clip.StartMs).ToArray());
+        return new ClipIndex(clips.Select(clip => clip.EndMs).DefaultIfEmpty().Max(),
+            clips.ToDictionary(clip => clip.Id), byTrack, clips.OrderBy(clip => clip.StartMs).ToArray());
+    }
+    private sealed record ClipIndex(long Duration, Dictionary<Guid, TimelineClip> ById,
+        Dictionary<Guid, TimelineClip[]> ByTrack, TimelineClip[] ByStart);
 
     public static TimelineDocument Load(string file)
     {

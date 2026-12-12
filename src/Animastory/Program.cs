@@ -37,7 +37,8 @@ internal sealed class DesktopApp : EditorApp
                 Width = 1240,
                 Height = 800,
                 MinWidth = 810,
-                MinHeight = 535
+                MinHeight = 535,
+                ShowActivated = Environment.GetEnvironmentVariable("ANIMASTORY_TEST_ROOT") is null
             };
             window.Content = OperatingSystem.IsWindows() ? DesktopFrame.Build(window, view) : view;
             var safeToClose = false;

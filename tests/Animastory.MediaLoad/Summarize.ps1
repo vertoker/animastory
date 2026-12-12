@@ -6,7 +6,16 @@ $run = $null
 $previous = $null
 $lineNumber = 0
 
-foreach ($line in [System.IO.File]::ReadLines((Resolve-Path -LiteralPath $Path).Path)) {
+$stream = [System.IO.FileStream]::new((Resolve-Path -LiteralPath $Path).Path, [System.IO.FileMode]::Open,
+    [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+try {
+    $reader = [System.IO.StreamReader]::new($stream)
+    try { $contents = $reader.ReadToEnd() } finally { $reader.Dispose() }
+} finally { $stream.Dispose() }
+$lines = $contents -split "`n"
+# A live writer can still be writing the final line. Keep malformed complete lines as errors.
+if (!$contents.EndsWith("`n")) { $lines = @($lines | Select-Object -SkipLast 1) }
+foreach ($line in $lines) {
     $lineNumber++
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     try { $sample = $line | ConvertFrom-Json }
@@ -24,8 +33,7 @@ foreach ($line in [System.IO.File]::ReadLines((Resolve-Path -LiteralPath $Path).
     if ($null -ne $previous) {
         $wallSeconds = ($utc - $previous.utc).TotalSeconds
         $positionDelta = [double]$sample.positionMs - $previous.position
-        $jump = $positionDelta -lt -100 -or
-            [Math]::Abs($positionDelta - 1000 * [double]$sample.elapsedSeconds) -gt 1500
+        $jump = $positionDelta -lt -100
         if ($sample.runId -and $previous.runId) {
             $split = $sample.runId -ne $previous.runId -or $jump
         } else {
@@ -77,7 +85,7 @@ foreach ($line in [System.IO.File]::ReadLines((Resolve-Path -LiteralPath $Path).
 }
 
 [ordered]@{
-    grouping = 'Uses runId and position jumps when available; older samples use timestamp gaps and may not distinguish short pauses.'
+    grouping = 'Uses runId or backwards seeks; older samples use timestamp gaps and may not distinguish short pauses or forward seeks.'
     frameStallNote = 'Frame gap count excludes first/trailing gaps; worst includes both. A trailing gap can still be in progress.'
     audioNote = 'Advancing players are distinct transports observed advancing per interval; counts can include clip transitions.'
     runs = @($runs.ToArray())

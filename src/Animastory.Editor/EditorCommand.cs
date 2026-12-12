@@ -5,5 +5,13 @@ public sealed record EditorCommand(string Action, string? Project = null, string
 
 public sealed record EditorReply(object? Data, string? Error = null)
 {
-    public const string PipeName = "animastory-editor-v1";
+    public static string PipeName
+    {
+        get
+        {
+            var suffix = Environment.GetEnvironmentVariable("ANIMASTORY_PIPE_SUFFIX");
+            return suffix is { Length: > 0 and <= 32 } && suffix.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+                ? "animastory-editor-v1-" + suffix : "animastory-editor-v1";
+        }
+    }
 }

@@ -2,7 +2,15 @@ namespace Animastory;
 
 internal static class AppData
 {
-    public static string Root { get; } = Resolve(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    public static string Root { get; } = ResolveRoot();
+
+    private static string ResolveRoot()
+    {
+        var isolated = Environment.GetEnvironmentVariable("ANIMASTORY_TEST_ROOT");
+        return !string.IsNullOrWhiteSpace(isolated) && Path.IsPathFullyQualified(isolated)
+            ? Path.GetFullPath(isolated)
+            : Resolve(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    }
 
     internal static string Resolve(string localData)
     {
