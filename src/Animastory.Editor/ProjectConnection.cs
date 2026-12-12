@@ -57,7 +57,13 @@ public sealed class ProjectConnection : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(uri, "api/session/" + id));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var response = await Http.SendAsync(request, cancellationToken);
+        HttpResponseMessage response;
+        try { response = await Http.SendAsync(request, cancellationToken); }
+        catch (Exception error) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Project opening was canceled.", error, cancellationToken);
+        }
+        using var ownedResponse = response;
         if (response.StatusCode == HttpStatusCode.Unauthorized)
             throw new InvalidOperationException("The server rejected the access token.");
         response.EnsureSuccessStatusCode();
