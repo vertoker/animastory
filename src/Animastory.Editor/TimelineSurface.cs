@@ -55,6 +55,7 @@ internal sealed class TimelineSurface : Control
 
     public override void Render(DrawingContext context)
     {
+        if (!double.IsFinite(PixelsPerMs) || PixelsPerMs <= 0) return;
         var left = Math.Max(0, ViewStart);
         var right = Math.Min(Bounds.Width, left + (ViewWidth > 0 ? ViewWidth : Bounds.Width));
         if (right <= left) return;
@@ -150,11 +151,13 @@ internal sealed class TimelineSurface : Control
 
     private void DrawRuler(DrawingContext context, double left, double right)
     {
+        if (!double.IsFinite(PixelsPerMs) || PixelsPerMs <= 0) return;
         var bottom = RulerTop + RulerHeight;
         context.FillRectangle(EditorTheme.Lane, new Rect(left, RulerTop, right - left, RulerHeight));
         context.DrawLine(GridLine, new Point(left, bottom), new Point(right, bottom));
         var step = RulerSteps.FirstOrDefault(value => value * PixelsPerMs >= 55, RulerSteps[^1]);
-        for (var time = (long)(left / PixelsPerMs / step) * step; time * PixelsPerMs < right; time += step)
+        var maxTicks = (int)Math.Min(int.MaxValue, Math.Ceiling((right - left) / 55) + 2);
+        for (var time = (long)(left / PixelsPerMs / step) * step; time * PixelsPerMs < right && maxTicks-- > 0; time += step)
         {
             var x = time * PixelsPerMs;
             context.DrawLine(GridLine, new Point(x, RulerTop + 21), new Point(x, bottom));

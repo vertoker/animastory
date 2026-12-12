@@ -1024,10 +1024,13 @@ internal sealed class TimelineEditor : IDisposable
 
     private void ResizeTimeline()
     {
-        surface.PixelsPerMs = Math.Min(zoom, 400000 / Math.Max(1L, document.DurationMs));
+        surface.PixelsPerMs = TimelineScale(zoom, document.DurationMs);
         surface.Width = Math.Max(scroll.Viewport.Width, document.DurationMs * surface.PixelsPerMs + 24);
         UpdateViewport();
     }
+
+    internal static double TimelineScale(double zoom, long durationMs) =>
+        Math.Min(zoom, 400000d / Math.Max(1L, durationMs));
 
     private void UpdateViewport()
     {

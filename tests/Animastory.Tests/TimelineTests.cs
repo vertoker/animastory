@@ -4,6 +4,30 @@ namespace Animastory.Tests;
 
 public sealed class TimelineTests
 {
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(1L)]
+    [InlineData(399999L)]
+    [InlineData(400000L)]
+    [InlineData(400001L)]
+    [InlineData(500000L)]
+    [InlineData(3600000L)]
+    [InlineData(604800000L)]
+    [InlineData(604800000000L)]
+    [InlineData(long.MaxValue)]
+    public void TimelineScaleStaysPositiveForLongProjects(long duration)
+    {
+        var scale = TimelineEditor.TimelineScale(.08, duration);
+        Assert.True(double.IsFinite(scale) && scale > 0);
+        Assert.True(duration * scale <= 400000.000001);
+    }
+
+    [Fact]
+    public void OneHourTimelineUsesFractionalScale()
+    {
+        Assert.Equal(400000d / 3600000, TimelineEditor.TimelineScale(.64, 3600000));
+    }
+
     [Fact]
     public void ClipAppearanceSurvivesSplitAndReopen()
     {
