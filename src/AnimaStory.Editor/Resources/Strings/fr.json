@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Utilisez Ctrl, Alt ou la touche système avec une autre touche.",
   "That shortcut is already assigned.": "Ce raccourci est déjà attribué.",
   "Shortcut saved.": "Raccourci enregistré.",
+  "Could not save shortcut settings.": "Impossible d'enregistrer les paramètres de raccourci.",
   "The default shortcut is already assigned.": "Le raccourci par défaut est déjà attribué.",
   "Shortcut restored.": "Raccourci rétabli.",
   "Restore default shortcuts": "Rétablir les raccourcis par défaut",

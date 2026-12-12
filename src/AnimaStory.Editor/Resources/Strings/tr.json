@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Ctrl, Alt veya sistem tuşunu başka bir tuşla birlikte kullanın.",
   "That shortcut is already assigned.": "Bu kısayol zaten atanmış.",
   "Shortcut saved.": "Kısayol kaydedildi.",
+  "Could not save shortcut settings.": "Kısayol ayarları kaydedilemedi.",
   "The default shortcut is already assigned.": "Varsayılan kısayol zaten atanmış.",
   "Shortcut restored.": "Kısayol geri yüklendi.",
   "Restore default shortcuts": "Varsayılan kısayolları geri yükle",

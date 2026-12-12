@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Verwenden Sie Ctrl, Alt oder die Systemtaste mit einer weiteren Taste.",
   "That shortcut is already assigned.": "Dieses Tastenkürzel ist bereits zugewiesen.",
   "Shortcut saved.": "Tastenkürzel gespeichert.",
+  "Could not save shortcut settings.": "Tastenkürzel-Einstellungen konnten nicht gespeichert werden.",
   "The default shortcut is already assigned.": "Das Standardtastenkürzel ist bereits zugewiesen.",
   "Shortcut restored.": "Tastenkürzel wiederhergestellt.",
   "Restore default shortcuts": "Standardtastenkürzel wiederherstellen",

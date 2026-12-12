@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "请将 Ctrl、Alt 或系统键与其他按键组合使用。",
   "That shortcut is already assigned.": "该快捷键已被占用。",
   "Shortcut saved.": "快捷键已保存。",
+  "Could not save shortcut settings.": "无法保存快捷键设置。",
   "The default shortcut is already assigned.": "默认快捷键已被占用。",
   "Shortcut restored.": "快捷键已恢复。",
   "Restore default shortcuts": "恢复默认快捷键",

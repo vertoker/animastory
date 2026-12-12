@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Ctrl, Alt 또는 시스템 키를 다른 키와 함께 사용하세요.",
   "That shortcut is already assigned.": "해당 단축키는 이미 지정되어 있습니다.",
   "Shortcut saved.": "단축키가 저장되었습니다.",
+  "Could not save shortcut settings.": "단축키 설정을 저장하지 못했습니다.",
   "The default shortcut is already assigned.": "기본 단축키가 이미 지정되어 있습니다.",
   "Shortcut restored.": "단축키가 복원되었습니다.",
   "Restore default shortcuts": "기본 단축키 복원",

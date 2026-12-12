@@ -60,7 +60,11 @@ public sealed partial class EditorView : UserControl
     private DateTimeOffset previousScriptAction;
 
     public EditorView(IMediaBackend mediaBackend, bool compact = false)
+        : this(mediaBackend, AppSettings.Load(), compact) { }
+
+    internal EditorView(IMediaBackend mediaBackend, AppSettings settings, bool compact = false)
     {
+        this.settings = settings;
         this.compact = compact;
         if (compact) address.Text = "https://animastory.vertoker.net";
         timeline = new TimelineEditor(mediaBackend, compact);

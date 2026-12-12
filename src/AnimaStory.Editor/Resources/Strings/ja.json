@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Ctrl、Alt、またはシステムキーを別のキーと組み合わせてください。",
   "That shortcut is already assigned.": "そのショートカットはすでに割り当てられています。",
   "Shortcut saved.": "ショートカットを保存しました。",
+  "Could not save shortcut settings.": "ショートカットの設定を保存できませんでした。",
   "The default shortcut is already assigned.": "既定のショートカットはすでに割り当てられています。",
   "Shortcut restored.": "ショートカットを復元しました。",
   "Restore default shortcuts": "既定のショートカットを復元",

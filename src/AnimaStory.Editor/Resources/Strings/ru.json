@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Используйте Ctrl, Alt или системную клавишу вместе с другой клавишей.",
   "That shortcut is already assigned.": "Это сочетание уже назначено.",
   "Shortcut saved.": "Сочетание сохранено.",
+  "Could not save shortcut settings.": "Не удалось сохранить настройки сочетаний клавиш.",
   "The default shortcut is already assigned.": "Сочетание по умолчанию уже назначено.",
   "Shortcut restored.": "Сочетание восстановлено.",
   "Restore default shortcuts": "Восстановить сочетания по умолчанию",

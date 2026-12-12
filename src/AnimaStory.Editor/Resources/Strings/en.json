@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Use Ctrl, Alt, or the system key with another key.",
   "That shortcut is already assigned.": "That shortcut is already assigned.",
   "Shortcut saved.": "Shortcut saved.",
+  "Could not save shortcut settings.": "Could not save shortcut settings.",
   "The default shortcut is already assigned.": "The default shortcut is already assigned.",
   "Shortcut restored.": "Shortcut restored.",
   "Restore default shortcuts": "Restore default shortcuts",

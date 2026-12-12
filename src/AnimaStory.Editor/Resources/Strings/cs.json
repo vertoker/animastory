@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Použijte Ctrl, Alt nebo systémovou klávesu spolu s další klávesou.",
   "That shortcut is already assigned.": "Tato zkratka je již přiřazena.",
   "Shortcut saved.": "Zkratka byla uložena.",
+  "Could not save shortcut settings.": "Nepodařilo se uložit nastavení klávesových zkratek.",
   "The default shortcut is already assigned.": "Výchozí zkratka je již přiřazena.",
   "Shortcut restored.": "Zkratka byla obnovena.",
   "Restore default shortcuts": "Obnovit výchozí zkratky",

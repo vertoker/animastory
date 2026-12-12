@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Usa Ctrl, Alt o il tasto di sistema con un altro tasto.",
   "That shortcut is already assigned.": "Questa scorciatoia è già assegnata.",
   "Shortcut saved.": "Scorciatoia salvata.",
+  "Could not save shortcut settings.": "Impossibile salvare le impostazioni delle scorciatoie.",
   "The default shortcut is already assigned.": "La scorciatoia predefinita è già assegnata.",
   "Shortcut restored.": "Scorciatoia ripristinata.",
   "Restore default shortcuts": "Ripristina scorciatoie predefinite",

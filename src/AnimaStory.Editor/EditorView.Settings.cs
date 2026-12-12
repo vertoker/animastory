@@ -11,10 +11,12 @@ using Avalonia.Media;
 namespace AnimaStory;
 
 internal enum AppCommand { Bold, Italic, ZoomIn, ZoomOut, ResetZoom, ToggleReading }
+internal enum ShortcutChange { Saved, Conflict, SaveFailed }
 
 internal sealed class AppSettings
 {
-    private static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "settings.json");
+    private static readonly string DefaultFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnimaStory", "settings.json");
+    private string filePath = DefaultFilePath;
     public int ScriptZoom { get; set; } = 100;
     public bool WordWrap { get; set; } = true;
     public string DefaultScriptMode { get; set; } = "Live Preview";
@@ -26,13 +28,15 @@ internal sealed class AppSettings
         [AppCommand.ZoomIn] = "Ctrl+OemPlus", [AppCommand.ZoomOut] = "Ctrl+OemMinus",
         [AppCommand.ResetZoom] = "Ctrl+D0", [AppCommand.ToggleReading] = "Ctrl+E"
     };
-    public static AppSettings Load()
+    public static AppSettings Load(string? path = null)
     {
+        path ??= DefaultFilePath;
         try
         {
-            var value = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath));
+            var value = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
             if (value is not null)
             {
+                value.filePath = path;
                 value.ScriptZoom = Math.Clamp(value.ScriptZoom, 60, 180);
                 value.Shortcuts ??= [];
                 if (!KeyboardProfiles.Names.Contains(value.KeyboardLayout)) value.KeyboardLayout = KeyboardProfiles.Auto;
@@ -41,27 +45,63 @@ internal sealed class AppSettings
             }
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { }
-        return new AppSettings();
+        return new AppSettings { filePath = path };
     }
-    public void Save()
+    public bool Save()
     {
+        var temporary = $"{filePath}.{Guid.NewGuid():N}.tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            var temporary = FilePath + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
             File.WriteAllText(temporary, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temporary, FilePath, overwrite: true);
+            File.Move(temporary, filePath, overwrite: true);
+            return true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(temporary); }
+            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException) { }
+            return false;
+        }
     }
+
+    // A null override restores the defaults. An empty override leaves the command unassigned.
+    public ShortcutChange ChangeShortcut(AppCommand command, string? value)
+    {
+        bool IsTaken(string gesture) => gesture.Length > 0 && Defaults.Keys.Any(other => other != command &&
+            (Shortcut(other) == gesture || ShortcutAlias(other) == gesture));
+        if (IsTaken(value ?? Defaults[command]) ||
+            value is null && DefaultShortcutAlias(command) is { } alias && IsTaken(alias))
+            return ShortcutChange.Conflict;
+
+        var key = command.ToString();
+        var hadOverride = Shortcuts.TryGetValue(key, out var previous);
+        if (value is null) Shortcuts.Remove(key);
+        else Shortcuts[key] = value;
+        if (Save()) return ShortcutChange.Saved;
+
+        if (hadOverride) Shortcuts[key] = previous!;
+        else Shortcuts.Remove(key);
+        return ShortcutChange.SaveFailed;
+    }
+
+    public bool ResetShortcuts()
+    {
+        var previous = Shortcuts;
+        Shortcuts = [];
+        if (Save()) return true;
+        Shortcuts = previous;
+        return false;
+    }
+
     public string Shortcut(AppCommand command) => Shortcuts.GetValueOrDefault(command.ToString(), Defaults[command]);
-    public string? ShortcutAlias(AppCommand command) => Shortcuts.ContainsKey(command.ToString()) ? null : command switch
+    public string? ShortcutAlias(AppCommand command) => Shortcuts.ContainsKey(command.ToString()) ? null : DefaultShortcutAlias(command);
+    private static string? DefaultShortcutAlias(AppCommand command) => command switch
     {
         AppCommand.ZoomIn => "Ctrl+Add",
         AppCommand.ZoomOut => "Ctrl+Subtract",
         _ => null
     };
-    public static string DefaultShortcut(AppCommand command) => Defaults[command];
     public bool ShortcutMatches(AppCommand command, KeyEventArgs args)
     {
         var actual = Gesture(args);
@@ -79,7 +119,7 @@ internal sealed class AppSettings
 
 public sealed partial class EditorView
 {
-    private readonly AppSettings settings = AppSettings.Load();
+    private readonly AppSettings settings;
     private Control? settingsScreen;
     private event Action? KeyboardLayoutChanged;
 

@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Használjon Ctrl-t, Altot vagy a rendszerbillentyűt egy másik billentyűvel.",
   "That shortcut is already assigned.": "Ez a gyorsbillentyű már hozzá van rendelve.",
   "Shortcut saved.": "Gyorsbillentyű mentve.",
+  "Could not save shortcut settings.": "A billentyűparancs-beállítások mentése nem sikerült.",
   "The default shortcut is already assigned.": "Az alapértelmezett gyorsbillentyű már hozzá van rendelve.",
   "Shortcut restored.": "Gyorsbillentyű visszaállítva.",
   "Restore default shortcuts": "Alapértelmezett gyorsbillentyűk visszaállítása",

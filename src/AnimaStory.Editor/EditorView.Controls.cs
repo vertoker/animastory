@@ -31,6 +31,17 @@ public sealed partial class EditorView
         notice.IsVisible = false;
         notice.TextWrapping = TextWrapping.Wrap;
         void Status(string text) { notice.Text = L(text); notice.IsVisible = true; }
+        bool SaveShortcut(AppCommand command, string? value, string success)
+        {
+            var change = settings.ChangeShortcut(command, value);
+            Status(change switch
+            {
+                ShortcutChange.Conflict => value is null ? "The default shortcut is already assigned." : "That shortcut is already assigned.",
+                ShortcutChange.SaveFailed => "Could not save shortcut settings.",
+                _ => success
+            });
+            return change == ShortcutChange.Saved;
+        }
         var filterLabel = EditorTheme.Label("", 13);
         filterLabel.TextWrapping = TextWrapping.Wrap;
         var clear = EditorTheme.Button(L("Clear filter"), quiet: true);
@@ -131,21 +142,18 @@ public sealed partial class EditorView
                         if (!capturing) return;
                         e.Handled = true;
                         if (e.Key == Avalonia.Input.Key.Escape) { capturing = false; binding.Content = Display(); return; }
-                        if (e.Key == Avalonia.Input.Key.Back) { settings.Shortcuts[command.ToString()] = ""; settings.Save(); capturing = false; Status("Shortcut cleared."); Refresh(); return; }
+                        if (e.Key == Avalonia.Input.Key.Back)
+                        {
+                            if (SaveShortcut(command, "", "Shortcut cleared.")) { capturing = false; Refresh(); }
+                            return;
+                        }
                         if (e.Key is Avalonia.Input.Key.LeftCtrl or Avalonia.Input.Key.RightCtrl or Avalonia.Input.Key.LeftShift or Avalonia.Input.Key.RightShift or Avalonia.Input.Key.LeftAlt or Avalonia.Input.Key.RightAlt or Avalonia.Input.Key.LWin or Avalonia.Input.Key.RWin) return;
                         if ((e.KeyModifiers & (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Alt | Avalonia.Input.KeyModifiers.Meta)) == 0) { Status("Use Ctrl, Alt, or the system key with another key."); return; }
-                        var gesture = AppSettings.Gesture(e);
-                        if (commands.Any(other => other != command && (settings.Shortcut(other) == gesture || settings.ShortcutAlias(other) == gesture))) { Status("That shortcut is already assigned."); return; }
-                        settings.Shortcuts[command.ToString()] = gesture; settings.Save(); capturing = false; Status("Shortcut saved."); Refresh();
+                        if (SaveShortcut(command, AppSettings.Gesture(e), "Shortcut saved.")) { capturing = false; Refresh(); }
                     };
                     binding.LostFocus += (_, _) => { capturing = false; binding.Content = Display(); };
                     var resetOne = EditorTheme.Button(L("Reset"));
-                    resetOne.Click += (_, _) =>
-                    {
-                        var gesture = AppSettings.DefaultShortcut(command);
-                        if (commands.Any(other => other != command && (settings.Shortcut(other) == gesture || settings.ShortcutAlias(other) == gesture))) { Status("The default shortcut is already assigned."); return; }
-                        settings.Shortcuts.Remove(command.ToString()); settings.Save(); Status("Shortcut restored."); Refresh();
-                    };
+                    resetOne.Click += (_, _) => { if (SaveShortcut(command, null, "Shortcut restored.")) Refresh(); };
                     var label = EditorTheme.Label(L(Name(command)), 14); label.TextWrapping = TextWrapping.Wrap;
                     var fields = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { binding, resetOne } };
                     var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10,
@@ -301,8 +309,11 @@ public sealed partial class EditorView
         var reset = EditorTheme.Button(L("Reset device"));
         reset.Click += (_, _) =>
         {
-            settings.Shortcuts.Clear();
-            settings.Save();
+            if (!settings.ResetShortcuts())
+            {
+                Status("Could not save shortcut settings.");
+                return;
+            }
             ClearSelection();
             search.Clear();
             Status("Default shortcuts restored.");

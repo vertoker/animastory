@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "Використовуйте Ctrl, Alt або системну клавішу разом з іншою клавішею.",
   "That shortcut is already assigned.": "Це сполучення клавіш уже призначено.",
   "Shortcut saved.": "Сполучення клавіш збережено.",
+  "Could not save shortcut settings.": "Не вдалося зберегти налаштування сполучень клавіш.",
   "The default shortcut is already assigned.": "Стандартне сполучення клавіш уже призначено.",
   "Shortcut restored.": "Сполучення клавіш відновлено.",
   "Restore default shortcuts": "Відновити стандартні сполучення клавіш",

@@ -114,6 +114,7 @@
   "Use Ctrl, Alt, or the system key with another key.": "ใช้ Ctrl, Alt หรือคีย์ระบบร่วมกับคีย์อื่น",
   "That shortcut is already assigned.": "ทางลัดนี้ถูกกำหนดไว้แล้ว",
   "Shortcut saved.": "บันทึกทางลัดแล้ว",
+  "Could not save shortcut settings.": "ไม่สามารถบันทึกการตั้งค่าทางลัดได้",
   "The default shortcut is already assigned.": "ทางลัดเริ่มต้นถูกกำหนดไว้แล้ว",
   "Shortcut restored.": "คืนค่าทางลัดแล้ว",
   "Restore default shortcuts": "คืนค่าทางลัดเริ่มต้น",
