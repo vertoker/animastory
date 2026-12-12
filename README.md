@@ -1,5 +1,7 @@
 # Animastory
 
+The opt-in desktop timeline regression runs with `dotnet run --project tests/Animastory.TimelineLoad`. It opens an unfocused test window, creates a temporary local project with 500 clips and performs two passes of 300 seeks. It uses a fake media backend, reports UI dispatch latency and memory, and enforces a 60-second timeout and a 1 GiB memory limit. A graphical desktop and the .NET 10 SDK are required.
+
 See the [iteration checklist](docs/iteration-checklist.md) for recent editor changes and their verification.
 
 An open-source, script-first editor for storyboards and animatics. Edit Markdown in Source, Live Preview or Reading mode, link clips to script text, and build a local video and audio timeline.
