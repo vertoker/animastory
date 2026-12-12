@@ -25,6 +25,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         private readonly Lazy<LibVLC> engine;
         private readonly VlcVideoSurface? view;
         private MediaPlayer? player;
+        private string? sourcePath;
         private long position;
         private long stillRequestedAt;
         private bool wantsPlayback;
@@ -48,6 +49,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
             Clear();
             try
             {
+                sourcePath = path;
                 position = positionMs;
                 wantsPlayback = playing;
                 var current = new MediaPlayer(engine.Value);
@@ -86,6 +88,11 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         {
             position = positionMs;
             if (!ready || player is not { } current) return;
+            if (current.State is VLCState.Ended or VLCState.Stopped && sourcePath is { } path)
+            {
+                Open(path, positionMs, wantsPlayback);
+                return;
+            }
             current.Time = positionMs;
             if (!wantsPlayback && view is not null) RequestStill(current);
         }
@@ -121,6 +128,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         public void Clear()
         {
+            sourcePath = null;
             ready = false;
             waitingForStill = false;
             if (player is not { } current) return;
