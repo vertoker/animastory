@@ -52,6 +52,25 @@ public sealed class WorkspaceStressTests
             WorkspaceTimeline.TransferBatchAsync(assets, _ => Task.CompletedTask, cancelled.Token));
     }
 
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(429)]
+    [InlineData(503)]
+    public async Task SharedServerErrorsStopBatch(int status)
+    {
+        var assets = Enumerable.Range(0, 3)
+            .Select(index => new MediaAsset(index.ToString(), index.ToString(), MediaKind.Video, 1000, false));
+        var attempts = 0;
+        var result = await WorkspaceTimeline.TransferBatchAsync(assets, _ =>
+        {
+            attempts++;
+            throw new HttpRequestException("server", null, (System.Net.HttpStatusCode)status);
+        }, CancellationToken.None);
+        Assert.Equal(1, attempts);
+        Assert.Equal(1, result.Count);
+    }
+
     [Fact]
     public async Task HundredsOfEditsAndMediaSurviveReopening()
     {

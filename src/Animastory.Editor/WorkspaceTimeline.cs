@@ -297,7 +297,8 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                 count++;
                 first ??= asset.Name + ": " + error.Message;
                 if (error is OperationCanceledException ||
-                    error is HttpRequestException http && (http.StatusCode is null || (int)http.StatusCode >= 500))
+                    error is HttpRequestException http && (http.StatusCode is null ||
+                        (int)http.StatusCode is 401 or 403 or 429 or >= 500))
                     break;
             }
         }
