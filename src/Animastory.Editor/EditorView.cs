@@ -22,6 +22,12 @@ public sealed partial class EditorView : UserControl
     private readonly TextBox token = new() { Text = Environment.GetEnvironmentVariable("ANIMASTORY_TOKEN"), PasswordChar = '●', PlaceholderText = "Access token", MinWidth = 140 };
     private readonly Button connect = EditorStrings.Button("Link server", primary: true);
     private readonly TextBlock status = EditorTheme.Label("");
+    private readonly TextBlock serverError = new()
+    {
+        IsVisible = false,
+        TextWrapping = TextWrapping.Wrap,
+        Foreground = EditorTheme.DangerText
+    };
     private readonly Button disconnect = EditorStrings.Button("Disconnect server");
     private readonly TextBox displayName = new() { MaxLength = 60 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
@@ -108,7 +114,8 @@ public sealed partial class EditorView : UserControl
         {
             Margin = new Thickness(0, 13, 0, 3),
             Spacing = 8,
-            Children = { EditorStrings.Label("Server address"), address, EditorStrings.Label("Access token"), token, connect, disconnect }
+            Children = { EditorStrings.Label("Server address"), address, EditorStrings.Label("Project ID"), projectId,
+                EditorStrings.Label("Access token"), token, connect, disconnect, serverError }
         };
         accountPanel = EditorTheme.DialogTabs(("Profile", EditorTheme.DialogScroll(profile)), ("Server", EditorTheme.DialogScroll(server)));
         disconnect.IsVisible = false;
@@ -245,11 +252,30 @@ public sealed partial class EditorView : UserControl
             var configured = Environment.GetEnvironmentVariable("ANIMASTORY_PROJECT");
             try
             {
-                if (!string.IsNullOrWhiteSpace(configured)) await OpenFromProjectsAsync(configured);
+                if (!string.IsNullOrWhiteSpace(configured))
+                {
+#if DEBUG
+                    if (compact && Environment.GetEnvironmentVariable("ANIMASTORY_TEST_LINK") == "1")
+                        await OpenWorkspaceAsync(linkServer: true, requestedId: configured);
+                    else
+#endif
+                        await OpenFromProjectsAsync(configured);
+                }
                 else projects.Refresh();
             }
             catch (OperationCanceledException) { projects.Refresh(); }
             catch (Exception error) { projects.Refresh(error.Message); }
+#if DEBUG
+            finally
+            {
+                if (compact)
+                {
+                    Environment.SetEnvironmentVariable("ANIMASTORY_PROJECT", null);
+                    Environment.SetEnvironmentVariable("ANIMASTORY_TOKEN", null);
+                    Environment.SetEnvironmentVariable("ANIMASTORY_TEST_LINK", null);
+                }
+            }
+#endif
         };
         RefreshPreview();
     }
@@ -432,9 +458,15 @@ public sealed partial class EditorView : UserControl
         WorkspaceFolderLink? location = null, string? requestedId = null, CancellationToken cancellation = default)
     {
         if (IsOpeningProject || lifetime.IsCancellationRequested) return false;
+        if (linkServer) { serverError.Text = ""; serverError.IsVisible = false; }
         var id = requestedId ?? projectId.Text?.Trim() ?? "";
         try { ProjectConnection.ValidateProjectId(id); }
-        catch (ArgumentException error) { status.Text = error.Message; return false; }
+        catch (ArgumentException error)
+        {
+            status.Text = error.Message;
+            if (linkServer) { serverError.Text = error.Message; serverError.IsVisible = true; }
+            return false;
+        }
         if (!linkServer && restore is null && connection is { Shared.Sync: null } && currentId == id) return true;
 
         var previousId = currentId;
@@ -529,10 +561,12 @@ public sealed partial class EditorView : UserControl
             if (exception is OperationCanceledException && operation.IsCancellationRequested)
                 throw;
             status.Text = exception.Message;
+            if (linkServer) { serverError.Text = exception.Message; serverError.IsVisible = true; }
             return false;
         }
         finally
         {
+            if (currentId is not null) projectId.Text = currentId;
             switching = false;
             openingProject = null;
             openingProjectFinished = null;

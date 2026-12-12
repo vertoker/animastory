@@ -6,6 +6,9 @@ using AndroidSettings = Android.Provider.Settings;
 using Avalonia;
 using Avalonia.Android;
 using Avalonia.Controls.ApplicationLifetimes;
+#if DEBUG
+using System.Text.Json;
+#endif
 
 namespace Animastory.Mobile;
 
@@ -56,6 +59,27 @@ public sealed class AndroidEditorApp : EditorApp
 
     public override void OnFrameworkInitializationCompleted()
     {
+#if DEBUG
+        var testConfigPath = Path.Combine(global::Android.App.Application.Context.FilesDir!.AbsolutePath, "editor-test-config.json");
+        if (File.Exists(testConfigPath))
+        {
+            try
+            {
+                using var config = JsonDocument.Parse(File.ReadAllText(testConfigPath));
+                if (config.RootElement.ValueKind == JsonValueKind.Object &&
+                    config.RootElement.TryGetProperty("project", out var project) && project.ValueKind == JsonValueKind.String &&
+                    config.RootElement.TryGetProperty("token", out var token) && token.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(project.GetString()) && !string.IsNullOrWhiteSpace(token.GetString()))
+                {
+                    Environment.SetEnvironmentVariable("ANIMASTORY_PROJECT", project.GetString());
+                    Environment.SetEnvironmentVariable("ANIMASTORY_TOKEN", token.GetString());
+                    Environment.SetEnvironmentVariable("ANIMASTORY_TEST_LINK", "1");
+                }
+            }
+            catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { }
+            finally { File.Delete(testConfigPath); }
+        }
+#endif
         if (ApplicationLifetime is IActivityApplicationLifetime android)
             android.MainViewFactory = () => View = new EditorView(new AndroidMediaBackend(), compact: true);
         base.OnFrameworkInitializationCompleted();
