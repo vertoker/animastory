@@ -66,6 +66,8 @@ Start the CLI with the `mcp` argument using an MCP client's stdio transport. Use
 
 Call `editor_state` to inspect the open project. Use `editor_open` with a project ID to open a local workspace. Script tools edit Markdown and attach links. Timeline tools add tracks, import a local path, place or move clips, seek and control playback. Mutating tools take the active project ID, so a tool call for one project cannot edit another after a workspace switch.
 
+Use `editor_link_server` with the active project ID to link that local project to the server configured in the desktop editor. The editor uses its own configured address and token. `editor_state` reports `linked`, `synced`, `connectedParticipants`, and `available` for each media asset. Use a separate project ID for integration tests.
+
 ## USB sync test
 
 Install the debug APK on a USB-connected Android device with debugging enabled. Forward the test server to `127.0.0.1:5089` on Windows, set `ANIMASTORY_URL=http://127.0.0.1:5089` and set `ANIMASTORY_TOKEN`. Publish the Windows CLI as above, then run `./tests/usb-sync.ps1` in PowerShell. The test creates a fresh project and checks edits in both directions and a shared clip link. It runs without opening the editor or using device input.
