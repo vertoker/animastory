@@ -24,6 +24,10 @@ public sealed partial class EditorView
         cancellation.ThrowIfCancellationRequested();
         switch (command.Action)
         {
+            case "link_server":
+                if (!await OpenWorkspaceAsync(linkServer: true, requestedId: currentId, cancellation: cancellation))
+                    throw new InvalidOperationException(status.Text ?? "Could not link the project.");
+                break;
             case "state":
                 return await ReadAutomationStateAsync(cancellation);
             case "workspace":
@@ -93,6 +97,10 @@ public sealed partial class EditorView
             project,
             workspace = section.ToString(),
             dirty = HasUnsavedChanges,
+            linked = current.Server is not null,
+            synced = current.Shared.Sync is not null && current.Shared.IsSynced,
+            connectedParticipants = current.Shared.Sync is not null && current.Shared.IsSynced
+                ? current.Session.Participants.Count : 0,
             positionMs = timeline.Position,
             playing = timeline.IsPlaying,
             text.script,
@@ -105,7 +113,8 @@ public sealed partial class EditorView
             }),
             media = current.Timeline?.Assets().Select(asset => new
             {
-                id = asset.FileName, asset.Name, kind = asset.Kind.ToString(), asset.DurationMs
+                id = asset.FileName, asset.Name, kind = asset.Kind.ToString(), asset.DurationMs,
+                available = current.Timeline.HasAsset(asset)
             })
         };
     }

@@ -81,6 +81,10 @@ internal sealed class DesktopMcpTools
     public static Task<JsonElement> State(CancellationToken cancellationToken) =>
         DesktopMcp.SendAsync(new("state"), cancellationToken);
 
+    [McpServerTool(Name = "editor_link_server"), Description("Link the current project to the server configured in the editor.")]
+    public static Task<JsonElement> LinkServer(string project, CancellationToken cancellationToken) =>
+        DesktopMcp.SendAsync(new("link_server", project), cancellationToken);
+
     [McpServerTool(Name = "editor_workspace"), Description("Show Media, Script, or Video in the desktop editor.")]
     public static Task<JsonElement> Workspace(string project, string section, CancellationToken cancellationToken) =>
         DesktopMcp.SendAsync(new("workspace", project, section), cancellationToken);

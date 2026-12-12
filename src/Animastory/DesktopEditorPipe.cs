@@ -38,6 +38,10 @@ internal sealed class DesktopEditorPipe : IAsyncDisposable
                             () => editor.RunAutomationAsync(command, requestTimeout.Token));
                         response = new EditorReply(result);
                     }
+                    catch (OperationCanceledException) when (!requestTimeout.IsCancellationRequested)
+                    {
+                        response = new EditorReply(null, "The editor operation was cancelled.");
+                    }
                     catch (Exception error) when (error is JsonException or ArgumentException or IOException or InvalidDataException or
                                                    InvalidOperationException or UnauthorizedAccessException)
                     {
