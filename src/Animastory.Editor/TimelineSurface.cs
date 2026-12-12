@@ -16,7 +16,6 @@ internal sealed class TimelineSurface : Control
     private static readonly IBrush ClipLabelBackground = Brush.Parse("#D9161616");
     private static readonly Pen GridLine = new(EditorTheme.Surface);
     private static readonly Pen Wave = new(EditorTheme.Muted);
-    private static readonly Pen Playhead = new(EditorTheme.Accent, 2);
     private static readonly Pen Selected = new(EditorTheme.Accent, 2);
     private static readonly Pen Hovered = new(Brush.Parse("#AEBECB"));
     private static readonly Pen RulerGuide = new(Brush.Parse("#84BFCBD6"));
@@ -35,15 +34,60 @@ internal sealed class TimelineSurface : Control
     public TimelineDocument Document { get; set; } = new();
     public IReadOnlyList<TimelineTrack> Rows { get; set; } = [];
     public IReadOnlyDictionary<string, MediaPreview> Previews { get; init; } = new Dictionary<string, MediaPreview>();
-    public long Position { get; set; }
     public Guid? Selection { get; set; }
     public double PixelsPerMs { get; set; } = .08;
     public double ViewStart { get; set; }
     public double ViewWidth { get; set; }
     public double RulerTop { get; set; }
+    public double ViewHeight { get; set; }
     public event Action<long, TimelineClip?, TimelineTrack?>? Picked;
     public event Action<long, bool>? Scrubbed;
     public event Action<long, TimelineClip, TimelineTrack>? ClipContextRequested;
+
+    public bool IsAssetVisible(string fileName)
+    {
+        if (!double.IsFinite(PixelsPerMs) || PixelsPerMs <= 0) return false;
+        var left = Math.Max(0, ViewStart);
+        var right = Math.Min(Bounds.Width, left + (ViewWidth > 0 ? ViewWidth : Bounds.Width));
+        var (start, end) = VisibleTime(left, right);
+        var (first, last) = VisibleRows();
+        for (var row = first; row < last; row++)
+            foreach (var clip in Document.TrackRange(Rows[row].Id, start, end))
+                if (clip.Asset.FileName == fileName) return true;
+        return false;
+    }
+
+    public HashSet<string> VisibleAssetNames()
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (!double.IsFinite(PixelsPerMs) || PixelsPerMs <= 0) return result;
+        var left = Math.Max(0, ViewStart);
+        var width = ViewWidth > 0 ? ViewWidth : Bounds.Width > 0 ? Bounds.Width : 1000;
+        var (start, end) = VisibleTime(left, left + width);
+        var (first, last) = VisibleRows(initialViewport: true);
+        for (var row = first; row < last; row++)
+            foreach (var clip in Document.TrackRange(Rows[row].Id, start, end))
+                result.Add(clip.Asset.FileName);
+        return result;
+    }
+
+    private (int First, int Last) VisibleRows(bool initialViewport = false)
+    {
+        var first = Math.Clamp((int)Math.Floor((RulerTop - RulerHeight) / TrackHeight), 0, Rows.Count);
+        var height = ViewHeight > 0 ? ViewHeight : initialViewport ? 278 : 0;
+        var last = height > 0
+            ? Math.Clamp((int)Math.Ceiling((RulerTop + height - RulerHeight) / TrackHeight), 0, Rows.Count)
+            : Rows.Count;
+        return (first, last);
+    }
+
+    private (long Start, long End) VisibleTime(double left, double right)
+    {
+        var maxTime = 1000L * TimelineDocument.MaxTimeMs;
+        // Clips are at least one pixel wide even when zoomed far out.
+        return ((long)Math.Clamp(Math.Floor((left - 1) / PixelsPerMs), 0, maxTime),
+            (long)Math.Clamp(Math.Ceiling(right / PixelsPerMs), 0, maxTime + 1));
+    }
 
     public Control CreateRulerInput() => new RulerInput(this)
     {
@@ -60,22 +104,21 @@ internal sealed class TimelineSurface : Control
         var right = Math.Min(Bounds.Width, left + (ViewWidth > 0 ? ViewWidth : Bounds.Width));
         if (right <= left) return;
         context.FillRectangle(EditorTheme.Lane, new Rect(left, 0, right - left, Bounds.Height));
-        for (var row = 0; row <= Rows.Count; row++)
+        var (firstRow, lastRow) = VisibleRows();
+        for (var row = firstRow; row <= lastRow; row++)
         {
             var y = RulerHeight + row * TrackHeight;
             context.DrawLine(GridLine, new Point(left, y), new Point(right, y));
         }
 
-        foreach (var clip in Document.Clips)
+        var (visibleStart, visibleEnd) = VisibleTime(left, right);
+        for (var row = firstRow; row < lastRow; row++)
+        foreach (var clip in Document.TrackRange(Rows[row].Id, visibleStart, visibleEnd))
         {
             var x = clip.StartMs * PixelsPerMs;
             var width = Math.Max(1, clip.LengthMs * PixelsPerMs - 1);
             if (x + width < left || x > right) continue;
             var video = clip.Asset.Kind == MediaKind.Video;
-            var track = Document.TrackFor(clip);
-            var row = 0;
-            while (row < Rows.Count && Rows[row].Id != track) row++;
-            if (row == Rows.Count) continue;
             var top = RulerHeight + row * TrackHeight + 3;
             const int height = TrackHeight - 6;
             var rect = new Rect(x, top, width, height);
@@ -140,12 +183,21 @@ internal sealed class TimelineSurface : Control
             var x = guideTime * PixelsPerMs;
             if (x >= left && x <= right) context.DrawLine(RulerGuide, new Point(x, RulerTop), new Point(x, Bounds.Height));
         }
-        var playhead = Position * PixelsPerMs;
-        if (playhead >= left && playhead <= right)
+    }
+
+    internal sealed class PlayheadOverlay(TimelineSurface surface) : Control
+    {
+        private static readonly Pen Line = new(EditorTheme.Accent, 2);
+        public long Position { get; set; }
+        public override void Render(DrawingContext context)
         {
-            context.DrawLine(Playhead, new Point(playhead, RulerTop), new Point(playhead, Bounds.Height));
+            var x = Position * surface.PixelsPerMs;
+            var left = Math.Max(0, surface.ViewStart);
+            var right = Math.Min(Bounds.Width, left + (surface.ViewWidth > 0 ? surface.ViewWidth : Bounds.Width));
+            if (x < left || x > right || !double.IsFinite(x)) return;
+            context.DrawLine(Line, new Point(x, surface.RulerTop), new Point(x, Bounds.Height));
             context.FillRectangle(EditorTheme.Accent,
-                new Rect(Math.Max(0, playhead - 4), RulerTop, 8, rulerDrag is null ? 5 : 8), 2);
+                new Rect(Math.Max(0, x - 4), surface.RulerTop, 8, surface.rulerDrag is null ? 5 : 8), 2);
         }
     }
 

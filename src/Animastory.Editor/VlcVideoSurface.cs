@@ -12,7 +12,8 @@ namespace Animastory;
 internal sealed class VlcVideoSurface(int maxDimension) : Control
 {
     private static readonly byte[] Chroma = "RV32"u8.ToArray();
-    private readonly List<GCHandle> decoderBuffers = [];
+    private static readonly FramePixelPool PixelPool = new(12, 32 * 1024 * 1024);
+    private volatile FrameScope? currentScope;
     private WriteableBitmap? bitmap;
     private double? displayAspect;
     public event Action? FramePresented;
@@ -20,32 +21,13 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     private long frameVersion;
     private long renderedVersion;
 
-    public void Attach(MediaPlayer player)
+    public FrameScope Attach(MediaPlayer player)
     {
-        // The player is stopped before Clear releases buffers from every negotiated format.
-        player.SetVideoFormatCallbacks(Configure, null);
+        var scope = new FrameScope(this, maxDimension);
+        currentScope = scope;
+        player.SetVideoFormatCallbacks(scope.Configure, null);
         player.SetVideoCallbacks(Lock, null, Display);
-    }
-
-    private uint Configure(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height,
-        ref uint pitches, ref uint lines)
-    {
-        if (width == 0 || height == 0) return 0;
-        var scale = Math.Min(1, (double)maxDimension / Math.Max(width, height));
-        width = (uint)Math.Max(1, Math.Round(width * scale));
-        height = (uint)Math.Max(1, Math.Round(height * scale));
-        pitches = (width * 4 + 31) & ~31u;
-        lines = (height + 31) & ~31u;
-        try
-        {
-            var buffers = new FrameBuffers(this, new PixelSize((int)width, (int)height), (int)pitches, (int)lines);
-            var handle = GCHandle.Alloc(buffers);
-            lock (decoderBuffers) decoderBuffers.Add(handle);
-            opaque = GCHandle.ToIntPtr(handle);
-            Marshal.Copy(Chroma, 0, chroma, Chroma.Length);
-            return 1;
-        }
-        catch (OutOfMemoryException) { return 0; }
+        return scope;
     }
 
     private static IntPtr Lock(IntPtr opaque, IntPtr planes)
@@ -57,6 +39,48 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     private static void Display(IntPtr opaque, IntPtr picture) =>
         ((FrameBuffers)GCHandle.FromIntPtr(opaque).Target!).Publish();
+
+    internal sealed class FrameScope(VlcVideoSurface view, int maxDimension) : IDisposable
+    {
+        private readonly List<GCHandle> buffers = [];
+        private volatile bool retired;
+
+        public uint Configure(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height,
+            ref uint pitches, ref uint lines)
+        {
+            if (width == 0 || height == 0) return 0;
+            var scale = Math.Min(1, (double)maxDimension / Math.Max(width, height));
+            width = (uint)Math.Max(1, Math.Round(width * scale));
+            height = (uint)Math.Max(1, Math.Round(height * scale));
+            pitches = (width * 4 + 31) & ~31u;
+            lines = (height + 31) & ~31u;
+            try
+            {
+                var frames = new FrameBuffers(this, view, new PixelSize((int)width, (int)height), (int)pitches, (int)lines);
+                var handle = GCHandle.Alloc(frames);
+                lock (buffers) buffers.Add(handle);
+                opaque = GCHandle.ToIntPtr(handle);
+                Marshal.Copy(Chroma, 0, chroma, Chroma.Length);
+                return 1;
+            }
+            catch (OutOfMemoryException) { return 0; }
+        }
+
+        public bool IsCurrent => !retired && view.currentScope == this;
+        public void Retire() => retired = true;
+        public void Dispose()
+        {
+            lock (buffers)
+            {
+                foreach (var handle in buffers)
+                {
+                    ((FrameBuffers)handle.Target!).Dispose();
+                    handle.Free();
+                }
+                buffers.Clear();
+            }
+        }
+    }
 
     private void Present(PixelSize size, int stride, byte[] pixels)
     {
@@ -114,15 +138,8 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     public void Clear()
     {
-        lock (decoderBuffers)
-        {
-            foreach (var handle in decoderBuffers)
-            {
-                ((FrameBuffers)handle.Target!).Dispose();
-                handle.Free();
-            }
-            decoderBuffers.Clear();
-        }
+        currentScope?.Retire();
+        currentScope = null;
         bitmap?.Dispose();
         bitmap = null;
         displayAspect = null;
@@ -132,6 +149,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     // LibVLC owns the aligned decoder plane. A separate staging buffer keeps UI rendering off its callback thread.
     private sealed class FrameBuffers : IDisposable
     {
+        private readonly FrameScope scope;
         private readonly VlcVideoSurface view;
         private readonly PixelSize size;
         private readonly int stride;
@@ -140,13 +158,15 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
         private IntPtr allocation;
         private bool posted;
 
-        public FrameBuffers(VlcVideoSurface view, PixelSize size, int stride, int allocationHeight)
+        public FrameBuffers(FrameScope scope, VlcVideoSurface view, PixelSize size, int stride, int allocationHeight)
         {
+            this.scope = scope;
             this.view = view;
             this.size = size;
             this.stride = stride;
-            pixels = new byte[stride * size.Height];
-            allocation = Marshal.AllocHGlobal(stride * allocationHeight + 31);
+            pixels = PixelPool.Rent(checked(stride * size.Height));
+            try { allocation = Marshal.AllocHGlobal(checked(stride * allocationHeight + 31)); }
+            catch { PixelPool.Return(pixels); throw; }
             Decoder = (IntPtr)((allocation.ToInt64() + 31) & ~31L);
         }
 
@@ -156,6 +176,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
         {
             lock (gate)
             {
+                if (!scope.IsCurrent) return;
                 Marshal.Copy(Decoder, pixels, 0, pixels.Length);
                 if (posted) return;
                 posted = true;
@@ -168,7 +189,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
             lock (gate)
             {
                 posted = false;
-                if (allocation != IntPtr.Zero) view.Present(size, stride, pixels);
+                if (allocation != IntPtr.Zero && scope.IsCurrent) view.Present(size, stride, pixels);
             }
         }
 
@@ -176,8 +197,10 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
         {
             lock (gate)
             {
+                if (allocation == IntPtr.Zero) return;
                 Marshal.FreeHGlobal(allocation);
                 allocation = IntPtr.Zero;
+                PixelPool.Return(pixels);
             }
         }
     }

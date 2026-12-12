@@ -20,6 +20,8 @@ internal sealed class TimelineEditor : IDisposable
     private readonly Grid picture = new() { ClipToBounds = true, Background = Brushes.Black };
     private readonly ScrollViewer scroll;
     private readonly TimelineSurface surface;
+    private readonly TimelineSurface.PlayheadOverlay playhead;
+    private readonly SemaphoreSlim previewWorkers = new(2, 2);
     private readonly MenuFlyout clipActions;
     private readonly StackPanel headings = new() { Background = EditorTheme.Surface };
     private readonly ScrollViewer trackScroll;
@@ -123,7 +125,9 @@ internal sealed class TimelineEditor : IDisposable
         });
         surface = new TimelineSurface { Previews = previews };
         Avalonia.Automation.AutomationProperties.SetName(surface, "Timeline ruler and media tracks");
-        scroll = new ScrollViewer { Content = surface, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        playhead = new TimelineSurface.PlayheadOverlay(surface) { IsHitTestVisible = false };
+        var timelineContent = new Grid { Children = { surface, playhead } };
+        scroll = new ScrollViewer { Content = timelineContent, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         scroll.ScrollChanged += (_, _) => UpdateViewport();
         scroll.SizeChanged += (_, _) => ResizeTimeline();
@@ -268,6 +272,13 @@ internal sealed class TimelineEditor : IDisposable
         trackScroll.ScrollChanged += (_, _) =>
         {
             surface.RulerTop = trackScroll.Offset.Y;
+            surface.ViewHeight = trackScroll.Viewport.Height;
+            surface.InvalidateVisual();
+            playhead.InvalidateVisual();
+        };
+        trackScroll.SizeChanged += (_, _) =>
+        {
+            surface.ViewHeight = trackScroll.Viewport.Height;
             surface.InvalidateVisual();
         };
         var tracksBody = new StackPanel { Spacing = 6 };
@@ -351,23 +362,26 @@ internal sealed class TimelineEditor : IDisposable
         var trackChanges = !document.Tracks.SequenceEqual(current.Tracks);
         var editsChanged = trackChanges || !document.Clips.SequenceEqual(current.Clips);
         document = current;
+        surface.Document = document;
         var transfer = workspace?.TransferStatus;
         transferMessage.Text = transfer;
         transferMessage.IsVisible = !string.IsNullOrEmpty(transfer);
         if (editsChanged || assetsChanged)
         {
             if (position > document.DurationMs) Seek(document.DurationMs);
+            RefreshTimeline();
             if (workspace is { } source)
             {
+                var visibleAssets = surface.VisibleAssetNames();
                 var additions = source.Assets()
-                    .Where(asset => source.HasAsset(asset) && requestedPreviews.Add(asset.FileName)).ToArray();
+                    .Where(asset => source.HasAsset(asset) && requestedPreviews.Add(asset.FileName))
+                    .OrderByDescending(asset => visibleAssets.Contains(asset.FileName)).ToArray();
                 if (additions.Length > 0) _ = LoadPreviewsAsync(source, additions, workspaceLifetime.Token);
                 // A downloaded source can arrive after the playhead has entered its clip.
                 if (nativeVideo?.Clip is { } v && v.Id == nativeVideo.Unavailable && source.HasAsset(v.Asset)) nativeVideo.Clip = null;
                 foreach (var lane in lanes.Values)
                     if (lane.Clip is { } a && a.Id == lane.Unavailable && source.HasAsset(a.Asset)) lane.Clip = null;
             }
-            RefreshTimeline();
             RefreshLibrary();
             RefreshPlayback(seek: false);
         }
@@ -430,7 +444,7 @@ internal sealed class TimelineEditor : IDisposable
 
     private void BuildMoveTrackMenu()
     {
-        var clip = document.Clips.FirstOrDefault(clip => clip.Id == selected);
+        var clip = selected is Guid id ? document.FindClip(id) : null;
         if (clip is null) return;
         moveTrack.ItemsSource = document.Tracks.Where(track => track.Kind == clip.Asset.Kind && track.Id != document.TrackFor(clip))
             .Select(track =>
@@ -578,14 +592,20 @@ internal sealed class TimelineEditor : IDisposable
     {
         foreach (var asset in assets)
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(workspaceToken);
-            timeout.CancelAfter(TimeSpan.FromMinutes(3));
             try
             {
-                var preview = await backend.AnalyzeAsync(source.AssetPath(asset), asset, timeout.Token);
+                await previewWorkers.WaitAsync(workspaceToken);
+                MediaPreview preview;
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(workspaceToken);
+                    timeout.CancelAfter(TimeSpan.FromMinutes(3));
+                    preview = await backend.AnalyzeAsync(source.AssetPath(asset), asset, timeout.Token);
+                }
+                finally { previewWorkers.Release(); }
                 if (workspaceToken.IsCancellationRequested || !previews.TryAdd(asset.FileName, preview)) preview.Dispose();
                 if (workspaceToken.IsCancellationRequested) return;
-                surface.InvalidateVisual();
+                if (surface.IsAssetVisible(asset.FileName)) surface.InvalidateVisual();
                 RefreshLibrary();
             }
             catch (Exception) when (workspaceToken.IsCancellationRequested) { return; }
@@ -933,7 +953,7 @@ internal sealed class TimelineEditor : IDisposable
 
     private long? NavigationBoundary(bool forward)
     {
-        var track = document.Clips.Any(clip => document.TrackFor(clip) == selectedTrack?.Id) ? selectedTrack?.Id : null;
+        var track = selectedTrack is { } selectedRow && document.HasClips(selectedRow.Id) ? selectedRow.Id : (Guid?)null;
         return document.ClipBoundary(position, forward, track);
     }
 
@@ -986,7 +1006,7 @@ internal sealed class TimelineEditor : IDisposable
 
     private void RefreshControls()
     {
-        var clip = document.Clips.FirstOrDefault(clip => clip.Id == selected);
+        var clip = selected is Guid id ? document.FindClip(id) : null;
         if (inspectedClip != clip || inspectedFields.IsVisible != (clip is not null))
         {
             var selectionChanged = inspectedClip?.Id != clip?.Id;
@@ -1016,7 +1036,11 @@ internal sealed class TimelineEditor : IDisposable
             Avalonia.Automation.AutomationProperties.SetName(play, label);
             ToolTip.SetTip(play, EditorStrings.Get(label));
         }
-        surface.Selection = selected;
+        if (surface.Selection != selected)
+        {
+            surface.Selection = selected;
+            surface.InvalidateVisual();
+        }
         RefreshPlayhead();
     }
 
@@ -1038,8 +1062,8 @@ internal sealed class TimelineEditor : IDisposable
     private void RefreshPlayhead()
     {
         positionLabel.Text = $"{TimelineSurface.FormatTime(position)} / {TimelineSurface.FormatTime(document.DurationMs)}";
-        surface.Position = position;
-        surface.InvalidateVisual();
+        playhead.Position = position;
+        playhead.InvalidateVisual();
     }
 
     private void Zoom(double factor)
@@ -1064,6 +1088,7 @@ internal sealed class TimelineEditor : IDisposable
         surface.ViewStart = scroll.Offset.X;
         surface.ViewWidth = scroll.Viewport.Width;
         surface.InvalidateVisual();
+        playhead.InvalidateVisual();
     }
 
     private void FollowPlayhead()
