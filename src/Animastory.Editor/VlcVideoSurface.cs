@@ -16,6 +16,9 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     private WriteableBitmap? bitmap;
     private double? displayAspect;
     public event Action? FramePresented;
+    internal event Action? NewFrameRendered;
+    private long frameVersion;
+    private long renderedVersion;
 
     public void Attach(MediaPlayer player)
     {
@@ -72,6 +75,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
                     Marshal.Copy(pixels, y * stride, IntPtr.Add(destination.Address, y * destination.RowBytes), rowSize);
         }
         InvalidateVisual();
+        frameVersion++;
         FramePresented?.Invoke();
     }
 
@@ -85,6 +89,11 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
         var width = Math.Min(Bounds.Width, Bounds.Height * aspect);
         var height = width / aspect;
         context.DrawImage(frame, new Rect((Bounds.Width - width) / 2, (Bounds.Height - height) / 2, width, height));
+        if (frameVersion != renderedVersion)
+        {
+            renderedVersion = frameVersion;
+            NewFrameRendered?.Invoke();
+        }
     }
 
     public void ReadAspect(MediaPlayer player)

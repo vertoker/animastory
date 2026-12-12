@@ -13,6 +13,7 @@ namespace Animastory;
 internal sealed class TimelineEditor : IDisposable
 {
     private readonly IMediaBackend backend;
+    private readonly PlaybackProfile? profile = PlaybackProfile.Create();
     private readonly PlaybackLane? nativeVideo;
     private readonly Dictionary<Guid, PlaybackLane> lanes = [];
     private readonly Grid viewport = new() { ClipToBounds = true, Background = EditorTheme.Canvas };
@@ -624,6 +625,7 @@ internal sealed class TimelineEditor : IDisposable
         if (document.DurationMs == 0) return;
         if (position == document.DurationMs) Seek(0);
         clockStart = position;
+        profile?.Start();
         clock.Restart();
         SetPlaying(true);
         timer.Start();
@@ -632,14 +634,17 @@ internal sealed class TimelineEditor : IDisposable
 
     private void Pause()
     {
+        if (clock.IsRunning) SampleProfile(force: true);
         clock.Reset();
         timer.Stop();
         SetPlaying(false);
         RefreshControls();
+        profile?.Pause();
     }
 
     private void Tick()
     {
+        profile?.Tick();
         var elapsed = clock.ElapsedMilliseconds;
         var estimate = clockStart + elapsed;
         position = Math.Min(document.DurationMs, estimate);
@@ -647,6 +652,16 @@ internal sealed class TimelineEditor : IDisposable
         RefreshPlayback(seek: !clock.IsRunning);
         RefreshControls();
         FollowPlayhead();
+        if (clock.IsRunning) SampleProfile();
+    }
+
+    private void SampleProfile(bool force = false)
+    {
+        if (profile is null) return;
+        var probes = lanes.Values.Append(nativeVideo).Where(lane => lane?.Transport is IPlaybackProbe)
+            .Select(lane => ((IPlaybackProbe)lane!.Transport, lane.Video));
+        profile.ObserveAudio(probes);
+        profile.Sample(position, probes, force);
     }
 
     internal void Seek(long next)
@@ -750,7 +765,10 @@ internal sealed class TimelineEditor : IDisposable
             display.IsVisible = false;
             picture.Children.Add(display);
         }
-        return new PlaybackLane(transport);
+        var lane = new PlaybackLane(transport, video);
+        if (profile is not null && transport.Surface is VlcVideoSurface surface)
+            surface.NewFrameRendered += () => { if (clock.IsRunning && topVideo == lane) profile.Frame(); };
+        return lane;
     }
 
     private static bool SetLayerVisibility(PlaybackLane lane)
@@ -837,9 +855,17 @@ internal sealed class TimelineEditor : IDisposable
         lane.Clip = next;
         if (contiguous) return;
         lane.Unavailable = next is not null && workspace?.HasAsset(next.Asset) != true ? next.Id : null;
+        var started = profile is null ? 0 : Stopwatch.GetTimestamp();
         if (next is not null && lane.Unavailable is null && workspace is { } source)
+        {
             lane.Transport.Open(source.AssetPath(next.Asset), next.SourceTime(time), clock.IsRunning);
-        else lane.Transport.Clear();
+            profile?.Transition(true, started);
+        }
+        else
+        {
+            lane.Transport.Clear();
+            profile?.Transition(false, started);
+        }
     }
 
     private Task ChangeClipAsync(AppCommand command) => command switch
@@ -937,6 +963,7 @@ internal sealed class TimelineEditor : IDisposable
 
     private void OnPlaybackError(string detail)
     {
+        profile?.Error();
         Pause();
         SetMessage(detail);
     }
@@ -1120,6 +1147,7 @@ internal sealed class TimelineEditor : IDisposable
         (backend as IDisposable)?.Dispose();
         foreach (var preview in previews.Values) preview.Dispose();
         previews.Clear();
+        profile?.Dispose();
     }
 
     private sealed record LibraryItem(MediaAsset Asset, bool Available, Avalonia.Media.Imaging.Bitmap? Thumbnail)
@@ -1127,9 +1155,10 @@ internal sealed class TimelineEditor : IDisposable
         public override string ToString() => Asset.Name;
     }
 
-    private sealed class PlaybackLane(IMediaTransport transport)
+    private sealed class PlaybackLane(IMediaTransport transport, bool video)
     {
         public IMediaTransport Transport { get; } = transport;
+        public bool Video { get; } = video;
         public TimelineClip? Clip;
         public Guid? Unavailable;
     }

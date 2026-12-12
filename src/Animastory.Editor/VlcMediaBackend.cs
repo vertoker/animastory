@@ -20,7 +20,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         if (engine.IsValueCreated) engine.Value.Dispose();
     }
 
-    private sealed class Transport : IMediaTransport
+    private sealed class Transport : IMediaTransport, IPlaybackProbe
     {
         private readonly Lazy<LibVLC> engine;
         private readonly VlcVideoSurface? view;
@@ -31,6 +31,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         private bool wantsPlayback;
         private bool ready;
         private bool waitingForStill;
+        private long generation;
 
         public Transport(Lazy<LibVLC> engine, bool video, int maxDimension)
         {
@@ -42,10 +43,14 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         public Control? Surface => view;
         public long? PlaybackPositionMs => ready && player is { IsPlaying: true, Time: >= 0 } current ? current.Time : null;
+        public bool IsPlaying => ready && player is { IsPlaying: true };
+        public long? PositionMs => PlaybackPositionMs;
+        public long Generation => generation;
         public event Action<string>? Failed;
 
         public void Open(string path, long positionMs, bool playing)
         {
+            generation++;
             Clear();
             try
             {
