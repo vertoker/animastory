@@ -67,6 +67,9 @@ public sealed class AndroidEditorApp : EditorApp
             {
                 using var config = JsonDocument.Parse(File.ReadAllText(testConfigPath));
                 if (config.RootElement.ValueKind == JsonValueKind.Object &&
+                    config.RootElement.TryGetProperty("profile", out var profile) && profile.ValueKind == JsonValueKind.True)
+                    Environment.SetEnvironmentVariable("ANIMASTORY_PROFILE", "1");
+                if (config.RootElement.ValueKind == JsonValueKind.Object &&
                     config.RootElement.TryGetProperty("project", out var project) && project.ValueKind == JsonValueKind.String &&
                     config.RootElement.TryGetProperty("token", out var token) && token.ValueKind == JsonValueKind.String &&
                     !string.IsNullOrWhiteSpace(project.GetString()) && !string.IsNullOrWhiteSpace(token.GetString()))
@@ -81,7 +84,16 @@ public sealed class AndroidEditorApp : EditorApp
         }
 #endif
         if (ApplicationLifetime is IActivityApplicationLifetime android)
-            android.MainViewFactory = () => View = new EditorView(new AndroidMediaBackend(), compact: true);
+            android.MainViewFactory = () =>
+            {
+                try { return View = new EditorView(new AndroidMediaBackend(), compact: true); }
+                finally
+                {
+#if DEBUG
+                    Environment.SetEnvironmentVariable("ANIMASTORY_PROFILE", null);
+#endif
+                }
+            };
         base.OnFrameworkInitializationCompleted();
     }
 }
