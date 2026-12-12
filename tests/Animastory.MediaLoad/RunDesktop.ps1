@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$Project,
     [Parameter(Mandatory)][int]$ProcessId,
     [Parameter(Mandatory)][string]$StartFile,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateRange(1, 600)][int]$DurationSeconds = 45
 )
 $ErrorActionPreference = 'Stop'
 if ($Project -cnotmatch '^load-[a-f0-9]{12}$') { throw 'Only generated load project IDs are allowed.' }
@@ -30,7 +31,7 @@ while ([DateTimeOffset]::UtcNow -lt $start) { Start-Sleep -Milliseconds 10 }
 try {
     Send-Editor @{action='playback';project=$Project;playing=$true} | Out-Null
     $playSent = [DateTimeOffset]::UtcNow.ToString('O')
-    while ([DateTimeOffset]::UtcNow -lt $start.AddSeconds(45)) {
+    while ([DateTimeOffset]::UtcNow -lt $start.AddSeconds($DurationSeconds)) {
         $proc.Refresh()
         $samples.Add([pscustomobject]@{utc=[DateTimeOffset]::UtcNow.ToString('O');rssBytes=$proc.WorkingSet64;phase='playing'})
         Start-Sleep -Milliseconds 1000
