@@ -1,5 +1,5 @@
 param(
-    [string]$Cli = (Join-Path $PSScriptRoot '../src/AnimaStory.Cli/bin/Release/net10.0/win-x64/publish/AnimaStory.Cli.exe')
+    [string]$Cli = (Join-Path $PSScriptRoot '../src/Animastory.Cli/bin/Release/net10.0/win-x64/publish/Animastory.Cli.exe')
 )
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($env:ANIMASTORY_TOKEN)) { throw 'Set ANIMASTORY_TOKEN in the environment.' }

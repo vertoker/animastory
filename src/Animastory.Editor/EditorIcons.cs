@@ -1,0 +1,56 @@
+using Avalonia.Controls;
+using Avalonia.Media;
+
+namespace Animastory;
+
+// A shared 24-unit optical grid keeps the editor's icons consistent across surfaces.
+internal enum EditorIcon
+{
+    Media, Script, Video, Inspector, Projects, Settings, Play, Pause, Previous, Next,
+    Edit, Source, Reading, Bold, Italic, Blocks, Table, Link, Clip, More,
+    Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout
+}
+
+internal static class EditorIcons
+{
+    private static readonly IReadOnlyDictionary<EditorIcon, Geometry> Shapes = new Dictionary<EditorIcon, Geometry>
+    {
+        [EditorIcon.Media] = Shape("M3,5 H21 V19 H3 Z M5,7 V17 H19 V7 Z M6,15 L10,11 L13,14 L15,12 L18,15 V16 H6 Z M15,8 A1.5,1.5 0 1 0 15,11 A1.5,1.5 0 1 0 15,8 Z"),
+        [EditorIcon.Script] = Shape("M5,3 H19 V21 H5 Z M7,5 V19 H17 V5 Z M9,8 H15 V9.5 H9 Z M9,11.5 H15 V13 H9 Z M9,15 H13 V16.5 H9 Z"),
+        [EditorIcon.Video] = Shape("M3,4 H21 V17 H3 Z M5,6 V15 H19 V6 Z M10,8 L15,10.5 L10,13 Z M5,19 H13 V21 H5 Z M15,19 H19 V21 H15 Z"),
+        [EditorIcon.Inspector] = Shape("M3,4 H21 V20 H3 Z M5,6 V18 H12 V6 Z M14,6 V18 H19 V6 Z M15,8 H18 V9.5 H15 Z M15,11 H18 V12.5 H15 Z"),
+        [EditorIcon.Projects] = Shape("M3,5 H10 L12,7 H21 V19 H3 Z M5,9 V17 H19 V9 Z"),
+        [EditorIcon.Folder] = Shape("M3,5 H10 L12,7 H21 V19 H3 Z M5,9 V17 H19 V9 Z"),
+        [EditorIcon.Settings] = Shape("M10,2 H14 L14.5,4.2 L16,4.9 L18,3.8 L20.2,6 L19.1,8 L19.8,9.5 L22,10 V14 L19.8,14.5 L19.1,16 L20.2,18 L18,20.2 L16,19.1 L14.5,19.8 L14,22 H10 L9.5,19.8 L8,19.1 L6,20.2 L3.8,18 L4.9,16 L4.2,14.5 L2,14 V10 L4.2,9.5 L4.9,8 L3.8,6 L6,3.8 L8,4.9 L9.5,4.2 Z M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z"),
+        [EditorIcon.Play] = Shape("M6,3 L20,12 L6,21 Z"),
+        [EditorIcon.Pause] = Shape("M6,4 H10 V20 H6 Z M14,4 H18 V20 H14 Z"),
+        [EditorIcon.Previous] = Shape("M4,4 H6 V20 H4 Z M19,4 L8,12 L19,20 Z"),
+        [EditorIcon.Next] = Shape("M18,4 H20 V20 H18 Z M5,4 L16,12 L5,20 Z"),
+        [EditorIcon.Edit] = Shape("M4,16 L15,5 L19,9 L8,20 H4 Z M16.5,3.5 L18,2 L22,6 L20.5,7.5 Z M6,17 V18 H7 L16.5,8.5 L15.5,7.5 Z"),
+        [EditorIcon.Source] = Shape("M8,5 L1,12 L8,19 L9.5,17.5 L4,12 L9.5,6.5 Z M16,5 L14.5,6.5 L20,12 L14.5,17.5 L16,19 L23,12 Z M13,3 L9,21 H11 L15,3 Z"),
+        [EditorIcon.Reading] = Shape("M12,4 C6.5,4 3,7 1,12 C3,17 6.5,20 12,20 C17.5,20 21,17 23,12 C21,7 17.5,4 12,4 Z M12,6 C16,6 19,8 20.8,12 C19,16 16,18 12,18 C8,18 5,16 3.2,12 C5,8 8,6 12,6 Z M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z"),
+        [EditorIcon.Bold] = Shape("M6,3 H13 C17,3 19,5 19,8 C19,10 18,11 16.5,11.8 C18.5,12.4 20,14 20,16 C20,19 17.5,21 13,21 H6 Z M9,6 V10.5 H13 C15,10.5 16,9.6 16,8.2 C16,6.8 15,6 13,6 Z M9,13.3 V18 H13 C15.5,18 17,17.3 17,15.7 C17,14.1 15.5,13.3 13,13.3 Z"),
+        [EditorIcon.Italic] = Shape("M10,3 H20 V5 H16.5 L10,19 H14 V21 H4 V19 H7.5 L14,5 H10 Z"),
+        [EditorIcon.Blocks] = Shape("M3,4 H5 V10 H12 V4 H14 V20 H12 V12 H5 V20 H3 Z M17,7 H22 V9 H17 Z M17,12 H22 V14 H17 Z M17,17 H22 V19 H17 Z"),
+        [EditorIcon.Table] = Shape("M3,4 H21 V20 H3 Z M5,6 V10 H11 V6 Z M13,6 V10 H19 V6 Z M5,12 V18 H11 V12 Z M13,12 V18 H19 V12 Z"),
+        [EditorIcon.Link] = Shape("M9.3,14.7 L14.7,9.3 L16.1,10.7 L10.7,16.1 Z M14,4 L16,2 C18,0 21,1 22,3 C23,5 23,7 21,9 L18,12 L16.6,10.6 L19.6,7.6 C20.8,6.4 20.8,4.8 19.6,3.9 C18.7,3 17.4,3.4 16.8,4 L15.4,5.4 Z M8,12 L6.6,13.4 L4.4,15.6 C3.2,16.8 3.2,18.3 4.4,19.5 C5.5,20.5 7,20.5 8.2,19.3 L10.6,16.9 L12,18.3 L9.6,20.7 C7.6,22.7 4.8,22.7 3,20.9 C1,19 1,16.2 3,14.2 L6.6,10.6 Z"),
+        [EditorIcon.Clip] = Shape("M3,5 H21 V19 H3 Z M5,7 V17 H19 V7 Z M10,8 L16,12 L10,16 Z"),
+        [EditorIcon.More] = Shape("M5,10 A2,2 0 1 0 5,14 A2,2 0 1 0 5,10 Z M12,10 A2,2 0 1 0 12,14 A2,2 0 1 0 12,10 Z M19,10 A2,2 0 1 0 19,14 A2,2 0 1 0 19,10 Z"),
+        [EditorIcon.Home] = Shape("M2,11 L12,3 L22,11 L20.7,12.6 L19,11.2 V21 H14 V15 H10 V21 H5 V11.2 L3.3,12.6 Z"),
+        [EditorIcon.Add] = Shape("M11,4 H13 V11 H20 V13 H13 V20 H11 V13 H4 V11 H11 Z"),
+        [EditorIcon.Minus] = Shape("M4,11 H20 V13 H4 Z"),
+        [EditorIcon.Search] = Shape("M10,3 A7,7 0 1 0 14.5,15.4 L20,21 L21.5,19.5 L16,14 A7,7 0 0 0 10,3 Z M10,5 A5,5 0 1 1 10,15 A5,5 0 1 1 10,5 Z"),
+        [EditorIcon.Close] = Shape("M5,3.6 L12,10.6 L19,3.6 L20.4,5 L13.4,12 L20.4,19 L19,20.4 L12,13.4 L5,20.4 L3.6,19 L10.6,12 L3.6,5 Z"),
+        [EditorIcon.Back] = Shape("M12,3 L3,12 L12,21 L13.5,19.5 L7,13 H21 V11 H7 L13.5,4.5 Z"),
+        [EditorIcon.Highlight] = Shape("M14,2 L22,10 L12,20 L7,20 L4,17 L4,12 Z M14,5 L7,12 V15 L9,17 H11 L19,10 Z M2,21 H15 V23 H2 Z"),
+        [EditorIcon.Strikethrough] = Shape("M6,8 C6,5 8,3 12,3 C15,3 17,4 18,6 L16,8 C15,6 14,6 12,6 C10,6 9,7 9,8 Z M3,10 H21 V12 H3 Z M15,14 H18 C19,18 16,21 12,21 C9,21 6,20 5,18 L7,16 C8,18 10,18 12,18 C14,18 16,17 15,14 Z"),
+        [EditorIcon.Code] = Shape("M8,5 L1,12 L8,19 L10,17 L5,12 L10,7 Z M16,5 L14,7 L19,12 L14,17 L16,19 L23,12 Z"),
+        [EditorIcon.CodeBlock] = Shape("M2,3 H22 V21 H2 Z M4,5 V19 H20 V5 Z M9,8 L5,12 L9,16 L10.5,14.5 L8,12 L10.5,9.5 Z M15,8 L13.5,9.5 L16,12 L13.5,14.5 L15,16 L19,12 Z"),
+        [EditorIcon.Callout] = Shape("M3,3 H21 V17 H11 L5,22 V17 H3 Z M5,5 V15 H7 V18 L10,15 H19 V5 Z M11,7 H13 V11 H11 Z M11,12 H13 V14 H11 Z")
+    };
+
+    private static Geometry Shape(string path) => Geometry.Parse(path);
+
+    public static Geometry Data(EditorIcon icon) => Shapes[icon];
+    public static PathIcon Create(EditorIcon icon) => new() { Data = Data(icon), Width = 18, Height = 18 };
+}

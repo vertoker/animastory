@@ -1,0 +1,110 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using Avalonia.Media.Imaging;
+
+namespace Animastory;
+
+internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
+{
+    public override Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation) => RunAsync("ffprobe",
+        ["-v", "error", "-show_entries", "format=duration:stream=codec_type:stream_disposition=attached_pic", "-of", "json", path],
+        async output =>
+        {
+            using var json = await JsonDocument.ParseAsync(output, cancellationToken: cancellation);
+            var root = json.RootElement;
+            var video = false;
+            var audio = false;
+            foreach (var stream in root.GetProperty("streams").EnumerateArray())
+            {
+                var type = stream.GetProperty("codec_type").GetString();
+                audio |= type == "audio";
+                video |= type == "video" && (!stream.TryGetProperty("disposition", out var disposition) ||
+                    !disposition.TryGetProperty("attached_pic", out var attached) || attached.GetInt32() == 0);
+            }
+            if ((!audio && !video) || !root.GetProperty("format").TryGetProperty("duration", out var duration) ||
+                !double.TryParse(duration.GetString(), CultureInfo.InvariantCulture, out var seconds) ||
+                !double.IsFinite(seconds) || seconds <= 0)
+                throw new InvalidDataException("Choose a video or audio file with a known duration.");
+            return new MediaInfo(video ? MediaKind.Video : MediaKind.Audio, (long)(seconds * 1000), audio);
+        }, cancellation);
+
+    public override async Task<MediaPreview> AnalyzeAsync(string path, MediaAsset asset, CancellationToken cancellation)
+    {
+        var frames = new List<Bitmap>();
+        try
+        {
+            if (asset.Kind == MediaKind.Video)
+            {
+                for (var index = 0; index < MediaPreview.FrameCount; index++)
+                {
+                    var second = (index + 0.5) * asset.DurationMs / (1000 * MediaPreview.FrameCount);
+                    var frame = await RunAsync("ffmpeg", ["-v", "error", "-ss", second.ToString("0.000", CultureInfo.InvariantCulture),
+                        "-i", path, "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=192:108:force_original_aspect_ratio=decrease",
+                        "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], async output =>
+                    {
+                        using var memory = new MemoryStream();
+                        await output.CopyToAsync(memory, cancellation);
+                        memory.Position = 0;
+                        return memory.Length > 0 ? new Bitmap(memory) : null;
+                    }, cancellation);
+                    if (frame is not null) frames.Add(frame);
+                }
+            }
+
+            var peaks = !asset.HasAudio ? [] : await RunAsync("ffmpeg", ["-v", "error", "-i", path,
+                "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"], async output =>
+            {
+                var values = new float[MediaPreview.PeakCount];
+                var buffer = new byte[16384];
+                var samples = Math.Max(1L, asset.DurationMs * 8);
+                long sample = 0;
+                int count;
+                while ((count = await output.ReadAtLeastAsync(buffer, buffer.Length, false, cancellation)) > 0)
+                {
+                    for (var index = 0; index + 1 < count; index += 2)
+                    {
+                        var bin = (int)Math.Min(values.Length - 1, sample++ * values.Length / samples);
+                        var peak = Math.Abs((int)BinaryPrimitives.ReadInt16LittleEndian(buffer.AsSpan(index, 2))) / 32768f;
+                        values[bin] = Math.Max(values[bin], peak);
+                    }
+                }
+                return values;
+            }, cancellation);
+            return new MediaPreview(frames, peaks);
+        }
+        catch
+        {
+            foreach (var frame in frames) frame.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<T> RunAsync<T>(string executable, string[] arguments, Func<Stream, Task<T>> read,
+        CancellationToken cancellation)
+    {
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = new Process { StartInfo = start };
+        try { process.Start(); }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            throw new InvalidOperationException("Install FFmpeg and add ffmpeg and ffprobe to PATH.", error);
+        }
+        var errors = process.StandardError.ReadToEndAsync(cancellation);
+        try
+        {
+            var result = await read(process.StandardOutput.BaseStream);
+            await process.WaitForExitAsync(cancellation);
+            if (process.ExitCode == 0) return result;
+            if (result is IDisposable disposable) disposable.Dispose();
+            throw new InvalidDataException((await errors).Trim());
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Two Avalonia clients edit one Markdown script on [AnimaStory Server](https://github.com/vertoker/animastory-server). Each client can link a clip card to a word or phrase. Inserting text before the selection preserves the link. Deleting its text keeps the clip card and marks it as unlinked.
+Two Avalonia clients edit one Markdown script on [Animastory Server](https://github.com/vertoker/animastory-server). Each client can link a clip card to a word or phrase. Inserting text before the selection preserves the link. Deleting its text keeps the clip card and marks it as unlinked.
 
 ## Architecture
 
@@ -31,7 +31,7 @@ After functional verification, refine the two supplied visual references into an
 
 ## Mobile editing reference
 
-Use the [mobile editor reference](https://www.figma.com/design/XPmC0vl5P3lmhHOY2bY4Tx/Video-editor-app--Community-?node-id=0-1) for interaction patterns. Keep the existing AnimaStory navigation and green accent.
+Use the [mobile editor reference](https://www.figma.com/design/XPmC0vl5P3lmhHOY2bY4Tx/Video-editor-app--Community-?node-id=0-1) for interaction patterns. Keep the existing Animastory navigation and green accent.
 
 - Keep Script, Media, and Edit at the top. In Edit, place a large video preview above a compact time ruler and a scrollable multitrack timeline.
 - Use thumbnails on picture clips and waveforms on audio clips. The playhead should stay visible while scrolling or trimming.

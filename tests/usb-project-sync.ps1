@@ -41,7 +41,7 @@ try {
         if ($origin) { $settings += @('-e', 'origin', $origin) }
         adb shell am instrument -w -r @settings net.vertoker.animastory/.UsbSync
     } -ArgumentList $id, $origin
-    & $Dotnet run --project (Join-Path $PSScriptRoot 'AnimaStory.Probe') -- usb-project $id $video
+    & $Dotnet run --project (Join-Path $PSScriptRoot 'Animastory.Probe') -- usb-project $id $video
     $windowsResult = $LASTEXITCODE
     $finished = Wait-Job -Job $job -Timeout 45
     if (!$finished) { throw 'The Android project test timed out.' }
