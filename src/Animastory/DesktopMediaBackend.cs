@@ -10,16 +10,30 @@ internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
 {
     protected override bool SupportsExactStill => true;
 
-    protected override Task<Bitmap?> ExtractStillAsync(string path, long positionMs, CancellationToken cancellation) => RunAsync("ffmpeg",
-        ["-v", "error", "-ss", (positionMs / 1000d).ToString("0.000", CultureInfo.InvariantCulture), "-i", path,
-         "-map", "0:V:0", "-frames:v", "1", "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease",
-         "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], async output =>
+    protected override async Task<Bitmap?> ExtractStillAsync(string path, long positionMs, CancellationToken cancellation)
+    {
+        const string scale = "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease";
+        async Task<Bitmap?> ReadFrame(Stream output)
         {
             using var memory = new MemoryStream();
             await output.CopyToAsync(memory, cancellation);
             memory.Position = 0;
             return memory.Length > 0 ? new Bitmap(memory) : null;
-        }, cancellation);
+        }
+
+        var frame = await RunAsync("ffmpeg",
+            ["-v", "error", "-ss", (positionMs / 1000d).ToString("0.000", CultureInfo.InvariantCulture), "-i", path,
+             "-map", "0:V:0", "-frames:v", "1", "-vf", scale,
+             "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], ReadFrame, cancellation, allowEmptyResult: true);
+        if (frame is not null || positionMs <= 0) return frame;
+
+        // A timestamp after the last frame can still be inside the media duration.
+        // Decode only the short window preceding that timestamp backwards.
+        return await RunAsync("ffmpeg",
+            ["-v", "error", "-ss", (Math.Max(0, positionMs - 250) / 1000d).ToString("0.000", CultureInfo.InvariantCulture),
+             "-t", "0.3", "-i", path, "-map", "0:V:0", "-frames:v", "1",
+             "-vf", scale + ",reverse", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], ReadFrame, cancellation);
+    }
 
     public override Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation) => RunAsync("ffprobe",
         ["-v", "error", "-show_entries", "format=duration:stream=codec_type:stream_disposition=attached_pic", "-of", "json", path],
@@ -95,7 +109,7 @@ internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
     }
 
     private static async Task<T> RunAsync<T>(string executable, string[] arguments, Func<Stream, Task<T>> read,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool allowEmptyResult = false)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true };
@@ -113,7 +127,7 @@ internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
             try
             {
                 await process.WaitForExitAsync(cancellation);
-                if (process.ExitCode == 0) return result;
+                if (process.ExitCode == 0 || (allowEmptyResult && result is null)) return result;
                 throw new InvalidDataException((await errors).Trim());
             }
             catch

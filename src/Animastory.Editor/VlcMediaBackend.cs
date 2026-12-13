@@ -132,6 +132,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         private int pausedSeekCount;
         private CancellationTokenSource? stillCancellation;
         private long generation;
+        private bool exactMode;
 
         public Transport(VlcMediaBackend owner, bool video, int maxDimension)
         {
@@ -152,7 +153,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         public void Open(string path, long positionMs, bool playing) => Open(path, positionMs, playing, preserveFrame: false);
 
-        private void Open(string path, long positionMs, bool playing, bool preserveFrame)
+        private void Open(string path, long positionMs, bool playing, bool preserveFrame, bool allowExact = true)
         {
             generation++;
             Clear(preserveFrame);
@@ -161,6 +162,13 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                 sourcePath = path;
                 position = positionMs;
                 wantsPlayback = playing;
+                exactMode = allowExact && !playing && view is not null && owner.SupportsExactStill;
+                if (exactMode)
+                {
+                    view!.FreezeFrames();
+                    StartExactStill(path, position);
+                }
+                else if (preserveFrame) view?.ResumeFrames();
                 if (!owner.ReserveOrQueue(this, generation)) return;
                 MediaPlayer current;
                 try { current = new MediaPlayer(owner.engine.Value); }
@@ -173,8 +181,9 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                     if (player != current || ready) return;
                     ready = true;
                     view?.ReadAspect(current);
-                    if (position != 0) current.Time = position;
-                    if (!wantsPlayback && view is not null) RequestStill(current);
+                    if (position != 0 && !exactMode) current.Time = position;
+                    if (exactMode && !wantsPlayback) current.SetPause(true);
+                    else if (!wantsPlayback && view is not null) RequestStill(current);
                     else
                     {
                         current.SetPause(!wantsPlayback);
@@ -204,8 +213,17 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         public void Seek(long positionMs)
         {
-            CancelExactStill();
             position = positionMs;
+            if (!wantsPlayback && view is not null && owner.SupportsExactStill && sourcePath is not null)
+            {
+                exactMode = true;
+                view.FreezeFrames();
+                if (ready && player is { } paused) { paused.Mute = true; paused.SetPause(true); }
+                pausedSeekPending = true;
+                if (!pausedSeekTimer.IsEnabled) pausedSeekTimer.Start();
+                return;
+            }
+            CancelExactStill();
             if (!wantsPlayback)
             {
                 pausedSeekPending = true;
@@ -222,6 +240,13 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         {
             pausedSeekTimer.Stop();
             pausedSeekPending = false;
+            if (exactMode && !wantsPlayback && sourcePath is { } source)
+            {
+                // Do not restart a running extraction on every pointer event. The timer
+                // requests the newest position as soon as the current preview completes.
+                if (stillCancellation is null) StartExactStill(source, position);
+                return;
+            }
             if (!ready || player is not { } current) return;
             if (current.State is VLCState.Ended or VLCState.Stopped && sourcePath is { } path)
             {
@@ -241,23 +266,20 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
             pausedSeekCount = 0;
             if (pausedSeekPending) ApplyPendingSeek();
             if (count >= 3 && !wantsPlayback && ready && player is not null && view is not null && sourcePath is { } source)
-            {
-                if (owner.SupportsExactStill) StartExactStill(source, position);
-                else Open(source, position, playing: false, preserveFrame: true);
-            }
+                Open(source, position, playing: false, preserveFrame: true);
         }
 
-        private void CancelExactStill()
+        private void CancelExactStill(bool clearFrame = true)
         {
             stillCancellation?.Cancel();
             stillCancellation?.Dispose();
             stillCancellation = null;
-            view?.ClearStill();
+            if (clearFrame) view?.ClearStill();
         }
 
         private void StartExactStill(string path, long target)
         {
-            CancelExactStill();
+            CancelExactStill(clearFrame: false);
             var request = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             stillCancellation = request;
             var token = request.Token;
@@ -275,16 +297,22 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (stillCancellation != request || generation != requestedGeneration ||
-                        wantsPlayback || position != target || sourcePath != path)
+                        wantsPlayback || sourcePath != path)
                     {
                         frame?.Dispose();
                         return;
                     }
                     stillCancellation = null;
+                    pausedSeekTimer.Stop();
+                    pausedSeekPending = false;
                     if (token.IsCancellationRequested) { frame?.Dispose(); frame = null; }
                     request.Dispose();
                     if (frame is not null) view!.SetStill(frame);
-                    else Open(path, target, playing: false, preserveFrame: true);
+                    else Open(path, position, playing: false, preserveFrame: true, allowExact: false);
+                    // Finish the running extraction before requesting the latest position.
+                    // Intermediate frames remain visible while a long scrub continues.
+                    if (position != target && exactMode && sourcePath == path)
+                        StartExactStill(path, position);
                 });
             });
         }
@@ -309,9 +337,26 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         public void SetPlaying(bool playing)
         {
-            if (playing) CancelExactStill();
+            var wasExact = exactMode;
+            if (playing) CancelExactStill(clearFrame: false);
             wantsPlayback = playing;
             waitingForStill = false;
+            if (playing && wasExact)
+            {
+                exactMode = false;
+                pausedSeekTimer.Stop();
+                pausedSeekPending = false;
+                view?.ResumeFrames();
+                if (ready && player is { } exactPlayer)
+                {
+                    if (exactPlayer.State is VLCState.Ended or VLCState.Stopped && sourcePath is { } source)
+                    {
+                        Open(source, position, playing: true, preserveFrame: true);
+                        return;
+                    }
+                    exactPlayer.Time = position;
+                }
+            }
             if (playing && pausedSeekPending) ApplyPendingSeek();
             if (playing) { pausedSeekFinalTimer.Stop(); pausedSeekCount = 0; }
             if (ready && player is not null)
@@ -325,11 +370,12 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         private void Clear(bool preserveFrame)
         {
-            CancelExactStill();
+            CancelExactStill(clearFrame: !preserveFrame);
             pausedSeekTimer.Stop();
             pausedSeekFinalTimer.Stop();
             pausedSeekPending = false;
             pausedSeekCount = 0;
+            exactMode = false;
             generation++;
             owner.CancelPending(this);
             sourcePath = null;

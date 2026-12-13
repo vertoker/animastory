@@ -27,6 +27,9 @@ internal static partial class Scenarios
         var file = Path.Combine(Harness.Directory, "real-vlc-fixture.mp4");
         RunFfmpeg(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x192:rate=30:duration=3",
             "-c:v", "libx264", "-preset", "ultrafast", "-g", "90", "-bf", "3", "-pix_fmt", "yuv420p", file]);
+        var otherFile = Path.Combine(Harness.Directory, "real-vlc-other.mp4");
+        RunFfmpeg(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:size=320x192:rate=30:duration=3",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", otherFile]);
         var all = RunFfmpeg(["-v", "error", "-i", file, "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"]);
         var bytesPerFrame = 320 * 192 * 4;
         Harness.Check(all.Length == bytesPerFrame * 90, "Reference decoder did not produce 90 frames.");
@@ -49,7 +52,73 @@ internal static partial class Scenarios
         try
         {
             transport.Open(file, 0, false);
-            Until(() => frames > 0, 10000);
+            transport.Seek(1700);
+            Until(() => typeof(VlcVideoSurface).GetField("exactStill", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(surface) is Bitmap, 10000);
+            void CheckTarget(long target, string scenario)
+            {
+                var actual = ReadSurface(surface);
+                var nearest = Enumerable.Range(0, 90).Select(i => (Index: i, Error: Difference(actual, Reference(i)))).MinBy(x => x.Error);
+                Console.WriteLine($"{scenario}: requested {target} ms; closest frame {nearest.Index}, error {nearest.Error:F2}.");
+                var targetFrame = Math.Clamp((int)Math.Round(target * 30d / 1000), 0, 89);
+                Harness.Check(nearest.Error < 15 && (target == 2999 ? nearest.Index == 89 : Math.Abs(nearest.Index - targetFrame) <= 1),
+                    $"{scenario} displayed the wrong frame for {target} ms.");
+                using var rendered = window.CaptureRenderedFrame();
+                Harness.Check(rendered is not null, "The preview window did not render.");
+                var screen = ReadScaledBitmap(rendered!);
+                var visibleNearest = Enumerable.Range(0, 90).Select(i => (Index: i, Error: Difference(screen, Reference(i)))).MinBy(x => x.Error);
+                Console.WriteLine($"Rendered window closest frame {visibleNearest.Index}, error {visibleNearest.Error:F2}.");
+                Harness.Check(visibleNearest.Error < 15 && (target == 2999 ? visibleNearest.Index == 89 : Math.Abs(visibleNearest.Index - targetFrame) <= 1),
+                    $"{scenario} rendered the wrong frame for {target} ms.");
+            }
+            transport.Seek(1700);
+            Harness.RunFor(1200);
+            transport.Seek(2600);
+            Harness.RunFor(1200);
+            CheckTarget(2600, "Single backward timeline seek across repeated source");
+            transport.Seek(1000);
+            Harness.RunFor(1200);
+            CheckTarget(1000, "Single backward source seek");
+            transport.Seek(2100);
+            Harness.RunFor(40);
+            transport.Seek(700);
+            Harness.RunFor(1200);
+            CheckTarget(700, "Double seek");
+            transport.Clear();
+            transport.Open(file, 0, false);
+            transport.Seek(2100);
+            Harness.RunFor(1400);
+            CheckTarget(2100, "Seek before ready");
+            var changes = 0;
+            var previous = ReadSurface(surface);
+            for (var n = 0; n < 16; n++)
+            {
+                transport.Seek(200 + n * 150);
+                Harness.RunFor(90);
+                var current = ReadSurface(surface);
+                if (Difference(previous, current) > 2) changes++;
+                previous = current;
+            }
+            Harness.Check(changes >= 2, "A sustained scrub must update the visible preview while moving.");
+            Harness.RunFor(1200);
+            CheckTarget(2450, "Sustained scrub final frame");
+            transport.Seek(2999);
+            Harness.RunFor(1500);
+            CheckTarget(2999, "Seek near end");
+            transport.Seek(700);
+            Harness.RunFor(160);
+            transport.Clear();
+            transport.Open(otherFile, 0, false);
+            transport.Seek(1500);
+            Harness.RunFor(1500);
+            var other = ReadSurface(surface);
+            var center = (96 * 320 + 160) * 4;
+            Harness.Check(other[center + 2] > 170 && other[center] < 60 && other[center + 1] < 60,
+                "A pending still from the previous file must not replace the new red file.");
+            transport.Clear();
+            transport.Open(file, 0, false);
+            transport.Seek(400);
+            Harness.RunFor(1500);
+            CheckTarget(400, "Return to first file");
             foreach (var target in new[] { 400L, 1400L, 2400L, 2923L, 1400L, 400L })
             {
                 for (var n = 0; n < 24; n++) transport.Seek((n * 1801L + target * 3) % 2900);
@@ -107,6 +176,19 @@ internal static partial class Scenarios
         var exact = (Bitmap?)typeof(VlcVideoSurface).GetField("exactStill", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(surface);
         if (exact is not null)
         {
+            return ReadScaledBitmap(exact);
+        }
+        var bitmap = (WriteableBitmap?)typeof(VlcVideoSurface).GetField("bitmap", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(surface)
+            ?? throw new InvalidOperationException("No decoded VLC bitmap.");
+        Harness.Check(bitmap.PixelSize.Width == 320 && bitmap.PixelSize.Height >= 192, $"Unexpected decoded frame dimensions: {bitmap.PixelSize}.");
+        var result = new byte[320 * 192 * 4];
+        using var locked = bitmap.Lock();
+        for (var row = 0; row < 192; row++) Marshal.Copy(IntPtr.Add(locked.Address, row * locked.RowBytes), result, row * 320 * 4, 320 * 4);
+        return result;
+    }
+
+    private static byte[] ReadScaledBitmap(Bitmap exact)
+    {
             using var copy = new WriteableBitmap(exact.PixelSize, new Avalonia.Vector(96, 96), Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Opaque);
             using var lockedExact = copy.Lock();
             exact.CopyPixels(lockedExact);
@@ -122,14 +204,6 @@ internal static partial class Scenarios
                 Array.Copy(raw, sourceY * lockedExact.RowBytes + sourceX * 4, exactPixels, (y * 320 + x) * 4, 4);
             }
             return exactPixels;
-        }
-        var bitmap = (WriteableBitmap?)typeof(VlcVideoSurface).GetField("bitmap", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(surface)
-            ?? throw new InvalidOperationException("No decoded VLC bitmap.");
-        Harness.Check(bitmap.PixelSize.Width == 320 && bitmap.PixelSize.Height >= 192, $"Unexpected decoded frame dimensions: {bitmap.PixelSize}.");
-        var result = new byte[320 * 192 * 4];
-        using var locked = bitmap.Lock();
-        for (var row = 0; row < 192; row++) Marshal.Copy(IntPtr.Add(locked.Address, row * locked.RowBytes), result, row * 320 * 4, 320 * 4);
-        return result;
     }
 
     private static double Difference(ReadOnlySpan<byte> actual, ReadOnlySpan<byte> reference)

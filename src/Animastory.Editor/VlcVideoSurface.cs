@@ -16,6 +16,8 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     private volatile FrameScope? currentScope;
     private WriteableBitmap? bitmap;
     private Bitmap? exactStill;
+    private bool freezeFrames;
+    private bool releaseStillOnFrame;
     private double? displayAspect;
     public event Action? FramePresented;
     internal event Action? NewFrameRendered;
@@ -85,6 +87,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     private void Present(PixelSize size, int stride, byte[] pixels)
     {
+        if (freezeFrames) return;
         if (bitmap?.PixelSize != size)
         {
             bitmap?.Dispose();
@@ -98,6 +101,11 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
             else
                 for (var y = 0; y < size.Height; y++)
                     Marshal.Copy(pixels, y * stride, IntPtr.Add(destination.Address, y * destination.RowBytes), rowSize);
+        }
+        if (releaseStillOnFrame)
+        {
+            releaseStillOnFrame = false;
+            ClearStill();
         }
         InvalidateVisual();
         frameVersion++;
@@ -139,6 +147,8 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     public void Clear()
     {
+        freezeFrames = false;
+        releaseStillOnFrame = false;
         ClearStill();
         currentScope?.Retire();
         currentScope = null;
@@ -147,6 +157,9 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
         displayAspect = null;
         InvalidateVisual();
     }
+
+    internal void FreezeFrames() { freezeFrames = true; releaseStillOnFrame = false; }
+    internal void ResumeFrames() { freezeFrames = false; releaseStillOnFrame = true; }
 
     internal void SetStill(Bitmap frame)
     {
