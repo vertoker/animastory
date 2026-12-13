@@ -86,6 +86,7 @@ internal sealed class TimelineEditor : IDisposable
     private double zoom = .080;
     private bool visible = true;
     private bool loading;
+    private bool clipChangeInFlight;
     private LibraryItem[] displayedAssets = [];
 
     public TimelineEditor(IMediaBackend backend, bool compact)
@@ -373,6 +374,7 @@ internal sealed class TimelineEditor : IDisposable
         selected = null;
         selectedTrack = null;
         position = 0;
+        zoom = .080;
         scroll.Offset = default;
         trackScroll.Offset = default;
         SetMessage(null);
@@ -661,14 +663,18 @@ internal sealed class TimelineEditor : IDisposable
         }
     }
 
-    private async Task ChangeAsync(string action, Func<TimelineDocument, Guid, Guid?> apply, bool clearSelection = false)
+    private async Task ChangeAsync(string action, long target, Func<TimelineDocument, Guid, Guid?> apply, bool clearSelection = false)
     {
-        if (selected is not Guid id || workspace is not { } current) return;
+        if (clipChangeInFlight || selected is not Guid id || workspace is not { } current) return;
+        clipChangeInFlight = true;
         Activated?.Invoke();
+        Pause();
         var cancel = workspaceLifetime.Token;
         try
         {
-            var detail = document.Clips.FirstOrDefault(clip => clip.Id == id)?.Asset.Name;
+            await FlushAppearancesAsync();
+            if (cancel.IsCancellationRequested || workspace != current) return;
+            var detail = document.FindClip(id)?.Asset.Name;
             var updated = await current.EditAsync(next => apply(next, id), cancel, action, detail);
             if (cancel.IsCancellationRequested) return;
             if (updated is not Guid result)
@@ -678,12 +684,12 @@ internal sealed class TimelineEditor : IDisposable
             }
             SetMessage(null);
             if (selected == id) selected = clearSelection ? null : result;
-            Pause();
             RefreshWorkspace(assetsChanged: false);
-            Seek(Math.Min(position, document.DurationMs));
+            if (!clock.IsRunning && position == target) Seek(Math.Min(target, document.DurationMs));
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error) { SetMessage(error.Message); }
+        finally { clipChangeInFlight = false; RefreshControls(); }
     }
 
     private void TogglePlayback()
@@ -950,8 +956,14 @@ internal sealed class TimelineEditor : IDisposable
         // A split still references the same decoder while playback runs through contiguous source time.
         var contiguous = !seek && current is not null && next is not null && current.Asset == next.Asset &&
             current.EndMs == next.StartMs && current.InMs + current.LengthMs == next.InMs;
+        var sameAvailableSource = current is not null && next is not null && current.Asset == next.Asset &&
+            lane.Unavailable is null && workspace?.HasAsset(next.Asset) == true;
         lane.Clip = next;
-        if (contiguous) return;
+        if (sameAvailableSource)
+        {
+            if (!contiguous) lane.Transport.Seek(next!.SourceTime(time));
+            return;
+        }
         lane.Unavailable = next is not null && workspace?.HasAsset(next.Asset) != true ? next.Id : null;
         var started = profile is null ? 0 : Stopwatch.GetTimestamp();
         if (next is not null && lane.Unavailable is null && workspace is { } source)
@@ -971,11 +983,11 @@ internal sealed class TimelineEditor : IDisposable
         var target = position;
         return command switch
         {
-            AppCommand.Split => ChangeAsync("Split clip", (copy, id) => copy.Split(id, target)?.Id),
-            AppCommand.TrimStart => ChangeAsync("Trimmed clip start", (copy, id) => copy.TrimStart(id, target) ? id : null),
-            AppCommand.TrimEnd => ChangeAsync("Trimmed clip end", (copy, id) => copy.TrimEnd(id, target) ? id : null),
-            AppCommand.MoveClip => ChangeAsync("Moved clip", (copy, id) => copy.Move(id, target) ? id : null),
-            AppCommand.RemoveClip => ChangeAsync("Removed clip", (copy, id) => copy.Remove(id) ? id : null, clearSelection: true),
+            AppCommand.Split => ChangeAsync("Split clip", target, (copy, id) => copy.Split(id, target)?.Id),
+            AppCommand.TrimStart => ChangeAsync("Trimmed clip start", target, (copy, id) => copy.TrimStart(id, target) ? id : null),
+            AppCommand.TrimEnd => ChangeAsync("Trimmed clip end", target, (copy, id) => copy.TrimEnd(id, target) ? id : null),
+            AppCommand.MoveClip => ChangeAsync("Moved clip", target, (copy, id) => copy.Move(id, target) ? id : null),
+            AppCommand.RemoveClip => ChangeAsync("Removed clip", target, (copy, id) => copy.Remove(id) ? id : null, clearSelection: true),
             _ => Task.CompletedTask
         };
     }
@@ -983,6 +995,8 @@ internal sealed class TimelineEditor : IDisposable
     internal bool RunShortcut(AppCommand command, bool fromMedia)
     {
         if (workspace is null) return false;
+        if (clipChangeInFlight && command is AppCommand.Split or AppCommand.TrimStart or AppCommand.TrimEnd or AppCommand.MoveClip or AppCommand.RemoveClip)
+            return false;
         switch (command)
         {
             case AppCommand.Import:
@@ -1101,9 +1115,9 @@ internal sealed class TimelineEditor : IDisposable
             if (clip is not null) inspectedStart.Value = clip.StartMs / 1000m;
             if (selectionChanged) ClipSelectionChanged?.Invoke();
         }
-        var inside = clip is not null && position > clip.StartMs && position < clip.EndMs;
+        var inside = !clipChangeInFlight && clip is not null && position > clip.StartMs && position < clip.EndMs;
         split.IsEnabled = trimStart.IsEnabled = trimEnd.IsEnabled = inside;
-        move.IsEnabled = clip is not null && clip.StartMs != position;
+        move.IsEnabled = !clipChangeInFlight && clip is not null && clip.StartMs != position;
         moveTrack.IsEnabled = clip is not null && document.Tracks.Any(track =>
             track.Kind == clip.Asset.Kind && track.Id != document.TrackFor(clip));
         if (selectedClipActions is not null) selectedClipActions.IsVisible = clip is not null;
@@ -1152,9 +1166,22 @@ internal sealed class TimelineEditor : IDisposable
 
     private void Zoom(double factor)
     {
-        zoom = Math.Clamp(zoom * factor, .0025, .640);
+        var oldScale = surface.PixelsPerMs;
+        if (!double.IsFinite(oldScale) || oldScale <= 0) return;
+        var width = scroll.Viewport.Width;
+        var left = scroll.Offset.X;
+        var playheadX = position * oldScale - left;
+        var anchorX = playheadX >= 0 && playheadX <= width ? playheadX : width / 2;
+        var anchorTime = (left + anchorX) / oldScale;
+        var maxScale = TimelineScale(.640, document.DurationMs);
+        var minScale = Math.Min(.0025, maxScale / 16);
+        var next = Math.Clamp(oldScale * factor, minScale, maxScale);
+        if (next == oldScale) return;
+        zoom = next;
         ResizeTimeline();
-        Dispatcher.UIThread.Post(FollowPlayhead, DispatcherPriority.Background);
+        scroll.UpdateLayout();
+        var maxOffset = Math.Max(0, surface.Width - scroll.Viewport.Width);
+        scroll.Offset = new Vector(Math.Clamp(anchorTime * surface.PixelsPerMs - anchorX, 0, maxOffset), scroll.Offset.Y);
     }
 
     private void ResizeTimeline()
