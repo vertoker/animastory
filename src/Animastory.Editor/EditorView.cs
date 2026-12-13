@@ -472,6 +472,7 @@ public sealed partial class EditorView : UserControl
         var previousId = currentId;
         var previousConnection = connection;
         var previousToken = linkedAccessToken;
+        var initiatedFromProjects = projects.IsVisible && projects.IsKeyboardFocusWithin;
         var serverAddress = address.Text ?? "";
         var accessToken = token.Text ?? "";
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellation);
@@ -493,6 +494,7 @@ public sealed partial class EditorView : UserControl
         }
 
         ProjectConnection? replica = null;
+        var restoreFocusAfterOpen = false;
         try
         {
             await Dispatcher.Yield(DispatcherPriority.Background);
@@ -522,6 +524,7 @@ public sealed partial class EditorView : UserControl
                 cancelProjectLoading.IsEnabled = false;
             }
             if (!switching) await ReleasePreviousAsync();
+            restoreFocusAfterOpen = initiatedFromProjects && projects.IsVisible && settingsScreen?.IsVisible != true;
             await UseReplicaAsync(replica, id);
             linkedAccessToken = linkServer ? accessToken : null;
             projectId.Text = id;
@@ -575,6 +578,8 @@ public sealed partial class EditorView : UserControl
             disconnect.IsEnabled = true;
             projects.SetOpening(false);
             if (!lifetime.IsCancellationRequested) RefreshPreview();
+            if (restoreFocusAfterOpen && currentId == id && TopLevel.GetTopLevel(this) is Window { IsActive: true })
+                RestoreWorkspaceFocus();
             finished.TrySetResult();
         }
     }

@@ -113,13 +113,13 @@ internal static partial class Scenarios
                 }
                 SaveWorkspaceFrame(window, $"{(int)size.Width}x{(int)size.Height}");
             }
-            OpenWorkspaceThroughProjects(window, editor, second);
+            OpenWorkspaceThroughProjects(window, editor, second, requireScrolled: true);
             editor.DesktopShowSection("Script");
             Harness.Pump();
             var secondScript = editor.GetVisualDescendants().OfType<TextEditor>().Single();
             Harness.Check(secondScript.Text == "Second 世界", "Opening the second project must show its own script.");
             CheckClipDuration(editor, 9000);
-            OpenWorkspaceThroughProjects(window, editor, first);
+            OpenWorkspaceThroughProjects(window, editor, first, requireScrolled: true);
             editor.DesktopShowSection("Script");
             Harness.Pump();
             Harness.Check(editor.GetVisualDescendants().OfType<TextEditor>().Single().Text == "First Ω", "Returning must restore the first project script.");
@@ -157,7 +157,7 @@ internal static partial class Scenarios
             "Project switching must preserve each timeline clip's position and duration.");
     }
 
-    private static void OpenWorkspaceThroughProjects(Window window, EditorView editor, string id)
+    private static void OpenWorkspaceThroughProjects(Window window, EditorView editor, string id, bool requireScrolled = false)
     {
         Click(window, VisibleButton(editor, "Projects"));
         var target = VisibleButton(editor, "Open " + id);
@@ -171,7 +171,7 @@ internal static partial class Scenarios
             var hit = window.InputHitTest(point) as Visual;
             return hit == target || hit?.GetVisualAncestors().Contains(target) == true;
         }
-        if (id.StartsWith("workspace-b-", StringComparison.Ordinal))
+        if (requireScrolled && id.StartsWith("workspace-b-", StringComparison.Ordinal))
         {
             var before = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window);
             Harness.Check(!IsClickable(), $"The populated list must initially place the second project outside hit-testable view: {before}, window {window.Bounds}.");
@@ -185,7 +185,7 @@ internal static partial class Scenarios
             window.UpdateLayout();
         }
         Harness.Check(IsClickable(), "The project card must be in the viewport and receive input before clicking.");
-        Harness.Check(scroll.Offset.Y > 0, "The populated project list must have been scrolled.");
+        if (requireScrolled) Harness.Check(scroll.Offset.Y > 0, "The populated project list must have been scrolled.");
         Click(window, target);
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (DateTime.UtcNow < deadline)
