@@ -136,6 +136,11 @@ internal static partial class Scenarios
             Begin(At(top.Id, 3000)); Move(At(sourceTrack, 3000)); Move(At(top.Id, 3000)); End(At(top.Id, 3000));
             Harness.Check(workspace.Snapshot().FindClip(clip.Id) == beforeReturn,
                 "Returning to the original position must not snap to a nearby clip.");
+            Begin(At(top.Id, 3000)); Move(At(sourceTrack, 3500));
+            editor.SetWorkspace(null);
+            End(At(sourceTrack, 3500));
+            Harness.Check(workspace.Snapshot().FindClip(clip.Id) == beforeReturn,
+                "Switching workspaces must cancel a pending drag.");
             Console.WriteLine("TimelineDrag: 100 successful cross-track drags, 400 intermediate moves and 10 cancelled or invalid drops.");
         }
         finally
