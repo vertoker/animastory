@@ -136,11 +136,28 @@ internal static partial class Scenarios
             Begin(At(top.Id, 3000)); Move(At(sourceTrack, 3000)); Move(At(top.Id, 3000)); End(At(top.Id, 3000));
             Harness.Check(workspace.Snapshot().FindClip(clip.Id) == beforeReturn,
                 "Returning to the original position must not snap to a nearby clip.");
+            Harness.Wait(connection.Shared.FlushAsync());
+            var duplicatePath = Path.Combine(Harness.Directory, "timeline-drag-copy");
+            foreach (var file in System.IO.Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                if (Path.GetFileName(file) == "writer.lock") continue;
+                var destination = Path.Combine(duplicatePath, Path.GetRelativePath(path, file));
+                System.IO.Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(file, destination);
+            }
+            var duplicateOpen = ProjectConnection.OpenLocalAsync("drag-fixture", duplicatePath);
+            Harness.Wait(duplicateOpen);
+            var duplicate = duplicateOpen.Result;
+            Harness.Check(duplicate.Timeline!.Snapshot().FindClip(clip.Id) == beforeReturn,
+                "The second workspace must contain the same clip ID and data.");
             Begin(At(top.Id, 3000)); Move(At(sourceTrack, 3500));
-            editor.SetWorkspace(null);
+            editor.SetWorkspace(duplicate.Timeline);
             End(At(sourceTrack, 3500));
-            Harness.Check(workspace.Snapshot().FindClip(clip.Id) == beforeReturn,
-                "Switching workspaces must cancel a pending drag.");
+            Harness.Check(workspace.Snapshot().FindClip(clip.Id) == beforeReturn &&
+                duplicate.Timeline.Snapshot().FindClip(clip.Id) == beforeReturn,
+                "Switching directly between workspaces must cancel the pending drag in both projects.");
+            editor.SetWorkspace(null);
+            Harness.Wait(duplicate.DisposeAsync().AsTask());
             Console.WriteLine("TimelineDrag: 100 successful cross-track drags, 400 intermediate moves and 10 cancelled or invalid drops.");
         }
         finally
