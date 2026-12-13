@@ -53,7 +53,7 @@ internal static partial class Scenarios
             {
                 using var frame = window.CaptureRenderedFrame() ?? throw new InvalidOperationException("Missing drag preview frame.");
                 using var image = File.Create(screenshot);
-                frame.Save(image);
+                frame.Save(image, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
             }
             End(At(top.Id, 3000));
             WaitUntil(() => workspace.Snapshot().FindClip(clip.Id)?.TrackId == top.Id);
