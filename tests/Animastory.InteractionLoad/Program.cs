@@ -33,7 +33,15 @@ internal static class Program
                 Console.Error.WriteLine("Interaction test timed out after 120 seconds.");
             }
             Console.Write(output.GetAwaiter().GetResult());
-            Console.Error.Write(error.GetAwaiter().GetResult());
+            var diagnostics = error.GetAwaiter().GetResult();
+            Console.Error.Write(diagnostics);
+            if (args.FirstOrDefault() == "RealVlcFrames" &&
+                (diagnostics.Contains("get_buffer() failed", StringComparison.OrdinalIgnoreCase) ||
+                 diagnostics.Contains("get_buffer failed", StringComparison.OrdinalIgnoreCase)))
+            {
+                Console.Error.WriteLine("LibVLC decoder buffer allocation failed.");
+                return 1;
+            }
             return child.ExitCode;
         }
         finally { temp.Delete(recursive: true); }

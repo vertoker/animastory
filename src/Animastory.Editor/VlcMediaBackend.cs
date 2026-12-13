@@ -196,6 +196,9 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                 });
                 using var media = new Media(owner.engine.Value, path, FromType.FromPath);
                 if (view is null) media.AddOption(":no-video");
+                // Direct rendering can fail buffer allocation while a video output is being retired.
+                // Keep the software decoder's own buffers when delivering frames through callbacks.
+                else media.AddOption(":no-avcodec-dr");
                 if (!current.Play(media)) throw new InvalidDataException("LibVLC could not open this file.");
             }
             catch (Exception error)

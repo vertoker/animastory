@@ -34,6 +34,39 @@ internal static partial class Scenarios
         var bytesPerFrame = 320 * 192 * 4;
         Harness.Check(all.Length == bytesPerFrame * 90, "Reference decoder did not produce 90 frames.");
         ReadOnlySpan<byte> Reference(int frame) => all.AsSpan(Math.Clamp(frame, 0, 89) * bytesPerFrame, bytesPerFrame);
+        Console.Error.WriteLine("VLC fallback: open and seek");
+        using (var fallback = new FallbackBackend())
+        using (var fallbackTransport = fallback.CreateTransport(true))
+        {
+            var fallbackWindow = Harness.Show(fallbackTransport.Surface!, 320, 192);
+            fallbackTransport.Open(file, 0, false);
+            Harness.RunFor(1000);
+            for (var n = 0; n < 60; n++)
+            {
+                fallbackTransport.Seek((n * 839L) % 2900);
+                Harness.RunFor(40);
+            }
+            Harness.RunFor(500);
+            Console.Error.WriteLine("VLC fallback: resume");
+            fallbackTransport.Seek(400);
+            fallbackTransport.SetPlaying(true);
+            var resumedFrames = 0;
+            ((VlcVideoSurface)fallbackTransport.Surface!).FramePresented += () => resumedFrames++;
+            Harness.RunFor(700);
+            var playbackPosition = fallbackTransport.PlaybackPositionMs;
+            Harness.Check(resumedFrames > 3 && playbackPosition is >= 450 and <= 1600,
+                $"VLC fallback failed to resume near seek position: frames {resumedFrames}, position {playbackPosition}.");
+            var resumed = ReadSurface((VlcVideoSurface)fallbackTransport.Surface!);
+            var closest = Enumerable.Range(0, 90).Select(i => (Index: i, Error: Difference(resumed, Reference(i)))).MinBy(x => x.Error);
+            // LibVLC's Time property can lag its displayed frames by several hundred ms.
+            Harness.Check(closest.Error < 15 && closest.Index is >= 21 and <= 42,
+                $"VLC fallback resumed with the wrong frame: frame {closest.Index}, position {playbackPosition}, error {closest.Error:F2}.");
+            Console.Error.WriteLine("VLC fallback: clear");
+            fallbackTransport.Clear();
+            Harness.RunFor(1000);
+            fallbackWindow.Close();
+        }
+        Console.Error.WriteLine("VLC fallback: finished");
         var negative = Difference(Reference(0), Reference(88));
         Console.WriteLine($"VLC negative control frame 0 vs 88: {negative:F2}.");
         Harness.Check(negative >= 15, "Fixture cannot distinguish distant frames at the chosen threshold.");
@@ -169,6 +202,12 @@ internal static partial class Scenarios
             Harness.Check(mismatches == 0, $"VLC preview mismatches: {mismatches}.");
         }
         finally { transport.Clear(); window.Close(); Harness.Pump(); }
+    }
+
+    private sealed class FallbackBackend() : VlcMediaBackend(1280)
+    {
+        public override Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation) => throw new NotSupportedException();
+        public override Task<MediaPreview> AnalyzeAsync(string path, MediaAsset asset, CancellationToken cancellation) => throw new NotSupportedException();
     }
 
     private static byte[] ReadSurface(VlcVideoSurface surface)
