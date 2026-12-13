@@ -84,7 +84,7 @@ internal static partial class Scenarios
             var historyBefore = project.Session.Actions.Count;
             window.MouseMove(origin); window.MouseDown(origin, MouseButton.Left);
             for (var i = 1; i <= 20; i++) { window.MouseMove(origin + new Vector(i * 2, 0)); Harness.Pump(); }
-            Thread.Sleep(350); Harness.Pump();
+            Harness.RunFor(350);
             Harness.Check(project.Timeline.Snapshot().FindClip(id)!.Visual == ClipAppearance.Default,
                 "A held inspector drag must not be persisted by the debounce timer.");
             Harness.Check(project.Session.Actions.Count == historyBefore, "A held gesture must not add history entries.");

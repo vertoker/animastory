@@ -8,6 +8,19 @@ namespace Animastory;
 
 internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
 {
+    protected override bool SupportsExactStill => true;
+
+    protected override Task<Bitmap?> ExtractStillAsync(string path, long positionMs, CancellationToken cancellation) => RunAsync("ffmpeg",
+        ["-v", "error", "-ss", (positionMs / 1000d).ToString("0.000", CultureInfo.InvariantCulture), "-i", path,
+         "-map", "0:V:0", "-frames:v", "1", "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease",
+         "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"], async output =>
+        {
+            using var memory = new MemoryStream();
+            await output.CopyToAsync(memory, cancellation);
+            memory.Position = 0;
+            return memory.Length > 0 ? new Bitmap(memory) : null;
+        }, cancellation);
+
     public override Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation) => RunAsync("ffprobe",
         ["-v", "error", "-show_entries", "format=duration:stream=codec_type:stream_disposition=attached_pic", "-of", "json", path],
         async output =>
@@ -97,10 +110,17 @@ internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
         try
         {
             var result = await read(process.StandardOutput.BaseStream);
-            await process.WaitForExitAsync(cancellation);
-            if (process.ExitCode == 0) return result;
-            if (result is IDisposable disposable) disposable.Dispose();
-            throw new InvalidDataException((await errors).Trim());
+            try
+            {
+                await process.WaitForExitAsync(cancellation);
+                if (process.ExitCode == 0) return result;
+                throw new InvalidDataException((await errors).Trim());
+            }
+            catch
+            {
+                if (result is IDisposable disposable) disposable.Dispose();
+                throw;
+            }
         }
         finally
         {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Avalonia.Media.Imaging;
 using LibVLCSharp.Shared;
 
 namespace Animastory;
@@ -9,6 +10,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 {
     private readonly Lazy<LibVLC> engine = new(() => new LibVLC("--no-video-title-show"));
     private readonly SemaphoreSlim workers = new(3, 3);
+    private readonly SemaphoreSlim stillWorker = new(1, 1);
     private readonly object gate = new();
     private readonly HashSet<Transport> transports = [];
     private readonly Dictionary<Transport, long> pending = [];
@@ -92,6 +94,10 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
     public abstract Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation);
     public abstract Task<MediaPreview> AnalyzeAsync(string path, MediaAsset asset, CancellationToken cancellation);
 
+    // Desktop can provide a precise paused frame; VLC remains the fallback on other platforms.
+    protected virtual bool SupportsExactStill => false;
+    protected virtual Task<Bitmap?> ExtractStillAsync(string path, long positionMs, CancellationToken cancellation) => Task.FromResult<Bitmap?>(null);
+
     public void Dispose()
     {
         Transport[] snapshot;
@@ -120,11 +126,18 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         private bool wantsPlayback;
         private bool ready;
         private bool waitingForStill;
+        private readonly DispatcherTimer pausedSeekTimer = new() { Interval = TimeSpan.FromMilliseconds(35) };
+        private readonly DispatcherTimer pausedSeekFinalTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+        private bool pausedSeekPending;
+        private int pausedSeekCount;
+        private CancellationTokenSource? stillCancellation;
         private long generation;
 
         public Transport(VlcMediaBackend owner, bool video, int maxDimension)
         {
             this.owner = owner;
+            pausedSeekTimer.Tick += (_, _) => ApplyPendingSeek();
+            pausedSeekFinalTimer.Tick += (_, _) => FinishPausedSeekBurst();
             if (!video) return;
             view = new VlcVideoSurface(maxDimension);
             view.FramePresented += OnFramePresented;
@@ -137,10 +150,12 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         public long Generation => generation;
         public event Action<string>? Failed;
 
-        public void Open(string path, long positionMs, bool playing)
+        public void Open(string path, long positionMs, bool playing) => Open(path, positionMs, playing, preserveFrame: false);
+
+        private void Open(string path, long positionMs, bool playing, bool preserveFrame)
         {
             generation++;
-            Clear();
+            Clear(preserveFrame);
             try
             {
                 sourcePath = path;
@@ -158,7 +173,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                     if (player != current || ready) return;
                     ready = true;
                     view?.ReadAspect(current);
-                    if (position > 0) current.Time = position;
+                    if (position != 0) current.Time = position;
                     if (!wantsPlayback && view is not null) RequestStill(current);
                     else
                     {
@@ -184,20 +199,94 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         public void Retry(long requestedGeneration)
         {
             if (generation == requestedGeneration && sourcePath is { } path && player is null)
-                Open(path, position, wantsPlayback);
+                Open(path, position, wantsPlayback, preserveFrame: !wantsPlayback && view is not null);
         }
 
         public void Seek(long positionMs)
         {
+            CancelExactStill();
             position = positionMs;
+            if (!wantsPlayback)
+            {
+                pausedSeekPending = true;
+                pausedSeekCount++;
+                if (!pausedSeekTimer.IsEnabled) pausedSeekTimer.Start();
+                pausedSeekFinalTimer.Stop();
+                pausedSeekFinalTimer.Start();
+                return;
+            }
+            ApplyPendingSeek();
+        }
+
+        private void ApplyPendingSeek()
+        {
+            pausedSeekTimer.Stop();
+            pausedSeekPending = false;
             if (!ready || player is not { } current) return;
             if (current.State is VLCState.Ended or VLCState.Stopped && sourcePath is { } path)
             {
-                Open(path, positionMs, wantsPlayback);
+                Open(path, position, wantsPlayback);
                 return;
             }
-            current.Time = positionMs;
+            current.Time = position;
             if (!wantsPlayback && view is not null) RequestStill(current);
+        }
+
+        private void FinishPausedSeekBurst()
+        {
+            // Keep scrub previews responsive, then rebuild only after a sustained burst goes quiet.
+            // Three requests distinguish a drag/burst from an ordinary click or manual pause.
+            pausedSeekFinalTimer.Stop();
+            var count = pausedSeekCount;
+            pausedSeekCount = 0;
+            if (pausedSeekPending) ApplyPendingSeek();
+            if (count >= 3 && !wantsPlayback && ready && player is not null && view is not null && sourcePath is { } source)
+            {
+                if (owner.SupportsExactStill) StartExactStill(source, position);
+                else Open(source, position, playing: false, preserveFrame: true);
+            }
+        }
+
+        private void CancelExactStill()
+        {
+            stillCancellation?.Cancel();
+            stillCancellation?.Dispose();
+            stillCancellation = null;
+            view?.ClearStill();
+        }
+
+        private void StartExactStill(string path, long target)
+        {
+            CancelExactStill();
+            var request = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            stillCancellation = request;
+            var token = request.Token;
+            var requestedGeneration = generation;
+            _ = Task.Run(async () =>
+            {
+                Bitmap? frame = null;
+                try
+                {
+                    await owner.stillWorker.WaitAsync(token).ConfigureAwait(false);
+                    try { frame = await owner.ExtractStillAsync(path, target, token).ConfigureAwait(false); }
+                    finally { owner.stillWorker.Release(); }
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { }
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (stillCancellation != request || generation != requestedGeneration ||
+                        wantsPlayback || position != target || sourcePath != path)
+                    {
+                        frame?.Dispose();
+                        return;
+                    }
+                    stillCancellation = null;
+                    if (token.IsCancellationRequested) { frame?.Dispose(); frame = null; }
+                    request.Dispose();
+                    if (frame is not null) view!.SetStill(frame);
+                    else Open(path, target, playing: false, preserveFrame: true);
+                });
+            });
         }
 
         private void RequestStill(MediaPlayer current)
@@ -211,8 +300,8 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         private void OnFramePresented()
         {
-            if (!waitingForStill || wantsPlayback || player is not { } current) return;
-            if (Math.Abs(current.Time - position) > 140 &&
+            if (!waitingForStill || wantsPlayback || pausedSeekPending || player is not { } current) return;
+            if (Math.Abs(current.Time - position) > 35 &&
                 Stopwatch.GetElapsedTime(stillRequestedAt) < TimeSpan.FromMilliseconds(450)) return;
             waitingForStill = false;
             current.SetPause(true);
@@ -220,8 +309,11 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         public void SetPlaying(bool playing)
         {
+            if (playing) CancelExactStill();
             wantsPlayback = playing;
             waitingForStill = false;
+            if (playing && pausedSeekPending) ApplyPendingSeek();
+            if (playing) { pausedSeekFinalTimer.Stop(); pausedSeekCount = 0; }
             if (ready && player is not null)
             {
                 player.SetPause(!playing);
@@ -229,20 +321,27 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
             }
         }
 
-        public void Clear()
+        public void Clear() => Clear(preserveFrame: false);
+
+        private void Clear(bool preserveFrame)
         {
+            CancelExactStill();
+            pausedSeekTimer.Stop();
+            pausedSeekFinalTimer.Stop();
+            pausedSeekPending = false;
+            pausedSeekCount = 0;
             generation++;
             owner.CancelPending(this);
             sourcePath = null;
             ready = false;
             waitingForStill = false;
+            if (!preserveFrame) view?.Clear();
             if (player is not { } current) return;
             player = null;
             current.Mute = true;
             var scope = frameScope;
             frameScope = null;
             scope?.Retire();
-            view?.Clear();
             owner.Retire(current, scope);
         }
 

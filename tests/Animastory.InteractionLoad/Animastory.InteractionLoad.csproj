@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Animastory.Editor/Animastory.Editor.csproj" />
+    <Compile Include="../../src/Animastory/DesktopMediaBackend.cs" Link="DesktopMediaBackend.cs" />
     <PackageReference Include="Avalonia.Headless" Version="12.2.1" />
     <PackageReference Include="Avalonia.Skia" Version="12.2.1" />
   </ItemGroup>

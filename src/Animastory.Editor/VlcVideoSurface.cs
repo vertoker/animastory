@@ -15,6 +15,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     private static readonly FramePixelPool PixelPool = new(12, 32 * 1024 * 1024);
     private volatile FrameScope? currentScope;
     private WriteableBitmap? bitmap;
+    private Bitmap? exactStill;
     private double? displayAspect;
     public event Action? FramePresented;
     internal event Action? NewFrameRendered;
@@ -105,7 +106,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     public override void Render(DrawingContext context)
     {
-        if (bitmap is not { } frame || Bounds.Width <= 0 || Bounds.Height <= 0) return;
+        if ((exactStill ?? (Bitmap?)bitmap) is not { } frame || Bounds.Width <= 0 || Bounds.Height <= 0) return;
         var size = frame.Size;
         var aspect = displayAspect is double sourceAspect
             ? (sourceAspect >= 1) == (size.Width >= size.Height) ? sourceAspect : 1 / sourceAspect
@@ -138,11 +139,26 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     public void Clear()
     {
+        ClearStill();
         currentScope?.Retire();
         currentScope = null;
         bitmap?.Dispose();
         bitmap = null;
         displayAspect = null;
+        InvalidateVisual();
+    }
+
+    internal void SetStill(Bitmap frame)
+    {
+        exactStill?.Dispose();
+        exactStill = frame;
+        InvalidateVisual();
+    }
+
+    internal void ClearStill()
+    {
+        exactStill?.Dispose();
+        exactStill = null;
         InvalidateVisual();
     }
 

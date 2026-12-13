@@ -45,6 +45,9 @@ internal static partial class Scenarios
             Harness.Check(surface.Selection == original.Id && editor.Position == 1000, "Click must select the clip and seek to 1 s.");
             Click(window, Center(play));
             Harness.Check(editor.IsPlaying, "Playback must start through the routed play button.");
+            var playStart = editor.Position;
+            Harness.RunFor(150);
+            Harness.Check(editor.Position > playStart, "Playback position must advance while the dispatcher runs.");
             Click(window, At(1500));
             Harness.Check(surface.Selection is null, "Clicking the selected clip must deselect it during playback.");
             Click(window, At(1500));

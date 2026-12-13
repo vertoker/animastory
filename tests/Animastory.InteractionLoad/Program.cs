@@ -49,8 +49,9 @@ internal static class Program
         {
             UseHeadlessDrawing = false
         })).SetupWithoutStarting();
-        var scenarios = typeof(Scenarios).GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Where(m => m.GetParameters().Length == 0 && m.ReturnType == typeof(void) && (filter is null || m.Name == filter))
+        var scenarios = typeof(Scenarios).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(m => m.GetParameters().Length == 0 && m.ReturnType == typeof(void) &&
+                (filter is null ? m.IsPublic : m.Name == filter && (m.IsPublic || m.Name == "RealVlcFrames")))
             .OrderBy(m => m.Name).ToArray();
         if (scenarios.Length == 0) throw new InvalidOperationException("No matching scenarios.");
         foreach (var scenario in scenarios)
@@ -80,6 +81,13 @@ internal static class Harness
         return window;
     }
     public static void Pump() => Dispatcher.UIThread.RunJobs();
+    public static void RunFor(int milliseconds)
+    {
+        var frame = new DispatcherFrame();
+        using var timeout = new System.Threading.Timer(_ =>
+            Dispatcher.UIThread.Post(() => frame.Continue = false), null, milliseconds, Timeout.Infinite);
+        Dispatcher.UIThread.PushFrame(frame);
+    }
     public static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
