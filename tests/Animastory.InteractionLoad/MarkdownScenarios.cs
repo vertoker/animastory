@@ -163,4 +163,3 @@ internal static partial class Scenarios
         Harness.Pump();
     }
 }
-

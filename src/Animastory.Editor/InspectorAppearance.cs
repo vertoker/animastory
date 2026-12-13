@@ -85,15 +85,33 @@ internal sealed class InspectorAppearance : StackPanel
             if (args.NewValue is decimal value) slider.Value = (double)value;
         };
         var caption = EditorStrings.Label(label, 12);
-        caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        caption.TextWrapping = Avalonia.Media.TextWrapping.NoWrap;
         var scrub = NumericScrub.Label(caption, number, 1m, started: () => GestureStarted?.Invoke(),
             completed: committed => GestureCompleted?.Invoke(committed), registerCancel: cancelGestures.Add);
         var unit = EditorTheme.Label("%", 11);
         var values = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { number, unit } };
-        var field = new Grid { ColumnDefinitions = new ColumnDefinitions("76,*,80"), ColumnSpacing = 8,
+        var field = new Grid { ColumnDefinitions = new ColumnDefinitions("76,*,80"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 8,
             Children = { scrub, slider, values } };
         Grid.SetColumn(slider, 1);
         Grid.SetColumn(values, 2);
+        void LayoutCaption()
+        {
+            var measured = new Avalonia.Media.FormattedText(caption.Text ?? "", System.Globalization.CultureInfo.CurrentUICulture,
+                Avalonia.Media.FlowDirection.LeftToRight, new Avalonia.Media.Typeface(caption.FontFamily, caption.FontStyle, caption.FontWeight),
+                caption.FontSize, Avalonia.Media.Brushes.White);
+            var stacked = measured.Width > 56;
+            Grid.SetColumnSpan(scrub, stacked ? 3 : 1);
+            Grid.SetRow(slider, stacked ? 1 : 0);
+            Grid.SetColumn(slider, stacked ? 0 : 1);
+            Grid.SetColumnSpan(slider, stacked ? 2 : 1);
+            Grid.SetRow(values, stacked ? 1 : 0);
+        }
+        caption.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBlock.TextProperty) LayoutCaption();
+        };
+        LayoutCaption();
         return field;
     }
 

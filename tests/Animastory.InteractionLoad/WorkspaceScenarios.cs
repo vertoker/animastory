@@ -74,8 +74,36 @@ internal static partial class Scenarios
                 Harness.Check(script.IsKeyboardFocusWithin && script.SelectedText == "First Ω", "Closing Projects must restore script focus and selection.");
                 if (size.Width == 810)
                 {
+                    var timeline = editor.GetVisualDescendants().OfType<TimelineSurface>().Single();
+                    ClickAt(window, timeline, new Point(50, TimelineSurface.RulerHeight + 10));
                     Click(window, VisibleButton(editor, "Inspector"));
+                    Harness.Wait(Task.Delay(250));
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick(20);
+                    window.UpdateLayout();
+                    Harness.Pump();
+                    var close = VisibleButton(editor, "Close panel");
+                    var closeRight = close.TranslatePoint(new Point(close.Bounds.Width, 0), window);
+                    Harness.Check(closeRight is { X: <= 810 }, $"The Inspector close button must fit inside the window: {closeRight}, window {window.Bounds}, editor {editor.Bounds}.");
+                    var timecode = editor.GetVisualDescendants().OfType<TextBlock>()
+                        .First(block => block.IsEffectivelyVisible && block.Text?.Contains(" / ") == true);
+                    var renderedText = new Avalonia.Media.FormattedText(timecode.Text!, System.Globalization.CultureInfo.InvariantCulture,
+                        Avalonia.Media.FlowDirection.LeftToRight, new Avalonia.Media.Typeface(timecode.FontFamily), timecode.FontSize,
+                        Avalonia.Media.Brushes.White);
+                    Harness.Check(timecode.Bounds.Width >= renderedText.Width, "The entire preview timecode must fit in the narrow layout.");
                     SaveWorkspaceFrame(window, "inspector-810x535");
+                    EditorStrings.SetLanguage("ru");
+                    Harness.Pump();
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);
+                    Harness.Check(editor.GetVisualDescendants().OfType<TextBlock>().Any(block =>
+                        block.IsEffectivelyVisible && block.Text == "Ожидание файла"), "The missing-video message must update to Russian.");
+                    var opacity = editor.GetVisualDescendants().OfType<TextBlock>().First(block =>
+                        block.IsEffectivelyVisible && block.Text == "Непрозрачность");
+                    var opacityText = new Avalonia.Media.FormattedText(opacity.Text!, System.Globalization.CultureInfo.InvariantCulture,
+                        Avalonia.Media.FlowDirection.LeftToRight, new Avalonia.Media.Typeface(opacity.FontFamily), opacity.FontSize,
+                        Avalonia.Media.Brushes.White);
+                    Harness.Check(opacity.Bounds.Width >= opacityText.Width, "The Russian opacity label must fit without breaking a word.");
+                    SaveWorkspaceFrame(window, "inspector-ru-810x535");
+                    EditorStrings.SetLanguage("en");
                     window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
                     Harness.Pump();
                 }

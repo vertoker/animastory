@@ -162,7 +162,8 @@ internal sealed class TimelineEditor : IDisposable
             };
             picture.SizeChanged += (_, _) => ApplyAppearances();
         }
-        var transport = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,*"), ColumnSpacing = 5,
+        var transport = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,*"),
+            RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 5,
             Margin = new Thickness(6, 0, 9, 0) };
         SetGlyph(previous, StartIcon, "Previous clip");
         SetGlyph(next, NextIcon, "Next clip");
@@ -177,16 +178,34 @@ internal sealed class TimelineEditor : IDisposable
         Place(transport, previous, 1);
         Place(transport, play, 2);
         Place(transport, next, 3);
+        TextBlock? monitor = null;
         if (!compact && backend.SupportsVideoComposition)
         {
-            var monitor = EditorStrings.Label("Preview · 16:9", 11);
+            monitor = EditorStrings.Label("Preview · 16:9", 11);
             monitor.Margin = new Thickness(4, 0, 0, 0);
+            monitor.IsVisible = false;
             Place(transport, monitor, 0);
         }
         positionLabel.HorizontalAlignment = HorizontalAlignment.Right;
         positionLabel.FontFamily = new FontFamily("monospace");
         positionLabel.FontSize = compact ? 10 : 12;
         Place(transport, positionLabel, 4);
+        if (!compact)
+        {
+            Grid.SetRow(positionLabel, 1);
+            Grid.SetColumn(positionLabel, 0);
+            Grid.SetColumnSpan(positionLabel, 5);
+            positionLabel.HorizontalAlignment = HorizontalAlignment.Center;
+            transport.SizeChanged += (_, args) =>
+            {
+                var wide = args.NewSize.Width >= 390;
+                if (monitor is not null) monitor.IsVisible = wide;
+                Grid.SetRow(positionLabel, wide ? 0 : 1);
+                Grid.SetColumn(positionLabel, wide ? 4 : 0);
+                Grid.SetColumnSpan(positionLabel, wide ? 1 : 5);
+                positionLabel.HorizontalAlignment = wide ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+            };
+        }
         if (compact)
             transport.SizeChanged += (_, args) =>
                 transport.ColumnDefinitions[4].Width = args.NewSize.Width < 360 ? GridLength.Auto : GridLength.Star;
@@ -801,9 +820,12 @@ internal sealed class TimelineEditor : IDisposable
             }
         }
         emptyPreview.IsVisible = !hasVideo;
-        if (!hasVideo) emptyPreview.Text = document.At(MediaKind.Video, time) is not null ? "Waiting for video file" :
-            document.DurationMs == 0 ? "Import video or audio to begin" : "No video at the playhead";
+        if (!hasVideo) UpdateEmptyPreview(time);
     }
+
+    private void UpdateEmptyPreview(long time) => emptyPreview.Text = EditorStrings.Get(
+        document.At(MediaKind.Video, time) is not null ? "Waiting for file" :
+        document.DurationMs == 0 ? "Import video or audio" : "No video at the playhead");
 
     private PlaybackLane CreateLane(bool video)
     {
@@ -1108,6 +1130,7 @@ internal sealed class TimelineEditor : IDisposable
     internal void Localize()
     {
         UpdateInspectorLabels(inspectedClip);
+        UpdateEmptyPreview(position);
         ToolTip.SetTip(play, EditorStrings.Get(clock.IsRunning ? "Pause" : "Play"));
         RefreshHeadings();
     }
