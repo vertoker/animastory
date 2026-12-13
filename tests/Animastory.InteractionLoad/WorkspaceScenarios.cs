@@ -1,0 +1,157 @@
+using Animastory;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+
+internal static partial class Scenarios
+{
+    public static void WorkspaceStress()
+    {
+        var first = "workspace-a-" + Guid.NewGuid().ToString("N")[..8];
+        var second = "workspace-b-" + Guid.NewGuid().ToString("N")[..8];
+        SeedWorkspace(first, "First Ω", 7000);
+        SeedWorkspace(second, "Second 世界", 9000);
+        var editor = new EditorView(new FakeBackend());
+        var window = Harness.Show(editor, 1280, 800);
+        try
+        {
+            Harness.Wait(editor.OpenFromProjectsAsync(first));
+            foreach (var size in new[] { new Size(1280, 800), new Size(810, 535) })
+            {
+                window.Width = size.Width;
+                window.Height = size.Height;
+                window.UpdateLayout();
+                Harness.Pump();
+                var random = new Random(12345);
+                for (var index = 0; index < 500; index++)
+                {
+                    var tab = new[] { "Media", "Script", "Video" }[random.Next(3)];
+                    Click(window, VisibleButton(editor, tab));
+                    var stateRead = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+                    Harness.Wait(stateRead);
+                    Harness.Check(System.Text.Json.JsonSerializer.SerializeToElement(stateRead.Result).GetProperty("workspace").GetString() == tab,
+                        "Workspace tab click did not select " + tab);
+                    if (index % 25 == 0)
+                    {
+                        Click(window, VisibleButton(editor, "Account"));
+                        var pane = editor.GetVisualDescendants().OfType<WorkspacePane>().First();
+                        Harness.Check(pane.IsOpen, "Account click must open the pane.");
+                        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                        Harness.Pump();
+                        Harness.Check(!pane.IsOpen, "Escape must close Account.");
+                    }
+                }
+                Click(window, VisibleButton(editor, "Script"));
+                var script = editor.GetVisualDescendants().OfType<TextEditor>().Single();
+                Harness.Check(script.Text == "First Ω", "Workspace switches must preserve the first script.");
+                Click(window, script);
+                window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.Control);
+                Harness.Check(script.SelectedText == "First Ω", "Script selection must be present before opening overlays.");
+                Click(window, VisibleButton(editor, "Settings"));
+                if (size.Width == 810)
+                {
+                    SaveWorkspaceFrame(window, "settings-810x535");
+                }
+                window.KeyTextInput("modal input");
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                Harness.Pump();
+                Harness.Check(script.Text == "First Ω", "Typing while Settings is open must not edit a hidden script.");
+                Harness.Check(script.IsKeyboardFocusWithin && script.SelectedText == "First Ω", "Closing Settings must restore script focus and selection.");
+                Click(window, VisibleButton(editor, "Projects"));
+                var projectSettings = editor.GetVisualDescendants().OfType<Button>().First(button =>
+                    button.IsEffectivelyVisible && Equals(button.Content, "Settings"));
+                Click(window, projectSettings);
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                Harness.Pump();
+                Harness.Check(!editor.DesktopCanEditScript, "First Escape must close Settings and leave Projects open.");
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                Harness.Pump();
+                Harness.Check(editor.DesktopCanEditScript, "Escape from Projects must return to the active editor.");
+                Harness.Check(script.IsKeyboardFocusWithin && script.SelectedText == "First Ω", "Closing Projects must restore script focus and selection.");
+                if (size.Width == 810)
+                {
+                    Click(window, VisibleButton(editor, "Inspector"));
+                    SaveWorkspaceFrame(window, "inspector-810x535");
+                    window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                    Harness.Pump();
+                }
+                SaveWorkspaceFrame(window, $"{(int)size.Width}x{(int)size.Height}");
+            }
+            OpenWorkspaceThroughProjects(window, editor, second);
+            editor.DesktopShowSection("Script");
+            Harness.Pump();
+            var secondScript = editor.GetVisualDescendants().OfType<TextEditor>().Single();
+            Harness.Check(secondScript.Text == "Second 世界", "Opening the second project must show its own script.");
+            CheckClipDuration(editor, 9000);
+            OpenWorkspaceThroughProjects(window, editor, first);
+            editor.DesktopShowSection("Script");
+            Harness.Pump();
+            Harness.Check(editor.GetVisualDescendants().OfType<TextEditor>().Single().Text == "First Ω", "Returning must restore the first project script.");
+            CheckClipDuration(editor, 7000);
+        }
+        finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+    }
+
+    private static void SeedWorkspace(string id, string text, long duration)
+    {
+        var open = ProjectConnection.OpenLocalAsync(id, Path.Combine(AppData.Root, "workspaces", id));
+        Harness.Wait(open);
+        var project = open.Result;
+        project.Project.Append(text);
+        var edit = project.Timeline!.EditAsync(d =>
+        {
+            d.Append(new MediaAsset("missing.mp4", "Fixture", MediaKind.Video, duration, false));
+            return true;
+        }).AsTask();
+        Harness.Wait(edit);
+        Harness.Wait(project.DisposeAsync().AsTask());
+    }
+
+    private static Button VisibleButton(EditorView editor, string name) =>
+        editor.GetVisualDescendants().OfType<Button>().First(button =>
+            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == name);
+
+    private static void CheckClipDuration(EditorView editor, long duration)
+    {
+        var read = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+        Harness.Wait(read);
+        var state = System.Text.Json.JsonSerializer.SerializeToElement(read.Result);
+        var clip = state.GetProperty("clips")[0];
+        Harness.Check(clip.GetProperty("StartMs").GetInt64() == 0 && clip.GetProperty("LengthMs").GetInt64() == duration,
+            "Project switching must preserve each timeline clip's position and duration.");
+    }
+
+    private static void OpenWorkspaceThroughProjects(Window window, EditorView editor, string id)
+    {
+        Click(window, VisibleButton(editor, "Projects"));
+        Click(window, VisibleButton(editor, "Open " + id));
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            Harness.Pump();
+            try
+            {
+                var read = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+                Harness.Wait(read);
+                if (System.Text.Json.JsonSerializer.SerializeToElement(read.Result).GetProperty("project").GetString() == id) return;
+            }
+            catch (InvalidOperationException) { }
+            Thread.Sleep(5);
+        }
+        throw new TimeoutException("Project did not open via the Projects screen: " + id);
+    }
+
+    private static void SaveWorkspaceFrame(Window window, string name)
+    {
+        var directory = Environment.GetEnvironmentVariable("ANIMASTORY_INTERACTION_SCREENSHOTS");
+        if (string.IsNullOrEmpty(directory)) return;
+        Directory.CreateDirectory(directory);
+        using var frame = window.CaptureRenderedFrame();
+        using var file = File.Create(Path.Combine(directory, "animastory-workspace-" + name + ".png"));
+        frame?.Save(file, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    }
+}

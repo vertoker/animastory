@@ -160,13 +160,18 @@ public sealed partial class EditorView
         { editorLayers.Children.Remove(settingsScreen); settingsScreen = null; }
         settingsScreen ??= BuildSettings();
         settingsScreen.IsVisible = true;
+        settingsScreen.Focusable = true;
+        settingsScreen.Focus();
         UpdatePreviewVisibility();
     }
 
     private void CloseSettings()
     {
-        if (settingsScreen is not null) settingsScreen.IsVisible = false;
+        if (settingsScreen?.IsVisible != true) return;
+        settingsScreen.IsVisible = false;
         UpdatePreviewVisibility();
+        if (projects.IsVisible) { projects.Focusable = true; projects.Focus(); }
+        else RestoreWorkspaceFocus();
     }
 
     private string settingsCategory = "Interface";

@@ -30,7 +30,8 @@ public sealed partial class EditorView
                 (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0) return;
             if (args.Key == Key.Space && args.KeyModifiers == KeyModifiers.None &&
                 (origin is Button || origin.FindAncestorOfType<Button>() is not null)) return;
-            args.Handled = TryRunWorkspaceShortcut(AppSettings.Gesture(args), allowScript: false);
+            args.Handled = TryRunWorkspaceShortcut(AppSettings.Gesture(args), allowScript: false,
+                timelineFocused: IsTimelineSurface(origin));
         }, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, args) =>
         {
@@ -63,12 +64,17 @@ public sealed partial class EditorView
 
     private bool TryRunPointerShortcut(PointerEventArgs args, string position) =>
         settingsScreen?.IsVisible == true ? settingsPointerCapture?.Invoke(args, position) == true :
-        TryRunWorkspaceShortcut(AppSettings.Gesture(position, args.KeyModifiers), IsScriptSurface(args.Source));
+        TryRunWorkspaceShortcut(AppSettings.Gesture(position, args.KeyModifiers), IsScriptSurface(args.Source),
+            args.Source is Control control && IsTimelineSurface(control));
 
     private bool IsScriptSurface(object? source) =>
         source is Control control && (control == script || control.GetVisualAncestors().Contains(script));
 
-    private bool TryRunWorkspaceShortcut(string gesture, bool allowScript)
+    private static bool IsTimelineSurface(Control control) =>
+        control is TimelineSurface or TimelineSurface.RulerInput ||
+        control.GetVisualAncestors().Any(ancestor => ancestor is TimelineSurface or TimelineSurface.RulerInput);
+
+    private bool TryRunWorkspaceShortcut(string gesture, bool allowScript, bool timelineFocused = false)
     {
         if (settingsScreen?.IsVisible == true || switching || lifetime.IsCancellationRequested) return false;
         foreach (var command in EditorShortcuts.Definitions.Keys)
@@ -76,7 +82,7 @@ public sealed partial class EditorView
             if (command <= AppCommand.Source || !settings.ShortcutMatches(command, gesture)) continue;
             if (command is >= AppCommand.Play and <= AppCommand.AudioTrack)
                 return HasOpenProject && workspaceRoot.IsVisible &&
-                    (section == WorkspaceSection.Video || section == WorkspaceSection.Media &&
+                    (section == WorkspaceSection.Video || !compact && timelineFocused || section == WorkspaceSection.Media &&
                         command is AppCommand.Import or AppCommand.InsertAsset) &&
                     timeline.RunShortcut(command, fromMedia: section == WorkspaceSection.Media);
             switch (command)

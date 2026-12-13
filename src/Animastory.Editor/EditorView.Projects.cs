@@ -222,6 +222,8 @@ public sealed partial class EditorView
         workspaceRoot.IsVisible = false;
         projects.IsVisible = true;
         projects.Refresh();
+        projects.Focusable = true;
+        projects.Focus();
         UpdatePreviewVisibility();
         return Task.CompletedTask;
     }
@@ -234,6 +236,7 @@ public sealed partial class EditorView
         projects.IsVisible = false;
         workspaceRoot.IsVisible = true;
         UpdatePreviewVisibility();
+        RestoreWorkspaceFocus();
     }
 
     private void WorkspaceChanged() => Interlocked.Exchange(ref folderChanged, 1);

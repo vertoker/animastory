@@ -33,7 +33,7 @@ public sealed partial class EditorView
         modeButton.Flyout = Menu(new[] { "Live Preview", "Source", "Reading" }.Select(mode => ActionItem(mode, () =>
         {
             SetScriptMode(mode);
-            if (!compact && scriptMode != ScriptMode.Reading) script.Focus();
+            if (!compact && scriptMode != ScriptMode.Reading) script.TextArea.Focus();
         })).ToArray());
         var bold = Tool("Bold", EditorIcon.Bold, () => Wrap("**"));
         var italic = Tool("Italic", EditorIcon.Italic, () => Wrap("*"));
@@ -212,7 +212,7 @@ public sealed partial class EditorView
                 if (end <= start) return;
                 source.Project.Attach(start, end - start, name);
                 RefreshDocument();
-                script.Focus();
+                script.TextArea.Focus();
             }, localize: false));
         }
         if (items.Count == 0)
@@ -314,7 +314,7 @@ public sealed partial class EditorView
     {
         if (script.IsReadOnly) return;
         script.Document.Replace(start, length, text);
-        script.Focus();
+        script.TextArea.Focus();
         script.TextArea.Caret.Offset = start + relativeSelection + selectionLength;
         script.Select(start + relativeSelection, selectionLength);
     }
