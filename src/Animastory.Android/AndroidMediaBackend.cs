@@ -1,12 +1,118 @@
 using System.Buffers.Binary;
 using Android.Graphics;
 using Android.Media;
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Bitmap = Avalonia.Media.Imaging.Bitmap;
 
 namespace Animastory.Mobile;
 
 internal sealed class AndroidMediaBackend() : VlcMediaBackend(960)
 {
+    protected override bool SupportsExactStill => true;
+
+    private static global::Android.Graphics.Bitmap? ReadStill(string path, long positionMs, CancellationToken cancellation)
+    {
+        using var metadata = new MediaMetadataRetriever();
+        try
+        {
+            metadata.SetDataSource(path);
+            cancellation.ThrowIfCancellationRequested();
+
+            var duration = long.TryParse(metadata.ExtractMetadata(MetadataKey.Duration), out var durationMs)
+                ? durationMs : 0;
+            var timeMs = Math.Max(0, duration > 0 ? Math.Min(positionMs, duration - 1) : positionMs);
+            var width = int.TryParse(metadata.ExtractMetadata(MetadataKey.VideoWidth), out var w) ? w : 0;
+            var height = int.TryParse(metadata.ExtractMetadata(MetadataKey.VideoHeight), out var h) ? h : 0;
+            var rotation = int.TryParse(metadata.ExtractMetadata(MetadataKey.VideoRotation), out var r) ? r : 0;
+            if (rotation is 90 or 270) (width, height) = (height, width);
+
+            global::Android.Graphics.Bitmap? ReadFrame(long time)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var largest = Math.Max(width, height);
+                if (OperatingSystem.IsAndroidVersionAtLeast(27) && largest > 960 && width > 0 && height > 0)
+                    return metadata.GetScaledFrameAtTime(time * 1000, Option.Closest,
+                        Math.Max(1, (int)((long)width * 960 / largest)),
+                        Math.Max(1, (int)((long)height * 960 / largest)));
+                return metadata.GetFrameAtTime(time * 1000, Option.Closest);
+            }
+
+            // Some decoders return no frame at the very end. Approach the end in
+            // small steps so the fallback does not skip the last available frame.
+            var decoded = ReadFrame(timeMs);
+            foreach (var offset in (ReadOnlySpan<long>)[1, 10, 25, 50])
+            {
+                if (decoded is not null || timeMs == 0) break;
+                decoded = ReadFrame(Math.Max(0, timeMs - offset));
+            }
+            return decoded;
+        }
+        finally { metadata.Release(); }
+    }
+
+    protected override Task<Bitmap?> ExtractStillAsync(string path, long positionMs, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        using var frame = ReadStill(path, positionMs, cancellation);
+        if (frame is null) return Task.FromResult<Bitmap?>(null);
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return Task.FromResult<Bitmap?>(CopyStill(frame, cancellation));
+        }
+        finally { frame.Recycle(); }
+    }
+
+    private static Bitmap CopyStill(global::Android.Graphics.Bitmap frame, CancellationToken cancellation)
+    {
+        var maxDimension = Math.Max(frame.Width, frame.Height);
+        if (maxDimension <= 960 && frame.GetConfig()?.Equals(global::Android.Graphics.Bitmap.Config.Argb8888) == true)
+        {
+            Bitmap? direct = null;
+            try
+            {
+                var source = frame.LockPixels();
+                if (source != IntPtr.Zero)
+                {
+                    try
+                    {
+                        direct = new WriteableBitmap(Avalonia.Platform.PixelFormat.Rgba8888, AlphaFormat.Opaque,
+                            source, new PixelSize(frame.Width, frame.Height), new Vector(96, 96), frame.RowBytes);
+                    }
+                    finally { frame.UnlockPixels(); }
+                    cancellation.ThrowIfCancellationRequested();
+                    return direct;
+                }
+            }
+            catch (Exception error) when (error is not OutOfMemoryException and not OperationCanceledException)
+            {
+                direct?.Dispose();
+                direct = null;
+            }
+            catch
+            {
+                direct?.Dispose();
+                throw;
+            }
+        }
+
+        using var bytes = new MemoryStream();
+        frame.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 90, bytes);
+        cancellation.ThrowIfCancellationRequested();
+        bytes.Position = 0;
+        var result = maxDimension > 960
+            ? Bitmap.DecodeToWidth(bytes, Math.Max(1, (int)((long)frame.Width * 960 / maxDimension)))
+            : new Bitmap(bytes);
+        if (cancellation.IsCancellationRequested)
+        {
+            result.Dispose();
+            cancellation.ThrowIfCancellationRequested();
+        }
+        return result;
+    }
+
     public override Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation) => Task.Run(() =>
     {
         using var metadata = new MediaMetadataRetriever();
