@@ -174,6 +174,17 @@ public sealed class TimelineDocument
         return true;
     }
 
+    internal bool CanMove(Guid id, long timeMs, Guid track)
+    {
+        var clip = FindClip(id);
+        if (clip is null) return false;
+        var moved = clip with { StartMs = timeMs, TrackId = track };
+        if (!IsValid(moved) || !Accepts(moved)) return false;
+        foreach (var other in TrackRange(track, moved.StartMs, moved.EndMs))
+            if (other.Id != id) return false;
+        return true;
+    }
+
     public bool SetAppearance(Guid id, ClipAppearance appearance)
     {
         var index = clips.FindIndex(clip => clip.Id == id && clip.Asset.Kind == MediaKind.Video);

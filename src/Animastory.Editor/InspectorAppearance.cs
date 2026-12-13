@@ -3,6 +3,9 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 
 namespace Animastory;
 
@@ -13,6 +16,7 @@ internal sealed class InspectorAppearance : StackPanel
     private readonly NumericUpDown y = Number("Position Y", -100, 100, 0);
     private readonly Slider opacity = MakeSlider("Opacity", 0, 100, 100);
     private bool syncing;
+    private readonly List<Action> cancelGestures = [];
 
     public InspectorAppearance()
     {
@@ -48,6 +52,13 @@ internal sealed class InspectorAppearance : StackPanel
     }
 
     public event Action<ClipAppearance>? Changed;
+    public event Action? GestureStarted;
+    public event Action<bool>? GestureCompleted;
+
+    public void CancelGesture()
+    {
+        foreach (var cancel in cancelGestures) cancel();
+    }
 
     public void Set(ClipAppearance appearance)
     {
@@ -61,6 +72,7 @@ internal sealed class InspectorAppearance : StackPanel
 
     private Grid Field(string label, Slider slider)
     {
+        TrackSliderGesture(slider);
         var number = Number(label + " percent", (decimal)slider.Minimum, (decimal)slider.Maximum, (decimal)slider.Value);
         slider.PropertyChanged += (_, change) =>
         {
@@ -74,7 +86,8 @@ internal sealed class InspectorAppearance : StackPanel
         };
         var caption = EditorStrings.Label(label, 12);
         caption.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        var scrub = NumericScrub.Label(caption, number, 1m);
+        var scrub = NumericScrub.Label(caption, number, 1m, started: () => GestureStarted?.Invoke(),
+            completed: committed => GestureCompleted?.Invoke(committed), registerCancel: cancelGestures.Add);
         var unit = EditorTheme.Label("%", 11);
         var values = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { number, unit } };
         var field = new Grid { ColumnDefinitions = new ColumnDefinitions("76,*,80"), ColumnSpacing = 8,
@@ -84,9 +97,76 @@ internal sealed class InspectorAppearance : StackPanel
         return field;
     }
 
-    private static Grid Axis(string label, NumericUpDown number)
+    private void TrackSliderGesture(Slider slider)
     {
-        var axis = NumericScrub.Label(EditorTheme.Label(label, 11), number, 1m);
+        IPointer? pointer = null;
+        TopLevel? top = null;
+        InputElement? capturedInput = null;
+        double initial = 0;
+        void CaptureLost(object? sender, PointerCaptureLostEventArgs e)
+        {
+            if (pointer == e.Pointer) Finish(false);
+        }
+        void WatchCapture()
+        {
+            if (pointer?.Captured is not InputElement captured || captured == capturedInput) return;
+            capturedInput?.RemoveHandler(InputElement.PointerCaptureLostEvent, CaptureLost);
+            capturedInput = captured;
+            capturedInput.AddHandler(InputElement.PointerCaptureLostEvent, CaptureLost, RoutingStrategies.Direct);
+        }
+        void Detach()
+        {
+            capturedInput?.RemoveHandler(InputElement.PointerCaptureLostEvent, CaptureLost);
+            capturedInput = null;
+            if (top is null) return;
+            top.RemoveHandler(InputElement.KeyDownEvent, KeyDown);
+            top.RemoveHandler(InputElement.PointerReleasedEvent, Released);
+            top = null;
+        }
+        void Finish(bool commit)
+        {
+            if (pointer is null) return;
+            var old = pointer;
+            pointer = null;
+            Detach();
+            if (!commit) slider.Value = initial;
+            GestureCompleted?.Invoke(commit);
+            if (!commit && old.Captured is Visual captured &&
+                (captured == slider || captured.GetVisualAncestors().Contains(slider))) old.Capture(null);
+        }
+        void KeyDown(object? sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || pointer is null) return;
+            Finish(false);
+            e.Handled = true;
+        }
+        void Released(object? sender, PointerReleasedEventArgs e)
+        {
+            if (pointer == e.Pointer) Finish(true);
+        }
+        cancelGestures.Add(() => Finish(false));
+        slider.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            if (pointer is not null || !e.GetCurrentPoint(slider).Properties.IsLeftButtonPressed) return;
+            pointer = e.Pointer;
+            initial = slider.Value;
+            top = TopLevel.GetTopLevel(slider);
+            top?.AddHandler(InputElement.KeyDownEvent, KeyDown, RoutingStrategies.Tunnel);
+            top?.AddHandler(InputElement.PointerReleasedEvent, Released, RoutingStrategies.Tunnel, handledEventsToo: true);
+            GestureStarted?.Invoke();
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        slider.AddHandler(InputElement.PointerPressedEvent, (_, _) => WatchCapture(), RoutingStrategies.Bubble, handledEventsToo: true);
+        slider.AddHandler(InputElement.PointerMovedEvent, (_, _) => WatchCapture(), RoutingStrategies.Tunnel, handledEventsToo: true);
+        slider.AddHandler(InputElement.PointerCaptureLostEvent, (_, e) =>
+        {
+            if (pointer == e.Pointer) Finish(false);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    private Grid Axis(string label, NumericUpDown number)
+    {
+        var axis = NumericScrub.Label(EditorTheme.Label(label, 11), number, 1m, started: () => GestureStarted?.Invoke(),
+            completed: committed => GestureCompleted?.Invoke(committed), registerCancel: cancelGestures.Add);
         var unit = EditorTheme.Label("%", 11);
         number.Width = double.NaN;
         number.HorizontalAlignment = HorizontalAlignment.Stretch;

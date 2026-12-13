@@ -57,7 +57,11 @@ internal static class Program
         {
             var watch = Stopwatch.StartNew();
             try { scenario.Invoke(null, null); }
-            catch (TargetInvocationException error) { throw error.InnerException ?? error; }
+            catch (TargetInvocationException error) when (error.InnerException is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+                throw;
+            }
             Console.WriteLine($"PASS {scenario.Name}: {watch.Elapsed.TotalMilliseconds:F0} ms");
         }
         return 0;

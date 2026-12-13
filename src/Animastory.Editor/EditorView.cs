@@ -765,7 +765,7 @@ public sealed partial class EditorView : UserControl
         SelectWorkspace(WorkspaceSection.Script);
         var clip = clips[clipList.SelectedIndex];
         if (start + clip.Length > script.Document.TextLength) return;
-        script.Focus();
+        script.TextArea.Focus();
         script.Select(start, clip.Length);
         script.ScrollToLine(script.Document.GetLineByOffset(start).LineNumber);
     }
@@ -801,6 +801,7 @@ public sealed partial class EditorView : UserControl
 
     private async Task ReleaseReplicaAsync()
     {
+        timeline.CancelInspectorGesture();
         await timeline.FlushAppearancesAsync();
         if (binding is not null)
         {

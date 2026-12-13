@@ -1,0 +1,14 @@
+# Headless interaction load tests
+
+Run with the .NET 10 SDK:
+
+```powershell
+dotnet run --project tests/Animastory.InteractionLoad
+dotnet run --project tests/Animastory.InteractionLoad -- TimelineDrag
+```
+
+The optional argument selects one scenario. The parent starts a separate child with a 120-second watchdog and a temporary application data directory. The child clears inherited project, server and profiling environment variables. Avalonia Headless and Skia render actual windows and route synthetic input without moving the system pointer or interacting with the user's projects. Each run deletes its temporary directory.
+
+The timeline scenarios exercise 1,200 repeated clicks, a captured ruler drag, focus, right-click context and a seeded sequence of 1,100 selections with 11 zoom changes over 144 clips on four lanes. The drag scenario performs 100 successful cross-track moves with 400 intermediate pointer movements and ten cancelled or invalid drops. It also checks snapping, incompatible lanes, Escape, lost capture, an outside drop, touch movement, zoom and scroll, concurrent changes and reopening the project. Inspector, Markdown and workspace scenarios exercise their own routed interactions and persistence. Scenario counts and timing are printed to the console.
+
+This suite runs a headless desktop layout with a fake media backend. It does not measure video decoding, physical hardware or operating-system window behavior. The optional `ANIMASTORY_INTERACTION_SCREENSHOT` environment variable saves a drag preview image to an explicit local path for visual review.

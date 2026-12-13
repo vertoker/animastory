@@ -54,6 +54,9 @@ internal sealed class TimelineEditor : IDisposable
     private readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromMilliseconds(240) };
     private readonly SemaphoreSlim appearanceWriter = new(1, 1);
     private readonly Dictionary<Guid, ClipAppearance> pendingAppearances = [];
+    private Guid? appearanceGestureClip;
+    private ClipAppearance appearanceGestureStart;
+    private ClipAppearance? appearanceGesturePreviousPending;
     private TimelineClip? inspectedClip;
     private readonly ListBox libraryList = new() { Background = Brushes.Transparent };
     private readonly TextBlock libraryEmpty = EditorStrings.Label("No media imported");
@@ -113,6 +116,8 @@ internal sealed class TimelineEditor : IDisposable
         inspectedFields.Children.Add(timing);
         inspectorAppearance.IsVisible = false;
         inspectorAppearance.Changed += OnAppearanceChanged;
+        inspectorAppearance.GestureStarted += BeginAppearanceGesture;
+        inspectorAppearance.GestureCompleted += CompleteAppearanceGesture;
         appearanceTimer.Tick += async (_, _) =>
         {
             appearanceTimer.Stop();
@@ -138,6 +143,7 @@ internal sealed class TimelineEditor : IDisposable
             Seek(time);
         };
         surface.Scrubbed += ScrubTo;
+        surface.ClipMoveRequested += (clip, track, start) => _ = MoveDraggedClipAsync(clip, track, start);
         scrubPreview.Tick += (_, _) => DecodeScrubPosition();
 
         viewport.Children.Add(picture);
@@ -328,6 +334,8 @@ internal sealed class TimelineEditor : IDisposable
 
     public void SetWorkspace(WorkspaceTimeline? next)
     {
+        surface.CancelPendingDrag();
+        inspectorAppearance.CancelGesture();
         CancelScrub();
         Pause();
         if (workspace is not null) workspace.Changed -= OnWorkspaceChanged;
@@ -362,6 +370,7 @@ internal sealed class TimelineEditor : IDisposable
         var trackChanges = !document.Tracks.SequenceEqual(current.Tracks);
         var editsChanged = trackChanges || !document.Clips.SequenceEqual(current.Clips);
         document = current;
+        if (selected is Guid id && document.FindClip(id) is null) selected = null;
         surface.Document = document;
         var transfer = workspace?.TransferStatus;
         transferMessage.Text = transfer;
@@ -510,6 +519,26 @@ internal sealed class TimelineEditor : IDisposable
         ShowClip(source.Snapshot().Clips.Single(clip => clip.Id == id));
     }
 
+    private async Task MoveDraggedClipAsync(TimelineClip original, Guid track, long start)
+    {
+        if (workspace is not { } source) return;
+        var cancellation = workspaceLifetime.Token;
+        try
+        {
+            var moved = await source.EditAsync(next =>
+            {
+                if (next.FindClip(original.Id) != original) return false;
+                return next.Move(original.Id, start, track);
+            }, cancellation, "Moved clip", original.Asset.Name);
+            if (cancellation.IsCancellationRequested || workspace != source) return;
+            if (!moved) { SetMessage("Choose a compatible track and an open time range."); return; }
+            SetMessage(null);
+            if (source.Snapshot().FindClip(original.Id) is { } clip) ShowClip(clip);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception error) { SetMessage(error.Message); }
+    }
+
     internal async Task<TimelineClip> ImportAsync(Stream input, string name, Guid? track, long? start)
     {
         var source = workspace ?? throw new InvalidOperationException("Open a workspace first.");
@@ -613,7 +642,7 @@ internal sealed class TimelineEditor : IDisposable
         }
     }
 
-    private async Task ChangeAsync(string action, Func<TimelineDocument, Guid, Guid?> apply)
+    private async Task ChangeAsync(string action, Func<TimelineDocument, Guid, Guid?> apply, bool clearSelection = false)
     {
         if (selected is not Guid id || workspace is not { } current) return;
         Activated?.Invoke();
@@ -629,7 +658,7 @@ internal sealed class TimelineEditor : IDisposable
                 return;
             }
             SetMessage(null);
-            selected = result;
+            if (selected == id) selected = clearSelection ? null : result;
             Pause();
             RefreshWorkspace(assetsChanged: false);
             Seek(Math.Min(position, document.DurationMs));
@@ -824,6 +853,32 @@ internal sealed class TimelineEditor : IDisposable
 
     private ClipAppearance AppearanceFor(TimelineClip clip) => pendingAppearances.GetValueOrDefault(clip.Id, clip.Visual);
 
+    internal void CancelInspectorGesture() => inspectorAppearance.CancelGesture();
+
+    private void BeginAppearanceGesture()
+    {
+        if (inspectedClip is not { } clip) return;
+        appearanceGestureClip = clip.Id;
+        appearanceGestureStart = AppearanceFor(clip);
+        appearanceGesturePreviousPending = pendingAppearances.TryGetValue(clip.Id, out var previous) ? previous : null;
+        appearanceTimer.Stop();
+    }
+
+    private void CompleteAppearanceGesture(bool committed)
+    {
+        if (appearanceGestureClip is not Guid id) return;
+        appearanceGestureClip = null;
+        if (!committed || pendingAppearances.GetValueOrDefault(id) == appearanceGestureStart)
+        {
+            if (appearanceGesturePreviousPending is { } previous) pendingAppearances[id] = previous;
+            else pendingAppearances.Remove(id);
+            PendingAppearanceChanged?.Invoke();
+            ApplyAppearances();
+        }
+        appearanceGesturePreviousPending = null;
+        if (pendingAppearances.Count > 0) appearanceTimer.Start();
+    }
+
     private void OnAppearanceChanged(ClipAppearance appearance)
     {
         if (workspace is null || inspectedClip is not { } clip || AppearanceFor(clip) == appearance) return;
@@ -831,7 +886,7 @@ internal sealed class TimelineEditor : IDisposable
         PendingAppearanceChanged?.Invoke();
         ApplyAppearances();
         appearanceTimer.Stop();
-        appearanceTimer.Start();
+        if (appearanceGestureClip is null) appearanceTimer.Start();
     }
 
     internal async Task FlushAppearancesAsync()
@@ -843,7 +898,8 @@ internal sealed class TimelineEditor : IDisposable
             while (workspace is { } source && pendingAppearances.Count > 0)
             {
                 var cancellation = workspaceLifetime.Token;
-                var changes = pendingAppearances.ToArray();
+                var changes = pendingAppearances.Where(pair => pair.Key != appearanceGestureClip).ToArray();
+                if (changes.Length == 0) break;
                 await source.EditAsync(next =>
                 {
                     foreach (var (id, appearance) in changes) next.SetAppearance(id, appearance);
@@ -888,15 +944,19 @@ internal sealed class TimelineEditor : IDisposable
         }
     }
 
-    private Task ChangeClipAsync(AppCommand command) => command switch
+    private Task ChangeClipAsync(AppCommand command)
     {
-        AppCommand.Split => ChangeAsync("Split clip", (copy, id) => copy.Split(id, position)?.Id),
-        AppCommand.TrimStart => ChangeAsync("Trimmed clip start", (copy, id) => copy.TrimStart(id, position) ? id : null),
-        AppCommand.TrimEnd => ChangeAsync("Trimmed clip end", (copy, id) => copy.TrimEnd(id, position) ? id : null),
-        AppCommand.MoveClip => ChangeAsync("Moved clip", (copy, id) => copy.Move(id, position) ? id : null),
-        AppCommand.RemoveClip => ChangeAsync("Removed clip", (copy, id) => copy.Remove(id) ? id : null),
-        _ => Task.CompletedTask
-    };
+        var target = position;
+        return command switch
+        {
+            AppCommand.Split => ChangeAsync("Split clip", (copy, id) => copy.Split(id, target)?.Id),
+            AppCommand.TrimStart => ChangeAsync("Trimmed clip start", (copy, id) => copy.TrimStart(id, target) ? id : null),
+            AppCommand.TrimEnd => ChangeAsync("Trimmed clip end", (copy, id) => copy.TrimEnd(id, target) ? id : null),
+            AppCommand.MoveClip => ChangeAsync("Moved clip", (copy, id) => copy.Move(id, target) ? id : null),
+            AppCommand.RemoveClip => ChangeAsync("Removed clip", (copy, id) => copy.Remove(id) ? id : null, clearSelection: true),
+            _ => Task.CompletedTask
+        };
+    }
 
     internal bool RunShortcut(AppCommand command, bool fromMedia)
     {
@@ -1010,6 +1070,7 @@ internal sealed class TimelineEditor : IDisposable
         if (inspectedClip != clip || inspectedFields.IsVisible != (clip is not null))
         {
             var selectionChanged = inspectedClip?.Id != clip?.Id;
+            if (selectionChanged) inspectorAppearance.CancelGesture();
             inspectedClip = clip;
             inspectedFields.IsVisible = clip is not null;
             UpdateInspectorLabels(clip);
