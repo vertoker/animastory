@@ -160,6 +160,25 @@ internal static partial class Scenarios
     private static void OpenWorkspaceThroughProjects(Window window, EditorView editor, string id, bool requireScrolled = false)
     {
         Click(window, VisibleButton(editor, "Projects"));
+        Click(window, ProjectCardInView(window, editor, id, requireScrolled));
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            Harness.Pump();
+            try
+            {
+                var read = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+                Harness.Wait(read);
+                if (System.Text.Json.JsonSerializer.SerializeToElement(read.Result).GetProperty("project").GetString() == id) return;
+            }
+            catch (InvalidOperationException) { }
+            Thread.Sleep(5);
+        }
+        throw new TimeoutException("Project did not open via the Projects screen: " + id);
+    }
+
+    private static Button ProjectCardInView(Window window, EditorView editor, string id, bool requireScrolled = false)
+    {
         var target = VisibleButton(editor, "Open " + id);
         var scroll = target.GetVisualAncestors().OfType<ScrollViewer>().First();
         var scrollPoint = scroll.TranslatePoint(new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2), window)
@@ -179,28 +198,15 @@ internal static partial class Scenarios
         }
         for (var step = 0; step < 60 && !IsClickable(); step++)
         {
+            var position = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window);
             window.MouseMove(scrollPoint);
-            window.MouseWheel(scrollPoint, new Vector(0, -3));
+            window.MouseWheel(scrollPoint, new Vector(0, position is { } point && point.Y < scrollPoint.Y ? 3 : -3));
             Harness.Pump();
             window.UpdateLayout();
         }
         Harness.Check(IsClickable(), "The project card must be in the viewport and receive input before clicking.");
         if (requireScrolled) Harness.Check(scroll.Offset.Y > 0, "The populated project list must have been scrolled.");
-        Click(window, target);
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
-        {
-            Harness.Pump();
-            try
-            {
-                var read = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
-                Harness.Wait(read);
-                if (System.Text.Json.JsonSerializer.SerializeToElement(read.Result).GetProperty("project").GetString() == id) return;
-            }
-            catch (InvalidOperationException) { }
-            Thread.Sleep(5);
-        }
-        throw new TimeoutException("Project did not open via the Projects screen: " + id);
+        return target;
     }
 
     private static void SaveWorkspaceFrame(Window window, string name)

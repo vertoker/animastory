@@ -141,6 +141,7 @@ internal sealed class ProjectsView : UserControl
             new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 7, LineSpacing = 6, Children = { saveDetails, chooseLogo, cancelDetails } }
         } }, new Thickness(16), radius: 12));
         feedback.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetName(feedback, "Project feedback");
         feedback.Foreground = EditorTheme.DangerText;
         var projectsHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 3, 0, 0) };
         projectsHeader.Children.Add(EditorStrings.Title("Your projects", 18));

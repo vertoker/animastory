@@ -31,6 +31,7 @@ public sealed partial class EditorView : UserControl
     private readonly Button disconnect = EditorStrings.Button("Disconnect server");
     private readonly TextBox displayName = new() { MaxLength = 60 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
+    private readonly Func<string, string, CancellationToken, Task<ProjectConnection>> openLocalProject;
     private readonly ListBox clipList = new() { Background = Brushes.Transparent };
     private readonly CancellationTokenSource lifetime = new();
     private readonly MarkdownView markdown;
@@ -41,6 +42,7 @@ public sealed partial class EditorView : UserControl
     private bool switching;
     private CancellationTokenSource? openingProject;
     private Task? openingProjectFinished;
+    private bool returnFocusAfterCancellation;
     private string? linkedAccessToken;
     private readonly Border projectLoadingBar = new() { IsVisible = false };
     private readonly TextBlock projectLoadingText = EditorTheme.Label("");
@@ -74,8 +76,10 @@ public sealed partial class EditorView : UserControl
     public EditorView(IMediaBackend mediaBackend, bool compact = false)
         : this(mediaBackend, AppSettings.Load(), compact) { }
 
-    internal EditorView(IMediaBackend mediaBackend, AppSettings settings, bool compact = false)
+    internal EditorView(IMediaBackend mediaBackend, AppSettings settings, bool compact = false,
+        Func<string, string, CancellationToken, Task<ProjectConnection>>? openLocalProject = null)
     {
+        this.openLocalProject = openLocalProject ?? ProjectConnection.OpenLocalAsync;
         this.settings = settings;
         this.compact = compact;
         if (compact) address.Text = "https://animastory.vertoker.net";
@@ -436,6 +440,7 @@ public sealed partial class EditorView : UserControl
         cancelProjectLoading.MinWidth = cancelProjectLoading.MinHeight = compact ? 44 : 34;
         cancelProjectLoading.Click += (_, _) =>
         {
+            returnFocusAfterCancellation = cancelProjectLoading.IsKeyboardFocusWithin;
             cancelProjectLoading.IsEnabled = false;
             projectLoadingText.Text = EditorStrings.Get("Cancelling…");
             openingProject?.Cancel();
@@ -478,6 +483,7 @@ public sealed partial class EditorView : UserControl
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellation);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         openingProject = operation;
+        returnFocusAfterCancellation = false;
         openingProjectFinished = finished.Task;
         projectLoadingText.Text = EditorStrings.Get(linkServer ? "Linking workspace…" : "Opening workspace…") + " " + id;
         projectLoadingBar.IsVisible = true;
@@ -509,7 +515,7 @@ public sealed partial class EditorView : UserControl
             else
             {
                 if (needsCurrentCache) await ReleasePreviousAsync();
-                replica = await ProjectConnection.OpenLocalAsync(id, directory, operation.Token);
+                replica = await openLocalProject(id, directory, operation.Token);
             }
             await PrepareReplicaAsync(replica, operation.Token);
             if (restore is not null)
@@ -569,6 +575,9 @@ public sealed partial class EditorView : UserControl
         }
         finally
         {
+            var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+            var restoreAfterCancel = operation.IsCancellationRequested && returnFocusAfterCancellation &&
+                (focused is null || focused == cancelProjectLoading);
             if (currentId is not null) projectId.Text = currentId;
             switching = false;
             openingProject = null;
@@ -580,6 +589,14 @@ public sealed partial class EditorView : UserControl
             if (!lifetime.IsCancellationRequested) RefreshPreview();
             if (restoreFocusAfterOpen && currentId == id && TopLevel.GetTopLevel(this) is Window { IsActive: true })
                 RestoreWorkspaceFocus();
+            else if (restoreAfterCancel && settingsScreen?.IsVisible != true && TopLevel.GetTopLevel(this) is Window { IsActive: true })
+            {
+                if (projects.IsVisible) projects.Focus();
+                else RestoreWorkspaceFocus();
+            }
+            else if (initiatedFromProjects && projects.IsVisible && focused is null && settingsScreen?.IsVisible != true &&
+                TopLevel.GetTopLevel(this) is Window { IsActive: true })
+                projects.Focus();
             finished.TrySetResult();
         }
     }
