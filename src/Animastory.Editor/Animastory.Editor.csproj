@@ -7,6 +7,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Animastory.Tests" />
     <InternalsVisibleTo Include="Animastory.TimelineLoad" />
+    <InternalsVisibleTo Include="Animastory.InteractionLoad" />
     <EmbeddedResource Include="Resources/Strings/*.json" LogicalName="Animastory.Strings.%(Filename)%(Extension)" />
     <AvaloniaResource Include="Assets/Controls/*.png" />
   </ItemGroup>
