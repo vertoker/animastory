@@ -13,6 +13,10 @@ internal static partial class Scenarios
     {
         var first = "workspace-a-" + Guid.NewGuid().ToString("N")[..8];
         var second = "workspace-b-" + Guid.NewGuid().ToString("N")[..8];
+        // Earlier scenarios also create workspaces. Reproduce a list that requires scrolling
+        // even when this test runs on its own.
+        for (var index = 0; index < 12; index++)
+            Directory.CreateDirectory(Path.Combine(AppData.Root, "workspaces", $"a-fixture-{index:D2}"));
         SeedWorkspace(first, "First Ω", 7000);
         SeedWorkspace(second, "Second 世界", 9000);
         var editor = new EditorView(new FakeBackend());
@@ -156,7 +160,33 @@ internal static partial class Scenarios
     private static void OpenWorkspaceThroughProjects(Window window, EditorView editor, string id)
     {
         Click(window, VisibleButton(editor, "Projects"));
-        Click(window, VisibleButton(editor, "Open " + id));
+        var target = VisibleButton(editor, "Open " + id);
+        var scroll = target.GetVisualAncestors().OfType<ScrollViewer>().First();
+        var scrollPoint = scroll.TranslatePoint(new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2), window)
+            ?? throw new InvalidOperationException("Projects list is not attached to window.");
+        bool IsClickable()
+        {
+            var center = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window);
+            if (center is not { } point || point.X < 0 || point.Y < 0 || point.X >= window.Bounds.Width || point.Y >= window.Bounds.Height) return false;
+            var hit = window.InputHitTest(point) as Visual;
+            return hit == target || hit?.GetVisualAncestors().Contains(target) == true;
+        }
+        if (id.StartsWith("workspace-b-", StringComparison.Ordinal))
+        {
+            var before = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window);
+            Harness.Check(!IsClickable(), $"The populated list must initially place the second project outside hit-testable view: {before}, window {window.Bounds}.");
+            Console.WriteLine($"Projects card before scrolling: {before}; viewport window {window.Bounds.Size}.");
+        }
+        for (var step = 0; step < 60 && !IsClickable(); step++)
+        {
+            window.MouseMove(scrollPoint);
+            window.MouseWheel(scrollPoint, new Vector(0, -3));
+            Harness.Pump();
+            window.UpdateLayout();
+        }
+        Harness.Check(IsClickable(), "The project card must be in the viewport and receive input before clicking.");
+        Harness.Check(scroll.Offset.Y > 0, "The populated project list must have been scrolled.");
+        Click(window, target);
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (DateTime.UtcNow < deadline)
         {
