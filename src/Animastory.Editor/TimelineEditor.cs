@@ -695,7 +695,7 @@ internal sealed class TimelineEditor : IDisposable
     private void TogglePlayback()
     {
         if (scrubbing) return;
-        if (clock.IsRunning) { Pause(); return; }
+        if (clock.IsRunning) { Pause(); RefreshPlayback(seek: true); return; }
         if (document.DurationMs == 0) return;
         if (position == document.DurationMs) Seek(0);
         clockStart = position;

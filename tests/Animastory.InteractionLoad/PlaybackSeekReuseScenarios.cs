@@ -40,7 +40,13 @@ internal static partial class Scenarios
             Harness.Check(transport.Opens == opens && transport.LastSeek == 500, "A second clip of the same file must reuse the decoder with its own offset.");
             editor.SetPlayback(true); editor.Seek(6500); Harness.Pump();
             Harness.Check(transport.Opens == opens && transport.LastSeek == 500 && transport.Playing, "Playing seeks must retain the decoder and playback state.");
-            editor.SetPlayback(false); editor.Seek(9500); Harness.Pump();
+            var beforePauseSeeks = transport.Seeks;
+            editor.SetPlayback(false);
+            Harness.Check(!transport.Playing && transport.Seeks == beforePauseSeeks + 1 && transport.LastSeek == 500,
+                "Manual pause must request the current source frame once.");
+            editor.SetPlayback(false);
+            Harness.Check(transport.Seeks == beforePauseSeeks + 1, "Repeated pause must not request the frame again.");
+            editor.Seek(9500); Harness.Pump();
             Harness.Check(transport.Opens == opens + 1 && !transport.Playing && transport.LastOpenPosition == 500, "Changing file must open the new file at the requested offset and preserve pause.");
             editor.Seek(3500); Harness.Pump();
             Harness.Check(transport.Opens == opens + 2 && transport.LastOpenPosition == 500, "Returning to a previous file must reopen it.");
@@ -71,11 +77,12 @@ internal sealed class RecordingSeekTransport : IMediaTransport
     public event Action<string>? Failed { add { } remove { } }
     public int Opens { get; private set; }
     public int Clears { get; private set; }
+    public int Seeks { get; private set; }
     public long LastSeek { get; private set; } = -1;
     public long LastOpenPosition { get; private set; } = -1;
     public bool Playing { get; private set; }
     public void Open(string path, long positionMs, bool playing) { Opens++; LastOpenPosition = positionMs; Playing = playing; }
-    public void Seek(long positionMs) => LastSeek = positionMs;
+    public void Seek(long positionMs) { Seeks++; LastSeek = positionMs; }
     public void SetPlaying(bool playing) => Playing = playing;
     public void Clear() => Clears++;
     public void Dispose() { }
