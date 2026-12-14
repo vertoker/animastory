@@ -38,7 +38,17 @@ internal static class TimelineExport
             if (kind == ExportKind.Interchange)
                 await WriteXmlAsync(document, tracks, selected, paths, temporary, cancellation);
             else
-                await RenderAsync(document.DurationMs, tracks, selected, paths, temporary, kind, progress, cancellation);
+            {
+                var inputs = selected.Where(c => kind switch
+                {
+                    ExportKind.SilentVideo => c.Asset.Kind == MediaKind.Video,
+                    ExportKind.Audio => c.Asset.HasAudio,
+                    _ => true
+                }).OrderBy(c => c.StartMs).ToArray();
+                if (inputs.Length > BatchSize)
+                    await RenderBatchesAsync(document.DurationMs, tracks, inputs, paths, temporary, kind, progress, cancellation);
+                else await RenderAsync(document.DurationMs, tracks, inputs, paths, temporary, kind, progress, cancellation);
+            }
             cancellation.ThrowIfCancellationRequested();
             File.Move(temporary, target, overwrite: false);
             progress?.Report(1);
@@ -46,8 +56,61 @@ internal static class TimelineExport
         finally { File.Delete(temporary); }
     }
 
-    private static async Task RenderAsync(long duration, TimelineTrack[] tracks, TimelineClip[] clips,
+    // One long filter graph keeps every decoder alive. Split on a multiple of three frames
+    // (100 ms at 30 fps), keeping clips straddling a boundary and advancing their source in.
+    private const int BatchSize = 24;
+    private sealed class SliceProgress(IProgress<double>? target, double from, double length) : IProgress<double>
+    {
+        public void Report(double value) => target?.Report(from + value * length);
+    }
+
+    private static async Task RenderBatchesAsync(long duration, TimelineTrack[] tracks, TimelineClip[] sorted,
         Dictionary<MediaAsset, string> paths, string output, ExportKind kind, IProgress<double>? progress, CancellationToken cancellation)
+    {
+        var staging = Directory.CreateTempSubdirectory("animastory-render-");
+        try
+        {
+            long start = 0;
+            var manifest = new StringBuilder("ffconcat version 1.0\n");
+            var part = 0;
+            while (start < duration)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var pending = sorted.Where(c => c.EndMs > start);
+                var boundary = pending.Skip(BatchSize).FirstOrDefault();
+                var end = boundary is null ? duration : boundary.StartMs / 100 * 100;
+                if (end <= start)
+                {
+                    // More than one batch already active at this instant. Advance to the next distinct group.
+                    var next = pending.FirstOrDefault(c => c.StartMs >= start + 100);
+                    end = next is null ? duration : next.StartMs / 100 * 100;
+                }
+                var slice = pending.TakeWhile(c => c.StartMs < end).Select(c =>
+                {
+                    var first = Math.Max(start, c.StartMs);
+                    return c with { InMs = c.Asset.IsStill ? 0 : c.SourceTime(first), StartMs = first - start,
+                        LengthMs = Math.Min(end, c.EndMs) - first };
+                }).ToArray();
+                var name = $"segment-{part++:D6}.mkv";
+                await RenderAsync(end - start, tracks, slice, paths, Path.Combine(staging.FullName, name), kind,
+                    new SliceProgress(progress, .96 * start / duration, .96 * (end - start) / duration), cancellation, true);
+                manifest.Append("file ").Append(name).Append("\nduration ").Append(Seconds(end - start)).Append('\n');
+                start = end;
+            }
+            var file = Path.Combine(staging.FullName, "segments.ffconcat");
+            await File.WriteAllTextAsync(file, manifest.ToString(), cancellation);
+            var join = new ProcessStartInfo("ffmpeg") { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+            foreach (var arg in new[] { "-v", "error", "-nostdin", "-y", "-f", "concat", "-safe", "1", "-i", file,
+                "-c:v", "copy", "-c:a", kind == ExportKind.Audio ? "pcm_s16le" : "aac", "-t", Seconds(duration),
+                "-progress", "pipe:1", "-f", kind == ExportKind.Audio ? "wav" : "mp4", output }) join.ArgumentList.Add(arg);
+            await RunAsync(join, duration, new SliceProgress(progress, .96, .04), cancellation);
+        }
+        finally { staging.Delete(recursive: true); }
+    }
+
+    private static async Task RenderAsync(long duration, TimelineTrack[] tracks, TimelineClip[] clips,
+        Dictionary<MediaAsset, string> paths, string output, ExportKind kind, IProgress<double>? progress, CancellationToken cancellation,
+        bool intermediate = false)
     {
         var video = kind is ExportKind.Movie or ExportKind.SilentVideo;
         var audio = kind is ExportKind.Movie or ExportKind.Audio;
@@ -71,8 +134,12 @@ internal static class TimelineExport
             {
                 var c = inputs[i]; if (c.Asset.Kind != MediaKind.Video) continue;
                 var v = c.Visual;
-                filters.Add($"[{i}:v]trim=start={(c.Asset.IsStill ? "0" : Seconds(c.InMs))}:duration={Seconds(c.LengthMs)},setpts=PTS-STARTPTS+{Seconds(c.StartMs)}/TB,scale=w='trunc(min(1280/iw,720/ih)*iw*{N(v.Scale)}/2)*2':h='trunc(min(1280/iw,720/ih)*ih*{N(v.Scale)}/2)*2',setsar=1,format=rgba,colorchannelmixer=aa={N(v.Opacity)}[v{layer}]");
-                filters.Add($"[base{layer}][v{layer}]overlay=x='(W-w)/2+{N(v.X)}*W':y='(H-h)/2+{N(v.Y)}*H':eof_action=pass:repeatlast=0:enable='gte(t,{Seconds(c.StartMs)})*lt(t,{Seconds(c.EndMs)})'[base{layer + 1}]");
+                // The first project frame whose timestamp is at or after the boundary.
+                // Comparing floating t against decimal seconds can miss a frame at an exact cut.
+                var first = (c.StartMs * 30 + 999) / 1000;
+                var after = (c.EndMs * 30 + 999) / 1000;
+                filters.Add($"[{i}:v]trim=start={(c.Asset.IsStill ? "0" : Seconds(c.InMs))}:duration={Seconds(c.LengthMs)},setpts=PTS-STARTPTS,fps=30:eof_action=pass,setpts=PTS+{first},scale=w='trunc(min(1280/iw,720/ih)*iw*{N(v.Scale)}/2)*2':h='trunc(min(1280/iw,720/ih)*ih*{N(v.Scale)}/2)*2',setsar=1,format=rgba,colorchannelmixer=aa={N(v.Opacity)}[v{layer}]");
+                filters.Add($"[base{layer}][v{layer}]overlay=x='(W-w)/2+{N(v.X)}*W':y='(H-h)/2+{N(v.Y)}*H':eof_action=repeat:repeatlast=1:enable='gte(n,{first})*lt(n,{after})'[base{layer + 1}]");
                 layer++;
             }
             filters.Add($"[base{layer}]format=yuv420p[vout]");
@@ -91,8 +158,14 @@ internal static class TimelineExport
         }
         Add("-filter_complex", string.Join(';', filters));
         if (video) Add("-map", "[vout]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30");
-        if (audio) Add("-map", "[aout]", "-c:a", kind == ExportKind.Audio ? "pcm_s16le" : "aac");
-        Add("-t", Seconds(duration), "-progress", "pipe:1", "-f", kind == ExportKind.Audio ? "wav" : "mp4", output);
+        if (audio) Add("-map", "[aout]", "-c:a", intermediate || kind == ExportKind.Audio ? "pcm_s16le" : "aac");
+        Add("-t", Seconds(duration), "-progress", "pipe:1", "-f", intermediate ? "matroska" : kind == ExportKind.Audio ? "wav" : "mp4", output);
+        await RunAsync(psi, duration, progress, cancellation);
+    }
+
+    private static async Task RunAsync(ProcessStartInfo psi, long duration, IProgress<double>? progress, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
         using var process = Process.Start(psi) ?? throw new InvalidOperationException("Unable to start FFmpeg.");
         using var registration = cancellation.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } });
         var stderr = process.StandardError.ReadToEndAsync();

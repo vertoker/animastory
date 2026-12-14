@@ -83,6 +83,59 @@ public sealed class TimelineExportTests
     }
 
     [Fact]
+    public async Task DecimalCutStartsWithTheFirstFrameAndDoesNotBleedIntoTheGap()
+    {
+        var root = Directory.CreateTempSubdirectory("animastory-frames-");
+        try
+        {
+            string FilePath(string name) => Path.Combine(root.FullName, name);
+            await Run("-f", "lavfi", "-i", "color=red:s=64x64:r=30:d=0.1", "-threads", "1", FilePath("red.mp4"));
+            await Run("-f", "lavfi", "-i", "color=blue:s=64x64:r=30:d=0.1", "-threads", "1", FilePath("blue.mp4"));
+            var doc = new TimelineDocument();
+            var lane = doc.Tracks[0].Id;
+            var red = new MediaAsset("red.mp4", "Red", MediaKind.Video, 100, false);
+            doc.Insert(red, lane, 300);
+            doc.Insert(red with { FileName = "blue.mp4" }, lane, 400);
+            doc.Insert(red, lane, 600);
+            var movie = FilePath("movie.mp4");
+            await TimelineExport.WriteAsync(doc, asset => FilePath(asset.FileName), movie, ExportKind.SilentVideo, null, null, default);
+            var rgb = await Run("-i", movie, "-vf", "crop=32:32,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1");
+            Assert.Equal(21 * 3, rgb.Length);
+            for (int n = 0; n < 21; n++)
+            {
+                var redExpected = n is >= 9 and < 12 or >= 18;
+                var blueExpected = n is >= 12 and < 15;
+                Assert.True((rgb[n * 3] > 100) == redExpected && (rgb[n * 3 + 2] > 100) == blueExpected,
+                    $"Incorrect color at frame {n}: {rgb[n * 3]} {rgb[n * 3 + 2]}");
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task BatchedMoviePreservesOverlappingAudioAcrossSegmentBoundary()
+    {
+        var root = Directory.CreateTempSubdirectory("animastory-join-");
+        try
+        {
+            string FilePath(string name) => Path.Combine(root.FullName, name);
+            await Run("-f", "lavfi", "-i", "color=red:s=64x64:r=30:d=0.1", "-threads", "1", FilePath("red.mp4"));
+            await Run("-f", "lavfi", "-i", "sine=frequency=320:duration=2.7", FilePath("tone.wav"));
+            var doc = new TimelineDocument();
+            doc.Append(new MediaAsset("tone.wav", "Sound", MediaKind.Audio, 2700, true));
+            for (int i = 0; i < 27; i++) doc.Append(new MediaAsset("red.mp4", "Frame", MediaKind.Video, 100, false));
+            var movie = FilePath("movie.mp4");
+            await TimelineExport.WriteAsync(doc, asset => FilePath(asset.FileName), movie, ExportKind.Movie, null, null, default);
+            var rgb = await Run("-i", movie, "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1");
+            Assert.Equal(81 * 3, rgb.Length);
+            for (var i = 0; i < rgb.Length; i += 3) Assert.True(rgb[i] > 45, $"Frame {i / 3} was black.");
+            var sound = await Run("-ss", "2.4", "-i", movie, "-t", "0.1", "-f", "s16le", "pipe:1");
+            Assert.Contains(sound, b => b != 0);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task TrimOffsetsAndUnselectedMediaAreHonored()
     {
         var dir = Path.Combine(Path.GetTempPath(), "animastory-trim-" + Guid.NewGuid());
@@ -156,9 +209,9 @@ public sealed class TimelineExportTests
     [Fact]
     public async Task ExportLocalLessonWhenRequested()
     {
-        if (Environment.GetEnvironmentVariable("ANIMASTORY_TEST_LESSON") != "1") return;
-        var editing = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Animastory", "workspaces", "math-quadratics", "editing");
-        var target = Environment.GetEnvironmentVariable("ANIMASTORY_TEST_LESSON_OUTPUT") ?? @"D:\Projects\video\math-lesson\Animastory-export.mp4";
+        if (Environment.GetEnvironmentVariable("ANIMASTORY_TEST_LESSON") is not { Length: > 0 } editing) return;
+        var target = Environment.GetEnvironmentVariable("ANIMASTORY_TEST_LESSON_OUTPUT")
+            ?? throw new InvalidOperationException("Set ANIMASTORY_TEST_LESSON_OUTPUT to a new MP4 path.");
         Assert.False(File.Exists(target), "Lesson export already exists.");
         var doc = TimelineDocument.Load(Path.Combine(editing, "timeline.json"));
         await TimelineExport.WriteAsync(doc, a => Path.Combine(editing, "media", a.Sha256 ?? a.FileName), target, ExportKind.Movie, null, null, default);
