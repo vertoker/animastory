@@ -5,7 +5,7 @@ namespace Animastory;
 
 internal sealed partial class TimelineEditor
 {
-    internal async Task NarrateAsync(string text)
+    internal async Task<TimelineClip> NarrateAsync(string text)
     {
         var source = workspace ?? throw new InvalidOperationException("Open a workspace first.");
         var cancellation = workspaceLifetime.Token;
@@ -53,10 +53,13 @@ internal sealed partial class TimelineEditor
             cancellation.ThrowIfCancellationRequested();
             if (workspace != source) throw new OperationCanceledException();
             await using var audio = File.OpenRead(output);
-            var clip = await source.ImportAsync(audio, "Narration.wav", backend.ProbeAsync, cancellation,
+            var fileName = $"Narration-{DateTime.UtcNow:yyyyMMdd-HHmmss}.wav";
+            var clip = await source.ImportAsync(audio, fileName, backend.ProbeAsync, cancellation,
                 start: start, freeAudioTrack: true);
             cancellation.ThrowIfCancellationRequested();
-            if (workspace == source) ShowClip(clip);
+            if (workspace != source) throw new OperationCanceledException();
+            ShowClip(clip);
+            return clip;
         }
         finally
         {

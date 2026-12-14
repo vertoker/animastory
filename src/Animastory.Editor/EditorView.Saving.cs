@@ -63,13 +63,13 @@ public sealed partial class EditorView
                 var changed = Interlocked.Read(ref state.Changed);
                 await state.Connection.Shared.FlushAsync();
                 state.Local = Math.Max(state.Local, changed);
-                status.Text = EditorStrings.Get("Saved locally");
+                if (saveProgress == state) NotifyAction(EditorStrings.Get("Saved locally"));
             }
             finally { state.Busy = false; UpdateProjectSaveStatus(); }
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or OperationCanceledException or UnauthorizedAccessException)
         {
-            status.Text = exception.Message;
+            if (!lifetime.IsCancellationRequested) NotifyAction(exception.Message, error: true);
         }
     }
 

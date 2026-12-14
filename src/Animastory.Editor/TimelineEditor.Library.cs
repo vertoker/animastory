@@ -14,7 +14,14 @@ internal sealed partial class TimelineEditor
     private readonly TextBox librarySearch = new();
     private readonly ComboBox librarySort = new() { MinWidth = 115, SelectedIndex = 0 };
     private readonly TextBlock libraryDetails = EditorTheme.Label("");
+    private readonly TextBlock libraryTechnical = EditorTheme.Label("", 11);
+    private readonly Dictionary<(string Path, MediaKind Kind, bool Still), MediaSourceMetadata?> libraryMetadata = [];
+    private CancellationTokenSource? libraryMetadataRequest;
+    private (string Path, MediaKind Kind, bool Still)? libraryMetadataPending;
+    private readonly Grid libraryFooter = new() { Height = 42, ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+    private readonly Dictionary<string, LibraryCard> libraryCards = new(StringComparer.Ordinal);
     private bool libraryRefreshing;
+    private int libraryTotal = -1;
 
     private Control BuildLibrary(bool compact)
     {
@@ -28,7 +35,15 @@ internal sealed partial class TimelineEditor
         insertAsset.IsVisible = insertAsset.IsEnabled = false;
         insertAsset.Click += (_, _) => ShowInsertMenu();
         libraryList.SelectionChanged += (_, _) => UpdateLibrarySelection();
-        libraryMessage.TextWrapping = libraryDetails.TextWrapping = TextWrapping.Wrap;
+        libraryMessage.TextWrapping = TextWrapping.Wrap;
+        libraryDetails.TextWrapping = TextWrapping.NoWrap;
+        libraryDetails.TextTrimming = TextTrimming.CharacterEllipsis;
+        libraryTechnical.TextTrimming = TextTrimming.CharacterEllipsis;
+        insertAsset.Height = insertAsset.MinHeight = 34;
+        insertAsset.FontSize = 12;
+        Place(libraryFooter, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 0,
+            Children = { libraryDetails, libraryTechnical } }, 0);
+        Place(libraryFooter, insertAsset, 1);
         libraryMessage.IsVisible = false;
         libraryEmpty.HorizontalAlignment = HorizontalAlignment.Center;
         libraryEmpty.VerticalAlignment = VerticalAlignment.Center;
@@ -38,14 +53,13 @@ internal sealed partial class TimelineEditor
         var filters = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
         Place(filters, librarySearch, 0);
         Place(filters, librarySort, 1);
-        var content = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto,Auto"), RowSpacing = 6 };
+        var content = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto"), RowSpacing = 6 };
         content.Children.Add(header);
         Grid.SetRow(filters, 1); content.Children.Add(filters);
         Grid.SetRow(libraryList, 2); content.Children.Add(libraryList);
         Grid.SetRow(libraryEmpty, 2); content.Children.Add(libraryEmpty);
-        Grid.SetRow(libraryDetails, 3); content.Children.Add(libraryDetails);
-        Grid.SetRow(insertAsset, 4); content.Children.Add(insertAsset);
-        Grid.SetRow(libraryMessage, 5); content.Children.Add(libraryMessage);
+        Grid.SetRow(libraryFooter, 3); content.Children.Add(libraryFooter);
+        Grid.SetRow(libraryMessage, 4); content.Children.Add(libraryMessage);
         LocalizeLibrary();
         var card = EditorTheme.Card(content, new Thickness(compact ? 8 : 10));
         DragDrop.SetAllowDrop(card, true);
@@ -100,8 +114,7 @@ internal sealed partial class TimelineEditor
     {
         if (libraryRefreshing) return;
         var query = librarySearch.Text?.Trim() ?? "";
-        var all = workspace is { } source ? source.Assets().Select(asset => new LibraryItem(asset, source.HasAsset(asset),
-            previews.GetValueOrDefault(asset.FileName)?.Frames.FirstOrDefault())).ToArray() : [];
+        var all = workspace is { } source ? source.Assets().Select(asset => new LibraryItem(asset, source.HasAsset(asset))).ToArray() : [];
         var filtered = all.Where(item => item.Asset.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase));
         var items = (librarySort.SelectedIndex switch
         {
@@ -109,49 +122,213 @@ internal sealed partial class TimelineEditor
             2 => filtered.OrderBy(item => item.Asset.Kind).ThenBy(item => item.Asset.Name, StringComparer.CurrentCultureIgnoreCase),
             _ => filtered.OrderBy(item => item.Asset.Name, StringComparer.CurrentCultureIgnoreCase)
         }).ToArray();
-        if (!force && displayedAssets.SequenceEqual(items)) return;
-        displayedAssets = items;
-        var selectedFile = (libraryList.SelectedItem as LibraryItem)?.Asset.FileName;
-        libraryList.ItemsSource = items;
-        libraryList.SelectedItem = items.FirstOrDefault(item => item.Asset.FileName == selectedFile);
+        var changed = force || libraryTotal != all.Length || !displayedAssets.SequenceEqual(items);
+        if (changed)
+        {
+            libraryTotal = all.Length;
+            displayedAssets = items;
+            var selectedFile = (libraryList.SelectedItem as LibraryItem)?.Asset.FileName;
+            libraryCards.Clear();
+            libraryList.ItemsSource = items;
+            libraryList.SelectedItem = items.FirstOrDefault(item => item.Asset.FileName == selectedFile);
+        }
+        // Previews arrive asynchronously; update only the affected card, preserving selection and scroll position.
+        foreach (var (name, card) in libraryCards)
+            card.SetPreview(previews.GetValueOrDefault(name));
+        if (!changed) return;
         libraryEmpty.Text = EditorStrings.Get(all.Length == 0 ? "No media imported" : "No matching media");
         libraryEmpty.IsVisible = items.Length == 0;
+        libraryFooter.IsVisible = all.Length > 0;
         insertAsset.IsVisible = all.Length > 0;
         UpdateLibrarySelection();
     }
+
+    private static string LibraryKind(MediaAsset asset) => asset.IsStill
+        ? Path.GetExtension(asset.Name).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "PNG" : "JPEG"
+        : EditorStrings.Get(asset.Kind.ToString());
 
     private void UpdateLibrarySelection()
     {
         var item = libraryList.SelectedItem as LibraryItem;
         insertAsset.IsEnabled = item is not null;
-        libraryDetails.Text = item is null ? EditorStrings.Get("Select media to see details") :
-            $"{item.Asset.Name}\n{EditorStrings.Get(item.Asset.Kind.ToString())} · {TimelineSurface.FormatTime(item.Asset.DurationMs, false)} · " +
-            EditorStrings.Get(item.Available ? "Available" : "Waiting for file") +
-            (item.Asset.HasAudio ? " · " + EditorStrings.Get("Audio included") : "");
+        foreach (var (name, card) in libraryCards) card.SetSelected(name == item?.Asset.FileName);
+        if (item is null)
+        {
+            CancelLibraryMetadata();
+            libraryDetails.Text = libraryTechnical.Text = "";
+            ToolTip.SetTip(libraryFooter, null);
+            return;
+        }
+        var size = "";
+        string? path = null;
+        if (item.Available && workspace is { } source)
+        {
+            path = source.AssetPath(item.Asset);
+            try { size = $" · {new FileInfo(path).Length / 1048576d:0.##} MiB"; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        libraryDetails.Text = $"{item.Asset.Name} · {LibraryKind(item.Asset)} · {TimelineSurface.FormatTime(item.Asset.DurationMs, false)}{size}" +
+            (item.Available ? "" : " · " + EditorStrings.Get("Waiting for file"));
+        var key = path is null ? ((string Path, MediaKind Kind, bool Still)?)null : (path, item.Asset.Kind, item.Asset.IsStill);
+        if (libraryMetadataPending != key) CancelLibraryMetadata();
+        MediaSourceMetadata? metadata = null;
+        if (key is { } selectedKey && !libraryMetadata.TryGetValue(selectedKey, out metadata) &&
+            libraryMetadataPending != selectedKey && backend is IMediaSourceMetadataBackend provider)
+        {
+            var request = CancellationTokenSource.CreateLinkedTokenSource(workspaceLifetime.Token);
+            request.CancelAfter(TimeSpan.FromSeconds(10));
+            libraryMetadataRequest = request;
+            libraryMetadataPending = selectedKey;
+            _ = LoadLibraryMetadataAsync(provider, selectedKey, item.Asset, request);
+        }
+        var fields = new List<string>();
+        if (metadata is { Width: > 0, Height: > 0 }) fields.Add($"{metadata.Width} × {metadata.Height}");
+        if (!item.Asset.IsStill && metadata?.FramesPerSecond is > 0 and var fps) fields.Add($"{fps:0.##} fps");
+        if (!string.IsNullOrWhiteSpace(metadata?.Codec) && !item.Asset.IsStill) fields.Add(metadata.Codec.ToUpperInvariant());
+        if (metadata?.SampleRate is > 0 and var sampleRate) fields.Add($"{sampleRate / 1000d:0.###} kHz");
+        if (metadata?.Channels is > 0 and var channels) fields.Add($"{channels} ch");
+        if (item.Asset.Kind == MediaKind.Video && !item.Asset.IsStill)
+            fields.Add(EditorStrings.Get("Audio") + ": " + (item.Asset.HasAudio ? "✓" : "—"));
+        libraryTechnical.Text = string.Join(" · ", fields);
+        ToolTip.SetTip(libraryFooter, libraryDetails.Text + (fields.Count == 0 ? "" : "\n" + libraryTechnical.Text));
+    }
+
+    private void CancelLibraryMetadata()
+    {
+        var request = libraryMetadataRequest;
+        libraryMetadataRequest = null;
+        libraryMetadataPending = null;
+        request?.Cancel();
+        request?.Dispose();
+    }
+
+    private async Task LoadLibraryMetadataAsync(IMediaSourceMetadataBackend provider,
+        (string Path, MediaKind Kind, bool Still) key, MediaAsset asset, CancellationTokenSource request)
+    {
+        try
+        {
+            await Task.Yield();
+            request.Token.ThrowIfCancellationRequested();
+            var metadata = await provider.ReadSourceMetadataAsync(key.Path, asset, request.Token);
+            if (request.IsCancellationRequested || libraryMetadataRequest != request) return;
+            if (libraryMetadata.Count >= 128) libraryMetadata.Clear();
+            libraryMetadata[key] = metadata;
+            libraryMetadataPending = null;
+            libraryMetadataRequest = null;
+            request.Dispose();
+            UpdateLibrarySelection();
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            if (libraryMetadataRequest != request) return;
+            libraryMetadata[key] = null;
+            libraryMetadataPending = null;
+            libraryMetadataRequest = null;
+            request.Dispose();
+        }
+        catch (Exception)
+        {
+            if (libraryMetadataRequest != request) return;
+            libraryMetadata[key] = null;
+            libraryMetadataPending = null;
+            libraryMetadataRequest = null;
+            request.Dispose();
+        }
     }
 
     private Control BuildLibraryItem(LibraryItem item)
     {
-        var asset = item.Asset;
-        var name = EditorTheme.Title(asset.Name, 12);
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
-        var kind = EditorStrings.Get(asset.Kind.ToString());
-        var duration = EditorTheme.Label($"{kind} · {TimelineSurface.FormatTime(asset.DurationMs, false)}", 11);
-        var image = new Image { Source = item.Thumbnail, Stretch = Stretch.UniformToFill };
-        var thumb = new Border { Background = EditorTheme.Surface, Width = 146, Height = 82, CornerRadius = new CornerRadius(5),
-            ClipToBounds = true, Child = item.Thumbnail is not null ? image :
-                new TextBlock { Text = kind, FontSize = 11, Foreground = EditorTheme.Muted,
-                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center } };
-        thumb.PointerMoved += (_, args) =>
-        {
-            if (!previews.TryGetValue(asset.FileName, out var preview) || preview.Frames.Count == 0 || thumb.Bounds.Width <= 0) return;
-            var fraction = Math.Clamp(args.GetPosition(thumb).X / thumb.Bounds.Width, 0, 0.999999);
-            image.Source = preview.Frames[(int)(fraction * preview.Frames.Count)];
-        };
-        thumb.PointerExited += (_, _) => image.Source = item.Thumbnail;
-        var card = new StackPanel { Width = 146, Spacing = 3, Children = { thumb, name, duration } };
-        ToolTip.SetTip(card, asset.Name);
+        var card = new LibraryCard(item.Asset);
+        libraryCards[item.Asset.FileName] = card;
+        card.SetPreview(previews.GetValueOrDefault(item.Asset.FileName));
+        card.SetSelected((libraryList.SelectedItem as LibraryItem)?.Asset.FileName == item.Asset.FileName);
         return card;
+    }
+
+    private sealed class LibraryCard : Border
+    {
+        private readonly Image image = new() { Stretch = Stretch.UniformToFill };
+        private readonly LibraryWaveform waveform = new();
+        private readonly Border marker = new() { Background = Brushes.White, Width = 2, HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch, IsVisible = false, IsHitTestVisible = false };
+        private readonly MediaAsset asset;
+        private MediaPreview? preview;
+        private bool selected;
+        private static readonly IBrush SelectedBorder = Brush.Parse("#8AB5E2");
+        private static readonly IBrush CardBackground = Brush.Parse("#25282B");
+
+        public LibraryCard(MediaAsset asset)
+        {
+            this.asset = asset;
+            Width = 156;
+            Padding = new Thickness(5);
+            Background = CardBackground;
+            BorderThickness = new Thickness(1);
+            BorderBrush = Brushes.Transparent;
+            CornerRadius = new CornerRadius(6);
+            var thumb = new Grid { Background = EditorTheme.Canvas, Width = 144, Height = 81, ClipToBounds = true };
+            Avalonia.Automation.AutomationProperties.SetName(thumb, "Media thumbnail");
+            Avalonia.Automation.AutomationProperties.SetName(marker, "Video hover position");
+            thumb.Children.Add(image);
+            thumb.Children.Add(waveform);
+            thumb.Children.Add(marker);
+            thumb.PointerMoved += (_, args) =>
+            {
+                if (asset.IsStill || asset.Kind != MediaKind.Video || preview is not { Frames.Count: > 0 } || thumb.Bounds.Width <= 0) return;
+                var fraction = Math.Clamp(args.GetPosition(thumb).X / thumb.Bounds.Width, 0, 0.999999);
+                image.Source = preview.Frames[(int)(fraction * preview.Frames.Count)];
+                marker.Margin = new Thickness(Math.Min(thumb.Bounds.Width - 2, fraction * thumb.Bounds.Width), 0, 0, 0);
+                marker.IsVisible = true;
+            };
+            thumb.PointerExited += (_, _) => { image.Source = preview?.Frames.FirstOrDefault(); marker.IsVisible = false; };
+            var name = EditorTheme.Title(asset.Name, 12);
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            var detail = EditorTheme.Label($"{LibraryKind(asset)} · {TimelineSurface.FormatTime(asset.DurationMs, false)}", 11);
+            detail.Foreground = Brush.Parse("#C0CAD2");
+            Child = new StackPanel { Width = 144, Spacing = 3, Children = { thumb, name, detail } };
+            ToolTip.SetTip(this, asset.Name);
+        }
+
+        public void SetSelected(bool value)
+        {
+            if (selected == value) return;
+            selected = value;
+            BorderBrush = value ? SelectedBorder : Brushes.Transparent;
+        }
+        public void SetPreview(MediaPreview? value)
+        {
+            if (ReferenceEquals(preview, value)) return;
+            preview = value;
+            image.Source = value?.Frames.FirstOrDefault();
+            waveform.Peaks = asset.Kind == MediaKind.Audio ? value?.Peaks : null;
+            marker.IsVisible = false;
+        }
+    }
+
+    private sealed class LibraryWaveform : Control
+    {
+        private float[]? peaks;
+        public float[]? Peaks { set { peaks = value; InvalidateVisual(); } }
+        public override void Render(DrawingContext context)
+        {
+            base.Render(context);
+            if (peaks is not { Length: > 0 } data) return;
+            var max = data.Max(value => Math.Abs(value));
+            if (max <= 0) return;
+            const int bars = 48;
+            var step = Bounds.Width / bars;
+            var pen = new Pen(EditorTheme.Accent, Math.Max(1, step - 1));
+            for (var index = 0; index < bars; index++)
+            {
+                var from = index * data.Length / bars;
+                var to = Math.Max(from + 1, (index + 1) * data.Length / bars);
+                var peak = 0f;
+                for (var n = from; n < Math.Min(to, data.Length); n++) peak = Math.Max(peak, Math.Abs(data[n]));
+                var height = Math.Max(1, peak / max * (Bounds.Height * 0.38));
+                var x = (index + 0.5) * step;
+                context.DrawLine(pen, new Point(x, Bounds.Height / 2 - height), new Point(x, Bounds.Height / 2 + height));
+            }
+        }
     }
 
     private void ShowInsertMenu()
@@ -175,7 +352,7 @@ internal sealed partial class TimelineEditor
         new MenuFlyout { ItemsSource = items }.ShowAt(insertAsset);
     }
 
-    private sealed record LibraryItem(MediaAsset Asset, bool Available, Avalonia.Media.Imaging.Bitmap? Thumbnail)
+    private sealed record LibraryItem(MediaAsset Asset, bool Available)
     {
         public override string ToString() => Asset.Name;
     }

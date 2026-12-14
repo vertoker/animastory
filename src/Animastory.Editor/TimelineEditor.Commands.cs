@@ -46,8 +46,7 @@ internal sealed partial class TimelineEditor
                 duplicate ? "Duplicated clip" : "Pasted clip", source.Asset.Name);
             if (cancel.IsCancellationRequested || workspace != current) return;
             if (inserted is null) { SetMessage("Choose an open range on the same lane."); return; }
-            selected = inserted.Id;
-            RefreshWorkspace(assetsChanged: false);
+            ShowClip(inserted);
             SetMessage(null);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }

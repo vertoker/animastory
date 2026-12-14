@@ -6,7 +6,7 @@ using Avalonia.Media.Imaging;
 
 namespace Animastory;
 
-internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
+internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280), IMediaSourceMetadataBackend
 {
     protected override bool SupportsExactStill => true;
 
@@ -56,6 +56,47 @@ internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280)
                 throw new InvalidDataException("Choose a video or audio file with a known duration.");
             return new MediaInfo(video ? MediaKind.Video : MediaKind.Audio, (long)(seconds * 1000), audio);
         }, cancellation);
+
+    public Task<MediaSourceMetadata> ReadSourceMetadataAsync(string path, MediaAsset asset, CancellationToken cancellation) =>
+        RunAsync("ffprobe", ["-v", "error", "-show_entries",
+            "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,sample_rate,channels:stream_disposition=attached_pic",
+            "-of", "json", path], async output =>
+        {
+            using var json = await JsonDocument.ParseAsync(output, cancellationToken: cancellation);
+            if (!json.RootElement.TryGetProperty("streams", out var streams) || streams.ValueKind != JsonValueKind.Array)
+                return new MediaSourceMetadata();
+            foreach (var stream in streams.EnumerateArray())
+            {
+                var type = ReadString(stream, "codec_type");
+                if (type != (asset.Kind == MediaKind.Video ? "video" : "audio")) continue;
+                if (type == "video" && stream.TryGetProperty("disposition", out var disposition) &&
+                    ReadInt(disposition, "attached_pic") == 1) continue;
+                var fps = ParseRate(ReadString(stream, "avg_frame_rate")) ?? ParseRate(ReadString(stream, "r_frame_rate"));
+                return new MediaSourceMetadata(ReadInt(stream, "width"), ReadInt(stream, "height"),
+                    asset.IsStill ? null : fps, ReadString(stream, "codec_name"), ReadInt(stream, "sample_rate"), ReadInt(stream, "channels"));
+            }
+            return new MediaSourceMetadata();
+        }, cancellation);
+
+    private static string? ReadString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static int? ReadInt(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value)) return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)) return number;
+        return value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out number) ? number : null;
+    }
+
+    private static double? ParseRate(string? value)
+    {
+        var parts = value?.Split('/');
+        if (parts is null || parts.Length != 2 || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var numerator) ||
+            !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var denominator) || denominator <= 0) return null;
+        var rate = numerator / denominator;
+        return double.IsFinite(rate) && rate > 0 ? rate : null;
+    }
 
     public override async Task<MediaPreview> AnalyzeAsync(string path, MediaAsset asset, CancellationToken cancellation)
     {

@@ -261,6 +261,7 @@ internal sealed class TimelineSurface : Control
         if (pressedPointer is not null) return;
         if (point.Properties.IsRightButtonPressed)
         {
+            if (e.Pointer.Type == PointerType.Mouse) Focus();
             OpenContext(point.Position);
             e.Handled = true;
             return;

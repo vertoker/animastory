@@ -181,7 +181,7 @@ public sealed partial class EditorView : UserControl
         InitializeSyncActivity();
         workspaceRoot = new DockPanel { Children = { toolbar, syncActivity, workArea }, IsVisible = false };
         DockPanel.SetDock(toolbar, Dock.Bottom);
-        editorLayers = new Grid { Children = { workspaceRoot, projects } };
+        editorLayers = new Grid { Children = { workspaceRoot, BuildActionNotice(), projects } };
         var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { BuildProjectLoadingBar(), editorLayers } };
         Grid.SetRow(editorLayers, 1);
         Content = compact
@@ -737,11 +737,13 @@ public sealed partial class EditorView : UserControl
             }
             previousScriptInput = now;
         }
+        HideLinkStrip();
         RefreshPreview();
     }
 
     private void RefreshPreview()
     {
+        if (linkStrip.Parent is Grid linkArea) linkArea.IsVisible = clips.Count > 0;
         markdown.Reading = scriptMode == ScriptMode.Reading;
         markdown.Preview = scriptMode != ScriptMode.Source;
         script.IsReadOnly = binding is null || switching || markdown.Reading;
@@ -751,6 +753,8 @@ public sealed partial class EditorView : UserControl
 
     private void TrackSelection()
     {
+        if (!rendering && script.SelectionLength > 0) linkSelectionArmed = true;
+        else if (script.SelectionLength == 0) linkSelectionArmed = false;
         if (!rendering && binding is not null)
             binding.SetSelection(script.SelectionStart, script.SelectionStart + script.SelectionLength);
         RefreshActions();
@@ -787,6 +791,9 @@ public sealed partial class EditorView : UserControl
 
     private async Task ReleaseReplicaAsync()
     {
+        noticeTimer.Stop();
+        actionNotice.IsVisible = false;
+        HideLinkStrip();
         timeline.CancelInspectorGesture();
         await timeline.FlushAppearancesAsync();
         if (binding is not null)

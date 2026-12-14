@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../tools/narrate.py" Link="tools/narrate.py" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Animastory.Editor/Animastory.Editor.csproj" />
     <Compile Include="../../src/Animastory/DesktopMediaBackend.cs" Link="DesktopMediaBackend.cs" />
     <PackageReference Include="Avalonia.Headless" Version="12.2.1" />

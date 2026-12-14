@@ -64,7 +64,7 @@ public sealed partial class EditorView
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, narrate, narrationStatus, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
+            Children = { modeButton, narrate, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
         };
         if (!compact)
         {
@@ -97,8 +97,10 @@ public sealed partial class EditorView
         var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { scrollTools, zoomControls } };
         edge.Child = toolLayout;
         var scriptBody = BuildLinkedScriptBody();
-        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { edge, scriptBody } };
-        Grid.SetRow(scriptBody, 1);
+        var linkArea = new Grid { Height = 30, IsVisible = false, Children = { linkStrip } };
+        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Children = { edge, linkArea, scriptBody } };
+        Grid.SetRow(linkArea, 1);
+        Grid.SetRow(scriptBody, 2);
         script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         return EditorTheme.Card(body, new Thickness(0), radius: 11);
     }
@@ -202,28 +204,50 @@ public sealed partial class EditorView
         var source = connection;
         var selected = script.SelectedText;
         var selectionStart = script.SelectionStart;
-        var timelineClips = source?.Timeline?.Snapshot().Clips ?? [];
-        foreach (var clip in timelineClips)
-        {
-            var label = $"{clip.Asset.Name} · {TimelineSurface.FormatTime(clip.StartMs)}";
-            items.Add(ActionItem(label, () =>
-            {
-                if (source != connection || source is null || binding is null || switching || selected.Length == 0) return;
-                if (selectionStart > script.Document.TextLength - selected.Length ||
-                    script.Document.GetText(selectionStart, selected.Length) != selected) return;
-                var start = binding.ToDocumentIndex(selectionStart);
-                var end = binding.ToDocumentIndex(selectionStart + selected.Length);
-                if (end <= start) return;
-                source.Project.AttachClip(start, end - start, clip.Id, clip.Asset.Name);
-                RefreshDocument();
-                script.TextArea.Focus();
-            }, localize: false));
-        }
-        if (items.Count == 0)
+        var snapshot = source?.Timeline?.Snapshot();
+        if (snapshot is null || snapshot.Clips.Count == 0)
         {
             var hint = EditorStrings.Menu("Add a clip to the timeline first");
             hint.IsEnabled = false;
             items.Add(hint);
+            return;
+        }
+        var startIndex = binding?.ToDocumentIndex(selectionStart);
+        var endIndex = binding?.ToDocumentIndex(selectionStart + selected.Length);
+        var linked = clips.Where(link => link.Start == startIndex && link.Length == endIndex - startIndex)
+            .Select(link => link.TimelineClipId).ToHashSet();
+        foreach (var group in snapshot.Clips.OrderBy(c => c.StartMs).GroupBy(snapshot.TrackFor))
+        {
+            var track = snapshot.Tracks.First(t => t.Id == group.Key);
+            var label = $"{EditorStrings.Get(track.Kind.ToString())} {track.Order + 1}";
+            var destination = items;
+            if (snapshot.Clips.Count > 10)
+            {
+                var submenu = new MenuItem { Header = label };
+                items.Add(submenu);
+                destination = submenu.Items;
+            }
+            foreach (var clip in group)
+            {
+                var name = $"{TimelineSurface.FormatTime(clip.StartMs)}  ·  {clip.Asset.Name}";
+                var entry = ActionItem(name, () =>
+                {
+                    if (source != connection || source is null || binding is null || switching || selected.Length == 0 ||
+                        source.Timeline?.Snapshot().FindClip(clip.Id) is null) return;
+                    if (selectionStart > script.Document.TextLength - selected.Length ||
+                        script.Document.GetText(selectionStart, selected.Length) != selected) return;
+                    var start = binding.ToDocumentIndex(selectionStart);
+                    var end = binding.ToDocumentIndex(selectionStart + selected.Length);
+                    if (end <= start || clips.Any(link => link.TimelineClipId == clip.Id &&
+                        link.Start == start && link.Length == end - start)) return;
+                    linkSelectionArmed = false;
+                    source.Project.AttachClip(start, end - start, clip.Id, clip.Asset.Name);
+                    RefreshDocument();
+                    script.TextArea.Focus();
+                }, localize: false);
+                entry.IsEnabled = !linked.Contains(clip.Id);
+                destination.Add(entry);
+            }
         }
     }
 

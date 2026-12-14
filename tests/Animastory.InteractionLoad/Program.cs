@@ -59,7 +59,7 @@ internal static class Program
         })).SetupWithoutStarting();
         var scenarios = typeof(Scenarios).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
             .Where(m => m.GetParameters().Length == 0 && m.ReturnType == typeof(void) &&
-                (filter is null ? m.IsPublic : m.Name == filter && (m.IsPublic || m.Name == "RealVlcFrames")))
+                (filter is null ? m.IsPublic : m.Name == filter && (m.IsPublic || m.Name is "RealVlcFrames" or "RealNarration")))
             .OrderBy(m => m.Name).ToArray();
         if (scenarios.Length == 0) throw new InvalidOperationException("No matching scenarios.");
         foreach (var scenario in scenarios)

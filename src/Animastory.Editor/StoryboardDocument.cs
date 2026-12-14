@@ -49,7 +49,10 @@ public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? s
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(linkId);
         using var change = document.BeginTransaction();
+        if (!Links.ContainsKey(linkId)) return;
+        var name = Links.Get<BcrdtMap>(linkId)?.Get<string>("name");
         Links.Delete(linkId);
+        session?.Record("Unlink clip", name);
     }
 
     public void Append(string markdown)

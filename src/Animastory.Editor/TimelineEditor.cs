@@ -238,7 +238,14 @@ internal sealed partial class TimelineEditor : IDisposable
                 (remove, "Remove clip", AppCommand.RemoveClip) })
             {
                 var hint = ShortcutLabel?.Invoke(command);
-                item.Header = EditorStrings.Get(label) + (string.IsNullOrEmpty(hint) ? "" : "    " + hint);
+                var header = new Grid { Width = 260, ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+                header.Children.Add(new TextBlock { Text = EditorStrings.Get(label), TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center });
+                var shortcut = new TextBlock { Text = hint ?? "", Foreground = EditorTheme.Muted,
+                    VerticalAlignment = VerticalAlignment.Center, FontSize = 11 };
+                Grid.SetColumn(shortcut, 1);
+                header.Children.Add(shortcut);
+                item.Header = header;
             }
         };
         copyClip.Click += (_, _) => CopySelectedClip();
@@ -521,8 +528,34 @@ internal sealed partial class TimelineEditor : IDisposable
     {
         Pause();
         RefreshWorkspace(assetsChanged: true);
+        if (document.FindClip(clip.Id) is not { } current) return;
+        clip = current;
         SelectTrack(document.Tracks.First(track => track.Id == document.TrackFor(clip)), clip.Id);
         Seek(clip.StartMs);
+        // Extent still reflects the old duration until layout finishes after an insertion.
+        var source = workspace;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (workspace != source || selected != clip.Id || position != clip.StartMs) return;
+            scroll.UpdateLayout();
+            // Seek may have clamped to the previous extent, leaving just the first
+            // few pixels of a new clip in view. Frame the clip once layout catches up.
+            var width = scroll.Viewport.Width;
+            var start = clip.StartMs * surface.PixelsPerMs;
+            var length = clip.LengthMs * surface.PixelsPerMs;
+            var context = length >= width ? width * .18 : Math.Min(width * .18, (width - length) / 2);
+            if (width > 0 && (start < scroll.Offset.X ||
+                start + Math.Min(length, width * .8) > scroll.Offset.X + width))
+                scroll.Offset = new Vector(Math.Max(0, start - context), scroll.Offset.Y);
+            var row = surface.Rows.ToList().FindIndex(track => track.Id == document.TrackFor(clip));
+            if (row < 0) return;
+            trackScroll.UpdateLayout();
+            var top = TimelineSurface.RulerHeight + row * TimelineSurface.TrackHeight;
+            var offset = trackScroll.Offset.Y;
+            var available = trackScroll.Viewport.Height;
+            if (available > 0 && (top < offset + TimelineSurface.RulerHeight || top + TimelineSurface.TrackHeight > offset + available))
+                trackScroll.Offset = new Vector(trackScroll.Offset.X, Math.Max(0, top - TimelineSurface.RulerHeight));
+        }, DispatcherPriority.Background);
     }
 
     public void SetVisible(bool value)
