@@ -23,6 +23,8 @@ public sealed partial class EditorView
     private Button? scriptClipButton;
     private NumericUpDown? scriptZoom;
     private Button? scriptModeButton;
+    private string? scriptSourceBaseline;
+    private bool scriptDraftActive;
 
     private Control BuildScriptPanel()
     {
@@ -35,12 +37,16 @@ public sealed partial class EditorView
             SetScriptMode(mode);
             if (!compact && scriptMode != ScriptMode.Reading) script.TextArea.Focus();
         })).ToArray());
+        var discardDraft = ActionItem("Discard source draft and reload", DiscardScriptDraft);
+        modeMenu.Items.Add(discardDraft);
+        modeMenu.Opening += (_, _) => discardDraft.IsVisible = scriptDraftActive;
+        modeButton.SetValue(InputElement.IsHoldWithMouseEnabledProperty, true);
         modeButton.Click += (_, _) => SetScriptMode(scriptMode switch
         {
             ScriptMode.LivePreview => "Source", ScriptMode.Source => "Reading", _ => "Live Preview"
         });
         modeButton.DoubleTapped += (_, e) => { modeMenu.ShowAt(modeButton); e.Handled = true; };
-        modeButton.Holding += (_, e) => { modeMenu.ShowAt(modeButton); e.Handled = true; };
+        modeButton.Holding += (_, e) => { if (e.HoldingState != HoldingState.Started) return; modeMenu.ShowAt(modeButton); e.Handled = true; };
         var bold = Tool("Bold", EditorIcon.Bold, () => Wrap("**"));
         var italic = Tool("Italic", EditorIcon.Italic, () => Wrap("*"));
         var blocks = WorkspaceToolbar.DockButton("Headings and lists", EditorIcons.Create(EditorIcon.Blocks));
@@ -157,7 +163,7 @@ public sealed partial class EditorView
 
     private void SetScriptMode(string mode)
     {
-        if (scriptMode == ScriptMode.Source && !ScriptLinksMarkdown.Read(script.Text ?? "").Valid)
+        if (scriptMode == ScriptMode.Source && (scriptDraftActive || !ScriptLinksMarkdown.Read(script.Text ?? "").Valid))
         {
             NotifyAction(EditorStrings.Get("Complete or remove script link markers before changing view"), error: true);
             return;
@@ -179,18 +185,47 @@ public sealed partial class EditorView
     }
 
     private string? ScriptDraftPath => currentId is { } id ? Path.Combine(WorkspaceRoot, id, "script-source-draft.md") : null;
+    private string? ScriptDraftBasePath => currentId is { } id ? Path.Combine(WorkspaceRoot, id, "script-source-draft-base.json") : null;
+
+    private string? SourceBaseline() => connection is { } source
+        ? System.Text.Json.JsonSerializer.Serialize(new { source.Project.Script, Links = source.Project.Clips() }) : null;
 
     private void SaveScriptDraft(string value)
     {
-        try { if (ScriptDraftPath is { } path) File.WriteAllText(path, value); }
+        try
+        {
+            if (!scriptDraftActive && ScriptDraftBasePath is { } baseline && scriptSourceBaseline is { } snapshot)
+                File.WriteAllText(baseline, snapshot);
+            scriptDraftActive = true;
+            if (ScriptDraftPath is { } path) File.WriteAllText(path, value);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         { NotifyAction(EditorStrings.Get("Could not save script source draft"), error: true); }
     }
 
     private void DeleteScriptDraft()
     {
-        try { if (ScriptDraftPath is { } path && File.Exists(path)) File.Delete(path); }
+        scriptDraftActive = false;
+        try
+        {
+            if (ScriptDraftPath is { } path && File.Exists(path)) File.Delete(path);
+            if (ScriptDraftBasePath is { } baseline && File.Exists(baseline)) File.Delete(baseline);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void DiscardScriptDraft()
+    {
+        if (!scriptDraftActive || binding is null) return;
+        DeleteScriptDraft();
+        var previous = rendering;
+        rendering = true;
+        try { script.Text = ScriptLinksMarkdown.Write(binding.Value, clips); }
+        finally { rendering = previous; }
+        RefreshDocument();
+        RefreshScriptProjection();
+        scriptSourceBaseline = SourceBaseline();
+        RefreshPreview();
     }
 
     private void RestoreScriptDraft()
@@ -200,6 +235,8 @@ public sealed partial class EditorView
             if (ScriptDraftPath is not { } path || !File.Exists(path)) return;
             var draft = File.ReadAllText(path);
             SetScriptMode("Source");
+            scriptSourceBaseline = ScriptDraftBasePath is { } baseline && File.Exists(baseline) ? File.ReadAllText(baseline) : null;
+            scriptDraftActive = true;
             rendering = true;
             try { script.Text = draft; }
             finally { rendering = false; }

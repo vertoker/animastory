@@ -10,7 +10,9 @@ public sealed partial class EditorView
     {
         if (narrationButton is not { IsEnabled: true } button || switching ||
             connection is not { } source || binding is null) return;
-        var selectedText = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Read(script.SelectedText).Text : script.SelectedText;
+        var selectedText = scriptMode == ScriptMode.Source
+            ? ScriptLinksMarkdown.SelectedText(script.Text ?? "", script.SelectionStart, script.SelectionLength)
+            : script.SelectedText;
         if (string.IsNullOrWhiteSpace(selectedText))
         {
             NotifyAction(EditorStrings.Get("Select text to narrate"));

@@ -606,6 +606,8 @@ public sealed partial class EditorView : UserControl
         }
         finally { rendering = false; }
 
+        scriptDraftActive = false;
+        scriptSourceBaseline = null;
         connection = replica;
         saveProgress = new SaveProgress(replica);
         ObserveTransfers(replica.Timeline);
@@ -676,7 +678,7 @@ public sealed partial class EditorView : UserControl
         rendering = true;
         try
         {
-            if (binding.HasPendingChanges && !(scriptMode == ScriptMode.Source && !ScriptLinksMarkdown.Read(script.Text ?? "").Valid))
+            if (binding.HasPendingChanges && !(scriptMode == ScriptMode.Source && scriptDraftActive))
             {
                 var update = binding.CreateUpdate();
                 if (PlainScriptText() == update.Expected)
@@ -706,6 +708,7 @@ public sealed partial class EditorView : UserControl
                 if (scriptMode == ScriptMode.Source) RefreshScriptProjection();
                 ShowCaretLinks();
             }
+            if (scriptMode == ScriptMode.Source && !scriptDraftActive) scriptSourceBaseline = SourceBaseline();
             RefreshPreview();
             RefreshStatus();
         }
@@ -733,10 +736,23 @@ public sealed partial class EditorView : UserControl
         var before = binding.Value;
         var parsed = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Read(script.Text ?? "") : null;
         if (parsed is { Valid: false }) { SaveScriptDraft(script.Text ?? ""); return; }
-        DeleteScriptDraft();
         var input = parsed?.Text ?? script.Text ?? "";
-        binding.ApplyInput(input, ToPlainOffset(script.Text ?? "", script.SelectionStart), ToPlainOffset(script.Text ?? "", script.SelectionStart + script.SelectionLength));
-        if (parsed is not null) current.Project.UpdateMarkdownLinks(parsed.Ranges);
+        var applied = current.Shared.Crdt.Transact(_ =>
+        {
+            if (parsed is not null && scriptSourceBaseline != SourceBaseline()) return false;
+            var previousIds = parsed is null ? null : current.Project.Clips().Where(link => link.Start is not null).Select(link => link.Id).ToHashSet();
+            binding.ApplyInput(input, ToPlainOffset(script.Text ?? "", script.SelectionStart), ToPlainOffset(script.Text ?? "", script.SelectionStart + script.SelectionLength));
+            if (parsed is not null) current.Project.UpdateMarkdownLinks(parsed.Ranges, previousIds);
+            if (parsed is not null) scriptSourceBaseline = SourceBaseline();
+            return true;
+        });
+        if (!applied)
+        {
+            SaveScriptDraft(script.Text ?? "");
+            NotifyAction(EditorStrings.Get("Script changed elsewhere; copy your draft, then discard it to reload"), error: true);
+            return;
+        }
+        DeleteScriptDraft();
         if (!string.Equals(before, input, StringComparison.Ordinal))
         {
             var now = DateTimeOffset.UtcNow;
@@ -758,9 +774,10 @@ public sealed partial class EditorView : UserControl
 
     private void RefreshScriptProjection(int? caret = null)
     {
-        if (binding is null || (scriptMode == ScriptMode.Source && !ScriptLinksMarkdown.Read(script.Text ?? "").Valid)) return;
+        if (binding is null || (scriptMode == ScriptMode.Source && scriptDraftActive)) return;
         var plainOffset = caret ?? ToPlainOffset(script.Text ?? "", script.CaretOffset);
         var value = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Write(binding.Value, connection?.Project.Clips() ?? []) : binding.Value;
+        if (scriptMode == ScriptMode.Source) scriptSourceBaseline = SourceBaseline();
         if (value == script.Text) return;
         var selected = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.SourceOffset(ScriptLinksMarkdown.Read(value), plainOffset) : Math.Clamp(plainOffset, 0, value.Length);
         var previous = rendering;

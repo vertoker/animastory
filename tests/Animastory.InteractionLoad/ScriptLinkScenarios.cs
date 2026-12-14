@@ -125,4 +125,48 @@ internal static partial class Scenarios
         }
         finally { Harness.Wait(reopened.CloseProjectAsync()); reopenedWindow.Close(); }
     }
+    public static void ScriptDraftCollaboration()
+    {
+        var id = "script-draft-" + Guid.NewGuid().ToString("N")[..8];
+        var path = Path.Combine(AppData.Root, "workspaces", id);
+        var opening = ProjectConnection.OpenLocalAsync(id, path); Harness.Wait(opening);
+        opening.Result.Project.Append("First paragraph.");
+        opening.Result.Project.AttachClip(0, 5, Guid.NewGuid(), "first.mp4");
+        Harness.Wait(opening.Result.DisposeAsync().AsTask());
+        var editor = new EditorView(new FakeBackend());
+        var window = Harness.Show(editor, 1280, 800);
+        ProjectConnection? remote = null;
+        try
+        {
+            Harness.Wait(editor.OpenFromProjectsAsync(id));
+            editor.DesktopShowSection("Script"); Harness.Pump();
+            var local = (ProjectConnection)typeof(EditorView).GetField("connection", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(editor)!;
+            var remoteOpening = ProjectConnection.OpenLocalAsync(id, Path.Combine(Harness.Directory, "remote-" + id)); Harness.Wait(remoteOpening);
+            remote = remoteOpening.Result;
+            remote.Shared.Crdt.ApplyUpdate(local.Shared.Crdt.EncodeStateAsUpdate());
+            var script = editor.GetVisualDescendants().OfType<TextEditor>().Single();
+            var mode = editor.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Live Preview");
+            Click(window, mode); Harness.Pump();
+            var close = script.Text.IndexOf("<!--/a:", StringComparison.Ordinal);
+            var end = script.Text.IndexOf("-->", close, StringComparison.Ordinal) + 3;
+            var removed = script.Text[close..end];
+            script.Document.Remove(close, end - close); Harness.Pump();
+            remote.Project.Append(" Remote text.");
+            remote.Project.AttachClip(6, 9, Guid.NewGuid(), "remote.mp4");
+            local.Shared.Crdt.ApplyUpdate(remote.Shared.Crdt.EncodeStateAsUpdate()); Harness.Pump();
+            script.Document.Insert(close, removed); Harness.Pump();
+            Harness.Check(local.Project.Script == "First paragraph. Remote text.", "Repairing stale draft must not overwrite remote text.");
+            Harness.Check(local.Project.Clips().Count == 2, "Repairing stale draft must not remove remote links.");
+            Harness.Check(File.Exists(Path.Combine(path, "script-source-draft.md")), "Conflicted draft must remain available.");
+            typeof(EditorView).GetMethod("DiscardScriptDraft", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(editor, null);
+            Harness.Pump();
+            Harness.Check(script.Text.Contains("Remote text.") && script.Text.Contains("remote.mp4"), "Discard must reload the remote script and links.");
+        }
+        finally
+        {
+            if (remote is not null) Harness.Wait(remote.DisposeAsync().AsTask());
+            Harness.Wait(editor.CloseProjectAsync()); window.Close();
+        }
+    }
+
 }

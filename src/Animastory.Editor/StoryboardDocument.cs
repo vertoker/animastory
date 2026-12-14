@@ -45,12 +45,12 @@ public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? s
         return id;
     }
 
-    internal void UpdateMarkdownLinks(IReadOnlyList<ScriptLinksMarkdown.Range> ranges)
+    internal void UpdateMarkdownLinks(IReadOnlyList<ScriptLinksMarkdown.Range> ranges, IReadOnlySet<string>? previousIds = null)
     {
         var existing = Clips().ToDictionary(link => link.Id);
         using var change = document.BeginTransaction();
         var ids = ranges.Select(range => range.Id).ToHashSet();
-        foreach (var id in existing.Keys.Where(id => !ids.Contains(id))) Links.Delete(id);
+        foreach (var id in existing.Keys.Where(id => !ids.Contains(id) && (previousIds?.Contains(id) ?? true))) Links.Delete(id);
         foreach (var range in ranges)
         {
             if (existing.TryGetValue(range.Id, out var old) && old.Start == range.Start && old.Length == range.Length &&

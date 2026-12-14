@@ -36,6 +36,41 @@ public class ScriptLinksMarkdownTests
     }
 
     [Fact]
+    public void InvalidClipIdMakesProjectionInvalid()
+    {
+        var link = new ClipLink(Guid.NewGuid().ToString("N"), "clip", 0, 3, "one", Guid.NewGuid());
+        var source = ScriptLinksMarkdown.Write("one", [link]);
+        var malformed = source.Replace(link.TimelineClipId!.Value.ToString("D"), new string('-', 36));
+        Assert.False(ScriptLinksMarkdown.Read(malformed).Valid);
+    }
+
+    [Fact]
+    public void SelectionInsideMarkersUsesOnlyPlainText()
+    {
+        var link = new ClipLink(Guid.NewGuid().ToString("N"), "clip", 0, 3, "one", Guid.NewGuid());
+        var source = ScriptLinksMarkdown.Write("one two", [link]);
+        var start = source.IndexOf("<!--a:", StringComparison.Ordinal) + 4;
+        var end = source.IndexOf("<!--/a:", StringComparison.Ordinal) + 5;
+        Assert.Equal("one", ScriptLinksMarkdown.SelectedText(source, start, end - start));
+        Assert.Equal("", ScriptLinksMarkdown.SelectedText(source, start, 3));
+    }
+
+    [Fact]
+    public void SourceEditsPreserveLegacyOrphanLinks()
+    {
+        using var state = new Bit.Bcrdt.BcrdtDocument();
+        var project = new StoryboardDocument(state);
+        project.Append("first second");
+        var orphan = project.Attach(0, 5, "old.mp4");
+        project.Edit(0, 5, "");
+        var visible = project.Attach(1, 6, "new.mp4");
+        var parsed = ScriptLinksMarkdown.Read(ScriptLinksMarkdown.Write(project.Script, project.Clips()));
+        project.UpdateMarkdownLinks(parsed.Ranges, parsed.Ranges.Select(range => range.Id).ToHashSet());
+        Assert.Contains(project.Clips(), link => link.Id == orphan && link.Start is null);
+        Assert.Contains(project.Clips(), link => link.Id == visible);
+    }
+
+    [Fact]
     public async Task SourceRangeChangesUpdateAnchorsAndKeepPlainScript()
     {
         var directory = Directory.CreateTempSubdirectory();

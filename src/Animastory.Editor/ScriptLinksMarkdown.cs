@@ -42,17 +42,22 @@ internal static class ScriptLinksMarkdown
     {
         var tokens = Token.Matches(source).Cast<Match>().ToArray();
         var definitions = new Dictionary<string, (string Name, Guid? Clip)>();
+        var definitionsValid = true;
         foreach (var match in tokens.Where(match => match.Groups["id"].Success))
         {
             var name = WebUtility.HtmlDecode(match.Groups["name"].Value);
-            if (!string.IsNullOrWhiteSpace(name)) definitions[match.Groups["id"].Value] = (name, Guid.TryParse(match.Groups["clip"].Value, out var clip) ? clip : null);
+            var clipText = match.Groups["clip"].Value;
+            if (string.IsNullOrWhiteSpace(name) || (clipText != "none" && (!Guid.TryParseExact(clipText, "D", out var parsedClip) || parsedClip == Guid.Empty)))
+                definitionsValid = false;
+            else if (!definitions.TryAdd(match.Groups["id"].Value, (name, clipText == "none" ? null : Guid.ParseExact(clipText, "D"))))
+                definitionsValid = false;
         }
         var text = new StringBuilder();
         var offsets = new int[source.Length + 1];
         var starts = new Dictionary<string, int>();
         var ranges = new List<Range>();
         var position = 0;
-        var valid = Regex.Matches(source, @"<!--(?:/?a:|animastory:)").Count == tokens.Length;
+        var valid = definitionsValid && Regex.Matches(source, @"<!--(?:/?a:|animastory:)").Count == tokens.Length;
         var used = new HashSet<string>();
         foreach (var match in tokens)
         {
@@ -74,6 +79,14 @@ internal static class ScriptLinksMarkdown
         while (position < source.Length) { offsets[position] = text.Length; text.Append(source[position++]); }
         offsets[source.Length] = text.Length;
         return new Parsed(text.ToString(), ranges, offsets, valid, tokens.FirstOrDefault(token => token.Groups["id"].Success)?.Index ?? source.Length);
+    }
+
+    internal static string SelectedText(string source, int start, int length)
+    {
+        var parsed = Read(source);
+        var first = parsed.Offsets[start];
+        var last = parsed.Offsets[start + length];
+        return parsed.Text[first..last];
     }
 
     internal static int SourceOffset(Parsed parsed, int plainOffset)
