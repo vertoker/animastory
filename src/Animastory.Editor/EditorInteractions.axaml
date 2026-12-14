@@ -14,6 +14,12 @@
   <Style Selector="GridSplitter.workspace-divider.dragging">
     <Setter Property="Background" Value="{DynamicResource EditorAccent}" />
   </Style>
+  <Style Selector="Button">
+    <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+  </Style>
+  <Style Selector="Button.editor-action:disabled">
+    <Setter Property="Opacity" Value="0.43" />
+  </Style>
   <Style Selector="Button.editor-action">
     <Setter Property="Cursor" Value="Hand" />
   </Style>

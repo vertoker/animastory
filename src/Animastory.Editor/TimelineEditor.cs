@@ -140,7 +140,7 @@ internal sealed partial class TimelineEditor : IDisposable
         Avalonia.Automation.AutomationProperties.SetName(surface, "Timeline ruler and media tracks");
         playhead = new TimelineSurface.PlayheadOverlay(surface) { IsHitTestVisible = false };
         var timelineContent = new Grid { Children = { surface, playhead } };
-        scroll = new ScrollViewer { Content = timelineContent, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        scroll = new ScrollViewer { Content = timelineContent, HorizontalScrollBarVisibility = compact ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         scroll.ScrollChanged += (_, _) => UpdateViewport();
         scroll.PropertyChanged += (_, change) =>
@@ -197,43 +197,28 @@ internal sealed partial class TimelineEditor : IDisposable
         Place(transport, previous, 1);
         Place(transport, play, 2);
         Place(transport, next, 3);
-        TextBlock? monitor = null;
-        if (!compact && backend.SupportsVideoComposition)
-        {
-            monitor = EditorStrings.Label("Preview · 16:9", 11);
-            monitor.Margin = new Thickness(4, 0, 0, 0);
-            monitor.IsVisible = false;
-            Place(transport, monitor, 0);
-        }
-        positionLabel.HorizontalAlignment = HorizontalAlignment.Right;
+        var monitor = EditorTheme.Label("1280 × 720 · 30 FPS · 16:9", compact ? 10 : 11);
+        Place(transport, monitor, 0);
         positionLabel.FontFamily = new FontFamily("monospace");
         positionLabel.FontSize = compact ? 10 : 12;
         Place(transport, positionLabel, 4);
-        if (!compact)
+        positionLabel.HorizontalAlignment = HorizontalAlignment.Right;
+        transport.SizeChanged += (_, args) =>
         {
-            Grid.SetRow(positionLabel, 1);
-            Grid.SetColumn(positionLabel, 0);
-            Grid.SetColumnSpan(positionLabel, 5);
-            positionLabel.HorizontalAlignment = HorizontalAlignment.Center;
-            transport.SizeChanged += (_, args) =>
-            {
-                var wide = args.NewSize.Width >= 390;
-                if (monitor is not null) monitor.IsVisible = wide;
-                Grid.SetRow(positionLabel, wide ? 0 : 1);
-                Grid.SetColumn(positionLabel, wide ? 4 : 0);
-                Grid.SetColumnSpan(positionLabel, wide ? 1 : 5);
-                positionLabel.HorizontalAlignment = wide ? HorizontalAlignment.Right : HorizontalAlignment.Center;
-            };
-        }
-        if (compact)
-            transport.SizeChanged += (_, args) =>
-                transport.ColumnDefinitions[4].Width = args.NewSize.Width < 360 ? GridLength.Auto : GridLength.Star;
-        var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 6, MinHeight = 112 };
-        preview.Children.Add(new Border { Background = Brushes.Black, CornerRadius = new CornerRadius(15),
-            ClipToBounds = true, Child = viewport });
+            var wide = args.NewSize.Width >= 510;
+            Grid.SetRow(monitor, wide ? 0 : 1);
+            Grid.SetColumnSpan(monitor, wide ? 1 : 5);
+            Grid.SetRow(positionLabel, wide ? 0 : 1);
+            Grid.SetColumn(positionLabel, wide ? 4 : 0);
+            Grid.SetColumnSpan(positionLabel, wide ? 1 : 5);
+            monitor.IsVisible = args.NewSize.Width >= (compact ? 270 : 315);
+            positionLabel.HorizontalAlignment = monitor.IsVisible ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+        };
+        var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), MinHeight = 112 };
+        preview.Children.Add(viewport);
         Grid.SetRow(transport, 1);
         preview.Children.Add(transport);
-        Preview = EditorTheme.Card(preview, compact ? new Thickness(0) : new Thickness(5), radius: 12);
+        Preview = EditorTheme.Card(preview, radius: 0);
 
         var remove = EditorStrings.Menu("Remove clip");
         var copyClip = EditorStrings.Menu("Copy");
@@ -331,7 +316,7 @@ internal sealed partial class TimelineEditor : IDisposable
         trackScroll = new ScrollViewer
         {
             Content = lanes, MaxHeight = compact ? 223 : 278,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden
         };
         var trackViewport = new Grid { Children = { trackScroll } };
         trackViewport.Children.Add(new Border
@@ -344,8 +329,15 @@ internal sealed partial class TimelineEditor : IDisposable
         trackViewport.Children.Add(rulerInput);
         if (!compact)
         {
+            var bars = new TimelineBars(trackViewport, scroll, trackScroll, headingWidth);
             trackViewport.AddHandler(InputElement.PointerWheelChangedEvent, (_, e) =>
             {
+                if (bars.ScrollWheel(e))
+                {
+                    manualScrollUntil = Environment.TickCount64 + ManualScrollDelay;
+                    e.Handled = true;
+                    return;
+                }
                 var x = e.GetPosition(scroll).X;
                 if (x < 0 || e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
                 e.Handled = true;
@@ -372,20 +364,23 @@ internal sealed partial class TimelineEditor : IDisposable
             surface.ViewHeight = trackScroll.Viewport.Height;
             surface.InvalidateVisual();
         };
-        var tracksBody = new StackPanel { Spacing = 6 };
+        var tracksBody = new StackPanel { Spacing = compact ? 3 : 0 };
+        tools.Margin = new Thickness(4, 3);
         if (!compact) tracksBody.Children.Add(tools);
-        tracksBody.Children.Add(new Border { ClipToBounds = true, CornerRadius = new CornerRadius(9), Child = trackViewport });
+        tracksBody.Children.Add(trackViewport);
         if (compact) tracksBody.Children.Add(tools);
         tracksBody.Children.Add(transferMessage);
         tracksBody.Children.Add(message);
-        Tracks = EditorTheme.Card(tracksBody, new Thickness(compact ? 8 : 5), radius: 10);
+        Tracks = EditorTheme.Card(tracksBody, radius: 0);
 
         Library = BuildLibrary(compact);
+        if (!compact) ExportPanel.Content = BuildExportPanel();
         SetWorkspace(null);
     }
 
     public Control Preview { get; }
     public Control Tracks { get; }
+    public ContentControl ExportPanel { get; } = new();
     public Control Library { get; }
     public Control Inspector { get; }
     public bool HasSelectedClip => inspectedClip is not null;
@@ -415,6 +410,7 @@ internal sealed partial class TimelineEditor : IDisposable
         previews.Clear();
         requestedPreviews.Clear();
         workspace = next;
+        exportStatus.Text = "";
         document = new TimelineDocument();
         selected = null;
         selectedTrack = null;
@@ -436,6 +432,7 @@ internal sealed partial class TimelineEditor : IDisposable
         var trackChanges = !document.Tracks.SequenceEqual(current.Tracks);
         var editsChanged = trackChanges || !document.Clips.SequenceEqual(current.Clips);
         document = current;
+        if (editsChanged || assetsChanged) UpdateExportTracks();
         if (selected is Guid id && document.FindClip(id) is null) selected = null;
         surface.Document = document;
         var transfer = workspace?.TransferStatus;

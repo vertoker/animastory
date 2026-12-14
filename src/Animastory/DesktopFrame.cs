@@ -76,7 +76,7 @@ internal static class DesktopFrame
         edit.SubmenuOpened += (_, _) => undo.IsEnabled = redo.IsEnabled = selectAll.IsEnabled = editor.DesktopCanEditScript;
 
         var view = EditorStrings.Menu("View");
-        foreach (var section in new[] { "Media", "Script", "Video" })
+        foreach (var section in new[] { "Media", "Script", "Video", "Export" })
             view.Items.Add(Item(section, () => editor.DesktopShowSection(section)));
         var fullScreen = Item("Toggle full screen", ToggleFullScreen);
         view.Items.Add(new Separator());

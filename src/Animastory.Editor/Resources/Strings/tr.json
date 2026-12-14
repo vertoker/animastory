@@ -356,5 +356,17 @@
   "Hid video track": "Hid video track",
   "Showed video track": "Showed video track",
   "Follow spoken words": "Follow spoken words",
+  "Export": "Export",
+  "Export file…": "Export file…",
+  "Tracks": "Tracks",
+  "Format": "Format",
+  "All enabled tracks": "All enabled tracks",
+  "Audio only": "Audio only",
+  "Video only": "Video only",
+  "Cuts and local media paths": "Cuts and local media paths",
+  "Choose a local .{0} file": "Choose a local .{0} file",
+  "Choose a new file name": "Choose a new file name",
+  "Saved to {0}": "Saved to {0}",
+  "Export canceled": "Export canceled",
   "Pasted clip": "Pasted clip"
 }

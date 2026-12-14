@@ -148,9 +148,8 @@ public sealed partial class EditorView : UserControl
         {
             desktop = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("*,6,*"),
-                RowDefinitions = new RowDefinitions("*,Auto"),
-                RowSpacing = 6
+                ColumnDefinitions = new ColumnDefinitions("*,4,*"),
+                RowDefinitions = new RowDefinitions("*,Auto")
             };
             desktop.ColumnDefinitions[0].MinWidth = 210;
             workspaceDivider = new GridSplitter { ResizeDirection = GridResizeDirection.Columns,
@@ -166,7 +165,7 @@ public sealed partial class EditorView : UserControl
             desktop.Children.Add(timeline.Tracks);
             body = desktop;
         }
-        body.Margin = compact ? new Thickness(8, 7, 8, 8) : new Thickness(6);
+        body.Margin = compact ? new Thickness(4) : default;
 
         var workArea = new Grid
         {
@@ -190,7 +189,7 @@ public sealed partial class EditorView : UserControl
         ApplyScriptDefaults();
         toolbar.SetAccount(actor.Name, null, EditorStrings.Get("On this device"), false, false);
         SelectWorkspace(WorkspaceSection.Media);
-        toolbar.Selected += next => SelectWorkspace(next);
+        toolbar.Selected += next => SelectWorkspace(!compact && next == section ? WorkspaceSection.Video : next);
         toolbar.Account.Click += (_, _) => TogglePane(toolbar.Account, "Account", accountPanel);
         sessionPanel.Button.Click += (_, _) => TogglePane(sessionPanel.Button, "Session", sessionPanel.Content);
         toolbar.Inspector.Click += (_, _) => TogglePane(toolbar.Inspector, "Inspector", timeline.Inspector);
@@ -292,6 +291,7 @@ public sealed partial class EditorView : UserControl
 
     private void SelectWorkspace(WorkspaceSection next)
     {
+        if (compact && next == WorkspaceSection.Export) return;
         if (compactInspector?.IsOpen == true && next != WorkspaceSection.Video) ClosePane(restoreFocus: false);
         if (section == WorkspaceSection.Media && desktop is not null)
             sidebarWidth = desktop.ColumnDefinitions[0].Width;
@@ -301,6 +301,7 @@ public sealed partial class EditorView : UserControl
         {
             WorkspaceSection.Media => mediaPanel,
             WorkspaceSection.Script => scriptPanel,
+            WorkspaceSection.Export => timeline.ExportPanel,
             _ => videoPanel
         };
         if (desktop is not null && workspaceDivider is not null)
@@ -311,12 +312,12 @@ public sealed partial class EditorView : UserControl
             left.MaxWidth = double.PositiveInfinity;
             left.Width = next switch
             {
-                WorkspaceSection.Script => GridLength.Star,
+                WorkspaceSection.Script or WorkspaceSection.Export => GridLength.Star,
                 WorkspaceSection.Media => sidebarWidth,
                 _ => new GridLength(0)
             };
             desktop.ColumnDefinitions[2].Width = GridLength.Star;
-            desktop.ColumnDefinitions[1].Width = new GridLength(showSide ? 6 : 0);
+            desktop.ColumnDefinitions[1].Width = new GridLength(showSide ? 4 : 0);
             workspaceDivider.IsVisible = showSide;
             workspaceContent.IsVisible = showSide;
         }

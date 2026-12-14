@@ -6,7 +6,7 @@ namespace Animastory;
 // A shared 24-unit optical grid keeps the editor's icons consistent across surfaces.
 internal enum EditorIcon
 {
-    Media, Script, Video, Inspector, Projects, Settings, Play, Pause, Previous, Next,
+    Media, Script, Video, Export, Inspector, Projects, Settings, Play, Pause, Previous, Next,
     Edit, Source, Reading, Bold, Italic, Blocks, Table, Link, Clip, More,
     Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout, Narrate, Hidden, Muted, SpeechCursor
 }
@@ -17,6 +17,7 @@ internal static class EditorIcons
     {
         [EditorIcon.Media] = Shape("M3,5 H21 V19 H3 Z M5,7 V17 H19 V7 Z M6,15 L10,11 L13,14 L15,12 L18,15 V16 H6 Z M15,8 A1.5,1.5 0 1 0 15,11 A1.5,1.5 0 1 0 15,8 Z"),
         [EditorIcon.Script] = Shape("M5,3 H19 V21 H5 Z M7,5 V19 H17 V5 Z M9,8 H15 V9.5 H9 Z M9,11.5 H15 V13 H9 Z M9,15 H13 V16.5 H9 Z"),
+        [EditorIcon.Export] = Shape("M11,15 V5.8 L7.4,9.4 L6,8 L12,2 L18,8 L16.6,9.4 L13,5.8 V15 Z M3,13 H5 V19 H19 V13 H21 V21 H3 Z"),
         [EditorIcon.Video] = Shape("M3,4 H21 V17 H3 Z M5,6 V15 H19 V6 Z M10,8 L15,10.5 L10,13 Z M5,19 H13 V21 H5 Z M15,19 H19 V21 H15 Z"),
         [EditorIcon.Inspector] = Shape("M3,4 H21 V20 H3 Z M5,6 V18 H12 V6 Z M14,6 V18 H19 V6 Z M15,8 H18 V9.5 H15 Z M15,11 H18 V12.5 H15 Z"),
         [EditorIcon.Projects] = Shape("M3,5 H10 L12,7 H21 V19 H3 Z M5,9 V17 H19 V9 Z"),

@@ -356,5 +356,17 @@
   "Hid video track": "Видеодорожка скрыта",
   "Showed video track": "Видеодорожка показана",
   "Follow spoken words": "Подсвечивать произносимые слова",
+  "Export": "Экспорт",
+  "Export file…": "Экспортировать…",
+  "Tracks": "Дорожки",
+  "Format": "Формат",
+  "All enabled tracks": "Все включённые дорожки",
+  "Audio only": "Только звук",
+  "Video only": "Без звука",
+  "Cuts and local media paths": "Монтаж и пути к исходным файлам",
+  "Choose a local .{0} file": "Выберите локальный файл .{0}",
+  "Choose a new file name": "Укажите новое имя файла",
+  "Saved to {0}": "Файл сохранён в {0}",
+  "Export canceled": "Экспорт отменён",
   "Pasted clip": "Клип вставлен"
 }

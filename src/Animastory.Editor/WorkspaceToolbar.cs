@@ -8,11 +8,12 @@ using Avalonia.Media;
 
 namespace Animastory;
 
-internal enum WorkspaceSection { Media, Script, Video }
+internal enum WorkspaceSection { Media, Script, Video, Export }
 
 internal sealed class WorkspaceToolbar : Border
 {
     private readonly Button[] navigation;
+    private readonly WorkspaceSection[] sections;
     private readonly TextBlock initials = EditorTheme.Title("A", 12);
     private readonly Border signal = new()
     {
@@ -31,14 +32,15 @@ internal sealed class WorkspaceToolbar : Border
     {
         var tabs = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 4,
             HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Center };
-        EditorIcon[] glyphs = [EditorIcon.Media, EditorIcon.Script, EditorIcon.Video];
-        navigation = Enum.GetValues<WorkspaceSection>().Select(section =>
+        EditorIcon[] glyphs = [EditorIcon.Media, EditorIcon.Script, compact ? EditorIcon.Video : EditorIcon.Export];
+        sections = [WorkspaceSection.Media, WorkspaceSection.Script, compact ? WorkspaceSection.Video : WorkspaceSection.Export];
+        navigation = sections.Select((section, index) =>
         {
-            var tab = DockButton(section.ToString(), EditorIcons.Create(glyphs[(int)section]), showLabel: true);
+            var tab = DockButton(section.ToString(), EditorIcons.Create(glyphs[index]), showLabel: true);
             tab.MinWidth = compact ? 42 : 86;
             tab.HorizontalAlignment = HorizontalAlignment.Stretch;
             tab.Click += (_, _) => Selected?.Invoke(section);
-            Grid.SetColumn(tab, (int)section);
+            Grid.SetColumn(tab, index);
             tabs.Children.Add(tab);
             return tab;
         }).ToArray();
@@ -107,7 +109,7 @@ internal sealed class WorkspaceToolbar : Border
     public void SetSection(WorkspaceSection selected)
     {
         for (var index = 0; index < navigation.Length; index++)
-            SetActive(navigation[index], index == (int)selected);
+            SetActive(navigation[index], sections[index] == selected);
     }
 
     public static void SetActive(Button tab, bool active)

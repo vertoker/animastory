@@ -38,13 +38,16 @@ internal static partial class Scenarios
                 window.UpdateLayout();
                 Harness.Pump();
                 var random = new Random(12345);
+                editor.DesktopShowSection("Media");
+                var expected = "Media";
                 for (var index = 0; index < 500; index++)
                 {
-                    var tab = new[] { "Media", "Script", "Video" }[random.Next(3)];
+                    var tab = new[] { "Media", "Script", "Export" }[random.Next(3)];
+                    expected = expected == tab ? "Video" : tab;
                     Click(window, VisibleButton(editor, tab));
                     var stateRead = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
                     Harness.Wait(stateRead);
-                    Harness.Check(System.Text.Json.JsonSerializer.SerializeToElement(stateRead.Result).GetProperty("workspace").GetString() == tab,
+                    Harness.Check(System.Text.Json.JsonSerializer.SerializeToElement(stateRead.Result).GetProperty("workspace").GetString() == expected,
                         "Workspace tab click did not select " + tab);
                     if (index % 25 == 0)
                     {
@@ -56,7 +59,8 @@ internal static partial class Scenarios
                         Harness.Check(!pane.IsOpen, "Escape must close Account.");
                     }
                 }
-                Click(window, VisibleButton(editor, "Script"));
+                editor.DesktopShowSection("Script");
+                Harness.Pump();
                 var script = editor.GetVisualDescendants().OfType<TextEditor>().Single();
                 Harness.Check(script.Text == "First Ω", "Workspace switches must preserve the first script.");
                 Click(window, script);

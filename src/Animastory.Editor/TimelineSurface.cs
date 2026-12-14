@@ -239,13 +239,13 @@ internal sealed class TimelineSurface : Control
         var bottom = RulerTop + RulerHeight;
         context.FillRectangle(EditorTheme.Lane, new Rect(left, RulerTop, right - left, RulerHeight));
         context.DrawLine(GridLine, new Point(left, bottom), new Point(right, bottom));
-        var step = RulerSteps.FirstOrDefault(value => value * PixelsPerMs >= 55, RulerSteps[^1]);
+        var step = RulerSteps.FirstOrDefault(value => value * PixelsPerMs >= 75, RulerSteps[^1]);
         var maxTicks = (int)Math.Min(int.MaxValue, Math.Ceiling((right - left) / 55) + 2);
         for (var time = (long)(left / PixelsPerMs / step) * step; time * PixelsPerMs < right && maxTicks-- > 0; time += step)
         {
             var x = time * PixelsPerMs;
             context.DrawLine(GridLine, new Point(x, RulerTop + 21), new Point(x, bottom));
-            var label = CreateText(FormatTime(time, step < 1000), EditorTheme.Muted);
+            var label = CreateText(FormatTime(time), EditorTheme.Muted);
             if (x + 5 >= left && x + 5 + label.Width <= right)
                 context.DrawText(label, new Point(x + 5, RulerTop + 3));
         }
@@ -258,7 +258,8 @@ internal sealed class TimelineSurface : Control
     {
         var time = TimeSpan.FromMilliseconds(ms);
         var minutes = (int)time.TotalMinutes;
-        return fractions ? $"{minutes:00}:{time.Seconds:00}.{time.Milliseconds / 100}" : $"{minutes:00}:{time.Seconds:00}";
+        var clock = minutes >= 60 ? $"{minutes / 60:00}:{time.Minutes:00}:{time.Seconds:00}" : $"{minutes:00}:{time.Seconds:00}";
+        return fractions ? $"{clock}.{time.Milliseconds * 30 / 1000:00}" : clock;
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
