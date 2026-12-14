@@ -323,7 +323,7 @@ internal sealed partial class TimelineEditor : IDisposable
             }
         }
 
-        var headingWidth = compact ? 56 : 84;
+        var headingWidth = compact ? 64 : 78;
         var lanes = new Grid { ColumnDefinitions = new ColumnDefinitions { new(headingWidth, GridUnitType.Pixel), new(1, GridUnitType.Star) },
             ClipToBounds = true };
         Place(lanes, headings, 0);
@@ -829,6 +829,8 @@ internal sealed partial class TimelineEditor : IDisposable
         {
             var track = document.Tracks[index];
             var clip = document.At(track.Id, time);
+            // Hiding a video layer leaves its embedded soundtrack audible.
+            if (track.Disabled && (track.Kind == MediaKind.Audio || clip?.Asset.HasAudio != true)) clip = null;
             var composited = nativeVideo is null && track.Kind == MediaKind.Video;
             if (!composited && (clip?.Id == nativeVideo?.Clip?.Id || clip?.Asset.HasAudio != true)) clip = null;
             if (!lanes.TryGetValue(track.Id, out var lane))
@@ -849,7 +851,7 @@ internal sealed partial class TimelineEditor : IDisposable
             if (composited && LayerDisplay(lane) is { } display)
             {
                 display.ZIndex = index + 1;
-                if (SetLayerVisibility(lane))
+                if (SetLayerVisibility(lane, track.Disabled))
                 {
                     hasVideo = true;
                     topVideo = lane;
@@ -888,7 +890,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private static Control? LayerDisplay(PlaybackLane lane) =>
         lane.Clip?.Asset.IsStill == true ? lane.Still : lane.Transport.Surface;
 
-    private bool SetLayerVisibility(PlaybackLane lane)
+    private bool SetLayerVisibility(PlaybackLane lane, bool hidden = false)
     {
         var still = lane.Clip?.Asset.IsStill == true;
         var frame = still && lane.Clip is { } clip && previews.TryGetValue(clip.Asset.FileName, out var preview)
@@ -896,9 +898,10 @@ internal sealed partial class TimelineEditor : IDisposable
         if (lane.Still is { } image)
         {
             image.Source = frame;
-            image.IsVisible = still && lane.Unavailable is null && frame is not null;
+            image.IsVisible = !hidden && still && lane.Unavailable is null && frame is not null;
         }
-        if (lane.Transport.Surface is { } display) display.IsVisible = !still && lane.Clip is not null && lane.Unavailable is null;
+        if (lane.Transport.Surface is { } display) display.IsVisible = !hidden && !still && lane.Clip is not null && lane.Unavailable is null;
+        if (hidden) return false;
         return still ? frame is not null && lane.Unavailable is null : lane.Clip is not null && lane.Unavailable is null;
     }
 
@@ -1324,16 +1327,42 @@ internal sealed partial class TimelineEditor : IDisposable
         headings.Children.Add(new Border { Height = TimelineSurface.RulerHeight });
         foreach (var track in surface.Rows)
         {
-            var label = TrackLabel(track);
-            var button = EditorTheme.Button(label);
-            button.Height = TimelineSurface.TrackHeight;
-            button.Padding = new Thickness(2, 0);
-            button.FontSize = 11;
-            button.HorizontalAlignment = HorizontalAlignment.Stretch;
-            button.Background = track == selectedTrack ? EditorTheme.AccentSurface : Brushes.Transparent;
-            button.Foreground = track == selectedTrack ? EditorTheme.Accent : EditorTheme.Muted;
-            button.Click += (_, _) => SelectTrack(track);
-            headings.Children.Add(button);
+            var video = track.Kind == MediaKind.Video;
+            var number = document.Tracks.Where(row => row.Kind == track.Kind).TakeWhile(row => row.Id != track.Id).Count() + 1;
+            var name = (video ? "V" : "A") + number;
+            var label = EditorTheme.Title(name, 12);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.Foreground = track == selectedTrack ? EditorTheme.Accent : EditorTheme.Muted;
+            var action = video ? track.Disabled ? "Show track" : "Hide track" :
+                track.Disabled ? "Unmute track" : "Mute track";
+            var button = EditorStrings.IconButton(action, quiet: true);
+            button.Height = 40;
+            button.Width = 38;
+            button.MinWidth = button.MinHeight = 0;
+            button.Padding = new Thickness(0);
+            button.VerticalAlignment = VerticalAlignment.Center;
+            button.Content = EditorIcons.Create(video
+                ? track.Disabled ? EditorIcon.Hidden : EditorIcon.Reading
+                : track.Disabled ? EditorIcon.Muted : EditorIcon.Narrate);
+            button.Foreground = track.Disabled ? EditorTheme.DangerText : EditorTheme.Text;
+            Avalonia.Automation.AutomationProperties.SetName(button, $"{EditorStrings.Get(action)} {name}");
+            button.Click += async (_, _) => await RunTimelineActionAsync(async () =>
+            {
+                if (workspace is not { } source) return;
+                var cancellation = workspaceLifetime.Token;
+                var description = video ? track.Disabled ? "Showed video track" : "Hid video track" :
+                    track.Disabled ? "Unmuted audio track" : "Muted audio track";
+                await source.EditAsync(doc => doc.SetDisabled(track.Id, !track.Disabled), cancellation, description, name);
+                cancellation.ThrowIfCancellationRequested();
+                RefreshWorkspace(assetsChanged: false);
+            });
+            Grid.SetColumn(button, 1);
+            headings.Children.Add(new Grid
+            {
+                Height = TimelineSurface.TrackHeight, ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                Background = track == selectedTrack ? EditorTheme.Selection : Brushes.Transparent,
+                Children = { label, button }
+            });
         }
     }
 

@@ -3,6 +3,60 @@ namespace Animastory.Tests;
 public sealed class ProjectTimelineTests
 {
     [Fact]
+    public async Task HiddenAndMutedTracksSurviveSnapshotsExchangeAndReopening()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(root.FullName, "one");
+            Guid upper;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await using (var first = await ProjectConnection.OpenLocalAsync("layers", path, timeout.Token))
+            await using (var other = await ProjectConnection.OpenLocalAsync("layers", Path.Combine(root.FullName, "two"), timeout.Token))
+            {
+                var one = first.Timeline!;
+                var two = other.Timeline!;
+                upper = await one.EditAsync(doc =>
+                {
+                    var video = new MediaAsset("clip.mp4", "Video", MediaKind.Video, 4000, false);
+                    doc.Append(video);
+                    doc.Append(new MediaAsset("voice.wav", "Voice", MediaKind.Audio, 4000, true));
+                    var layer = doc.AddTrack(MediaKind.Video);
+                    doc.Append(video, layer.Id);
+                    return layer.Id;
+                });
+                Exchange(first, other);
+                var videoId = TimelineDocument.MainVideo.Id;
+                var audioId = TimelineDocument.MainAudio.Id;
+                Assert.True(await one.EditAsync(doc => doc.SetDisabled(upper, true)));
+                Assert.True(await two.EditAsync(doc => doc.SetDisabled(audioId, true)));
+                Exchange(first, other);
+                var snapshot = one.Snapshot();
+                Assert.Equal(snapshot.Tracks.ToArray(), two.Snapshot().Tracks.ToArray());
+                Assert.Equal(videoId, snapshot.At(MediaKind.Video, 100)!.TrackId);
+                Assert.Null(snapshot.At(MediaKind.Audio, 100));
+                Assert.NotNull(snapshot.At(audioId, 100));
+                Assert.True(await one.EditAsync(doc => doc.SetDisabled(videoId, true)));
+                var file = Path.Combine(root.FullName, "timeline.json");
+                one.Snapshot().Save(file);
+                var saved = TimelineDocument.Load(file);
+                Assert.All(saved.Tracks, t => Assert.True(t.Disabled));
+                Assert.Null(saved.At(MediaKind.Video, 100));
+                Assert.Equal(3, saved.Clips.Count);
+                Assert.True(await one.EditAsync(doc => doc.SetDisabled(videoId, false)));
+                Exchange(first, other);
+                Assert.Equal(videoId, two.Snapshot().At(MediaKind.Video, 100)!.TrackId);
+            }
+            await using var reopened = await ProjectConnection.OpenLocalAsync("layers", path, timeout.Token);
+            var result = reopened.Timeline!.Snapshot();
+            Assert.True(result.Tracks.Single(t => t.Id == upper).Disabled);
+            Assert.False(result.Tracks[0].Disabled);
+            Assert.True(result.Tracks[1].Disabled);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task NarrationImportUsesFreeAudioTrackAtRequestedPosition()
     {
         var root = Directory.CreateTempSubdirectory();

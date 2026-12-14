@@ -184,6 +184,7 @@ internal sealed class TimelineSurface : Control
                     }
                 }
             }
+            if (Rows[row].Disabled) context.DrawRectangle(DisabledShade, null, rect, 7, 7);
             if (clip.Id == Selection) context.DrawRectangle(null, Selected, rect.Deflate(1), 6, 6);
             else if (clip.Id == hoveredClip) context.DrawRectangle(null, Hovered, rect.Deflate(0.5), 6, 6);
         }
@@ -213,6 +214,8 @@ internal sealed class TimelineSurface : Control
             if (x >= left && x <= right) context.DrawLine(RulerGuide, new Point(x, RulerTop), new Point(x, Bounds.Height));
         }
     }
+
+    private static readonly IBrush DisabledShade = Brush.Parse("#99181818");
 
     internal sealed class PlayheadOverlay(TimelineSurface surface) : Control
     {

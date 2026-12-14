@@ -345,5 +345,15 @@
   "Narration failed: {0}": "Narration failed: {0}",
   "Narrate selected text": "Narrate selected text",
   "Duplicated clip": "Duplicated clip",
+  "Follow the playhead": "Follow the playhead",
+  "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds.": "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds.",
+  "Hide track": "Hide track",
+  "Show track": "Show track",
+  "Mute track": "Mute track",
+  "Unmute track": "Unmute track",
+  "Muted audio track": "Muted audio track",
+  "Unmuted audio track": "Unmuted audio track",
+  "Hid video track": "Hid video track",
+  "Showed video track": "Showed video track",
   "Pasted clip": "Pasted clip"
 }

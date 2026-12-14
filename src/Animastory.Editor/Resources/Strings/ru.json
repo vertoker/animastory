@@ -347,5 +347,13 @@
   "Duplicated clip": "Клип дублирован",
   "Follow the playhead": "Следовать за курсором таймлайна",
   "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds.": "Возвращать курсор в поле зрения, когда он выходит за границу таймлайна. После ручной прокрутки слежение возобновится через три секунды.",
+  "Hide track": "Скрыть дорожку",
+  "Show track": "Показать дорожку",
+  "Mute track": "Выключить звук дорожки",
+  "Unmute track": "Включить звук дорожки",
+  "Muted audio track": "Выключен звук дорожки",
+  "Unmuted audio track": "Включён звук дорожки",
+  "Hid video track": "Видеодорожка скрыта",
+  "Showed video track": "Видеодорожка показана",
   "Pasted clip": "Клип вставлен"
 }

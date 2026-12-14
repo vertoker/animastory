@@ -111,7 +111,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                 var tracks = shared.Crdt.GetMap("timeline-tracks-v1");
                 var removed = shared.Crdt.GetMap("timeline-removed-v1");
                 var assets = shared.Crdt.GetMap("media-v1");
-                foreach (var track in legacy.Tracks.Where(TimelineDocument.IsAdditionalTrack))
+                foreach (var track in legacy.Tracks.Where(track => track.Disabled || TimelineDocument.IsAdditionalTrack(track)))
                     if (!tracks.ContainsKey(Key(track.Id))) tracks.Set(Key(track.Id), JsonSerializer.Serialize(track, TimelineDocument.Json));
                 foreach (var clip in imported)
                 {
@@ -136,10 +136,10 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
         using var transaction = shared.Crdt.BeginTransaction();
         var next = ReadClips();
         var before = next.Clips.ToDictionary(clip => clip.Id);
-        var beforeTracks = next.Tracks.Select(track => track.Id).ToHashSet();
+        var beforeTracks = next.Tracks.ToDictionary(track => track.Id);
         var result = action(next);
         var changed = false;
-        foreach (var track in next.Tracks.Where(track => !beforeTracks.Contains(track.Id)))
+        foreach (var track in next.Tracks.Where(track => beforeTracks.GetValueOrDefault(track.Id) != track))
         {
             tracks.Set(Key(track.Id), JsonSerializer.Serialize(track, TimelineDocument.Json));
             changed = true;
@@ -198,7 +198,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                 {
                     if (asset.Kind != MediaKind.Audio || time < 0 || time > TimelineDocument.MaxTimeMs - asset.DurationMs)
                         throw new InvalidDataException("Invalid narration duration or position.");
-                    var lane = timeline.Tracks.FirstOrDefault(row => row.Kind == MediaKind.Audio &&
+                    var lane = timeline.Tracks.FirstOrDefault(row => row.Kind == MediaKind.Audio && !row.Disabled &&
                         timeline.TrackRange(row.Id, time, time + asset.DurationMs).IsEmpty)
                         ?? timeline.AddTrack(MediaKind.Audio);
                     return timeline.Insert(asset, lane.Id, time);
@@ -232,7 +232,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             try
             {
                 var track = JsonSerializer.Deserialize<TimelineTrack>(json, TimelineDocument.Json);
-                if (track is not null && Key(track.Id) == key && TimelineDocument.IsAdditionalTrack(track)) lanes.Add(track);
+                if (track is not null && Key(track.Id) == key && TimelineDocument.IsValidTrack(track)) lanes.Add(track);
             }
             catch (JsonException) { }
         }

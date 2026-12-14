@@ -9,7 +9,8 @@ public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, lo
     string? AuthorName = null, string? AuthorDevice = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsStill = false);
 
-public sealed record TimelineTrack(Guid Id, MediaKind Kind, int Order);
+public sealed record TimelineTrack(Guid Id, MediaKind Kind, int Order,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Disabled = false);
 
 public readonly record struct ClipAppearance(double Scale, double X, double Y, double Opacity)
 {
@@ -50,7 +51,7 @@ public sealed class TimelineDocument
     public TimelineClip? At(MediaKind kind, long timeMs)
     {
         for (var index = tracks.Count - 1; index >= 0; index--)
-            if (tracks[index].Kind == kind && At(tracks[index].Id, timeMs) is { } clip) return clip;
+            if (tracks[index].Kind == kind && !tracks[index].Disabled && At(tracks[index].Id, timeMs) is { } clip) return clip;
         return null;
     }
 
@@ -113,14 +114,22 @@ public sealed class TimelineDocument
     {
         var copy = new TimelineDocument();
         copy.clips.AddRange(clips);
-        copy.tracks.AddRange(tracks.Skip(2));
+        copy.tracks.Clear();
+        copy.tracks.AddRange(tracks);
         return copy;
     }
 
     internal static TimelineDocument Project(IEnumerable<TimelineClip> clips, IEnumerable<TimelineTrack>? tracks = null)
     {
         var result = new TimelineDocument();
-        if (tracks is not null) result.tracks.AddRange(tracks.Where(IsAdditionalTrack).OrderBy(track => track.Order).ThenBy(track => track.Id));
+        if (tracks is not null)
+        {
+            foreach (var track in tracks.Where(IsValidTrack).OrderBy(track => track.Order).ThenBy(track => track.Id))
+            {
+                if (track.Order == 0) result.SetDisabled(track.Id, track.Disabled);
+                else result.tracks.Add(track);
+            }
+        }
         var known = result.tracks.ToDictionary(track => track.Id);
         foreach (var lane in clips.GroupBy(result.TrackFor))
         {
@@ -136,6 +145,14 @@ public sealed class TimelineDocument
             }
         }
         return result;
+    }
+
+    public bool SetDisabled(Guid id, bool disabled)
+    {
+        var row = tracks.FindIndex(track => track.Id == id);
+        if (row < 0 || tracks[row].Disabled == disabled) return false;
+        tracks[row] = tracks[row] with { Disabled = disabled };
+        return true;
     }
 
     public TimelineTrack AddTrack(MediaKind kind)
@@ -286,6 +303,9 @@ public sealed class TimelineDocument
                 snapshot.Tracks.Select(track => track.Id).Distinct().Count() != snapshot.Tracks.Count)
                 throw new InvalidDataException("The timeline contains an invalid track.");
             timeline.tracks.AddRange(snapshot.Tracks.OrderBy(track => track.Order).ThenBy(track => track.Id));
+            if (snapshot.DisabledMainTracks is not null)
+                foreach (var id in snapshot.DisabledMainTracks)
+                    if (id == MainAudio.Id || id == MainVideo.Id) timeline.SetDisabled(id, true);
         }
         foreach (var clip in snapshot.Clips)
         {
@@ -309,7 +329,8 @@ public sealed class TimelineDocument
     }
 
     internal void Write(Stream stream) =>
-        JsonSerializer.Serialize(stream, new Snapshot(2, clips, tracks.Skip(2).ToArray()), Json);
+        JsonSerializer.Serialize(stream, new Snapshot(2, clips, tracks.Skip(2).ToArray(),
+            tracks.Take(2).Where(track => track.Disabled).Select(track => track.Id).ToArray()), Json);
 
     private int InteriorClip(Guid id, long timeMs) => clips.FindIndex(clip =>
         clip.Id == id && timeMs > clip.StartMs && timeMs < clip.EndMs);
@@ -321,6 +342,8 @@ public sealed class TimelineDocument
     private static TimelineTrack DefaultTrack(MediaKind kind) => kind == MediaKind.Video ? MainVideo : MainAudio;
     internal static bool IsAdditionalTrack(TimelineTrack track) =>
         track.Id != Guid.Empty && track.Id != MainVideo.Id && track.Id != MainAudio.Id && track.Order > 0 && Enum.IsDefined(track.Kind);
+    internal static bool IsValidTrack(TimelineTrack track) => IsAdditionalTrack(track) ||
+        (track.Order == 0 && Enum.IsDefined(track.Kind) && track.Id == DefaultTrack(track.Kind).Id);
 
     internal static bool IsValid(MediaAsset? asset) => asset is { DurationMs: > 0 and <= MaxTimeMs } &&
         !string.IsNullOrWhiteSpace(asset.Name) && !string.IsNullOrWhiteSpace(asset.FileName) &&
@@ -333,5 +356,6 @@ public sealed class TimelineDocument
         (clip.Asset.IsStill ? clip.InMs <= MaxTimeMs - clip.LengthMs : clip.InMs <= clip.Asset.DurationMs - clip.LengthMs) &&
         (clip.Appearance is null || (clip.Asset.Kind == MediaKind.Video && clip.Visual.IsValid));
 
-    private sealed record Snapshot(int Version, IReadOnlyList<TimelineClip> Clips, IReadOnlyList<TimelineTrack>? Tracks);
+    private sealed record Snapshot(int Version, IReadOnlyList<TimelineClip> Clips, IReadOnlyList<TimelineTrack>? Tracks,
+        IReadOnlyList<Guid>? DisabledMainTracks = null);
 }

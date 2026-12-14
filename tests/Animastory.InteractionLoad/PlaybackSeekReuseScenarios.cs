@@ -1,8 +1,48 @@
 using Animastory;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Avalonia.Automation;
 
 internal static partial class Scenarios
 {
+    public static void TrackOutputControls()
+    {
+        var open = ProjectConnection.OpenLocalAsync("outputs", Path.Combine(Harness.Directory, "outputs"));
+        Harness.Wait(open);
+        var workspace = open.Result.Timeline!;
+        var video = new MediaAsset("clip.mp4", "Video", MediaKind.Video, 30000, false);
+        var audio = new MediaAsset("sound.wav", "Sound", MediaKind.Audio, 30000, true);
+        Directory.CreateDirectory(Path.GetDirectoryName(workspace.AssetPath(video))!);
+        File.WriteAllBytes(workspace.AssetPath(video), [1]);
+        File.WriteAllBytes(workspace.AssetPath(audio), [2]);
+        Harness.Wait(workspace.EditAsync(doc => { doc.Append(video); return doc.Append(audio); }).AsTask());
+        var backend = new RecordingSeekBackend();
+        var editor = new TimelineEditor(backend, false);
+        var window = Harness.Show(editor.Tracks, 960, 440);
+        try
+        {
+            editor.SetWorkspace(workspace);
+            editor.Seek(2000);
+            editor.SetPlayback(true);
+            void Toggle(string name)
+            {
+                window.UpdateLayout(); Harness.Pump();
+                Click(window, editor.Tracks.GetVisualDescendants().OfType<Button>()
+                    .Single(b => AutomationProperties.GetName(b) == name));
+                Harness.RunFor(80);
+            }
+            Toggle("Mute track A1");
+            Harness.Check(backend.Audio?.Clears == 1 && backend.Video!.Surface!.IsVisible, "Mute must silence only A1.");
+            Toggle("Hide track V1");
+            Harness.Check(!backend.Video!.Surface!.IsVisible && editor.IsPlaying, "Hide must not pause playback.");
+            Toggle("Unmute track A1");
+            Toggle("Show track V1");
+            Harness.Check(backend.Audio!.LastOpenPosition >= 2000 && backend.Video.LastOpenPosition >= 2000 &&
+                backend.Video.Surface.IsVisible, "Both tracks must rejoin at the current playhead.");
+        }
+        finally { editor.Dispose(); window.Close(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
+    }
+
     public static void PlaybackSeekReuse()
     {
         var path = Path.Combine(Harness.Directory, "seek-reuse");
@@ -65,7 +105,8 @@ internal sealed class RecordingSeekBackend : IMediaBackend
 {
     public bool SupportsVideoComposition => true;
     public RecordingSeekTransport? Video { get; private set; }
-    public IMediaTransport CreateTransport(bool video) => video ? Video = new RecordingSeekTransport() : new RecordingSeekTransport();
+    public RecordingSeekTransport? Audio { get; private set; }
+    public IMediaTransport CreateTransport(bool video) => video ? Video = new RecordingSeekTransport() : Audio = new RecordingSeekTransport();
     public Task<MediaInfo> ProbeAsync(string path, CancellationToken cancellation) => throw new NotSupportedException();
     public Task<MediaPreview> AnalyzeAsync(string path, MediaAsset asset, CancellationToken cancellation) => throw new NotSupportedException();
 }
