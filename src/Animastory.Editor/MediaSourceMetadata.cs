@@ -8,3 +8,8 @@ public interface IMediaSourceMetadataBackend
 {
     Task<MediaSourceMetadata> ReadSourceMetadataAsync(string path, MediaAsset asset, CancellationToken cancellation);
 }
+
+public interface IMediaScrubBackend
+{
+    Task<Avalonia.Media.Imaging.Bitmap?> ReadThumbnailAsync(string path, long positionMs, CancellationToken cancellation);
+}

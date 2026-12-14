@@ -37,6 +37,7 @@ internal sealed partial class MarkdownView
     private MarkdownDocument? syntax;
     private ITextSourceVersion? markupVersion;
     private IReadOnlyList<ClipLink> clips = [];
+    private readonly LinkMargin linkMargin;
 
     public MarkdownView(TextEditor editor, bool compact)
     {
@@ -45,6 +46,10 @@ internal sealed partial class MarkdownView
         View.ElementGenerators.Add(new Markers(this));
         View.LineTransformers.Add(new Formatting(this));
         View.BackgroundRenderers.Add(new BlockBackground(this));
+        linkMargin = new LinkMargin(this) { IsHitTestVisible = false, IsVisible = false, Width = 10, ClipToBounds = true };
+        editor.TextArea.LeftMargins.Add(linkMargin);
+        View.VisualLinesChanged += (_, _) => linkMargin.InvalidateVisual();
+        View.ScrollOffsetChanged += (_, _) => linkMargin.InvalidateVisual();
         editor.TextArea.GotFocus += (_, _) => Redraw();
         editor.TextArea.LostFocus += (_, _) => Dispatcher.UIThread.Post(Redraw);
         View.SizeChanged += (_, args) =>
@@ -76,6 +81,8 @@ internal sealed partial class MarkdownView
         ClearTables();
         lines.Clear();
         clips = links;
+        linkMargin.IsVisible = Preview && clips.Count != 0;
+        linkMargin.InvalidateVisual();
         if (Preview && editor.Document is { } doc)
         {
             var parsed = Parse(markdown);
@@ -348,6 +355,27 @@ internal sealed partial class MarkdownView
         }
     }
 
+    // A narrated paragraph commonly has two or three links covering exactly the
+    // same text. Mark the paragraph once and reserve underlines for partial ranges.
+    private sealed class LinkMargin(MarkdownView owner) : Control
+    {
+        public override void Render(DrawingContext context)
+        {
+            base.Render(context);
+            var view = owner.View;
+            if (!owner.HasCurrentMarkup || !view.VisualLinesValid) return;
+            foreach (var visual in view.VisualLines)
+            {
+                var line = visual.FirstDocumentLine;
+                if (line.Length == 0 || !owner.clips.Any(link => link.Start is int start &&
+                    start <= line.Offset && start + link.Length >= line.EndOffset)) continue;
+                var top = visual.VisualTop - view.VerticalOffset;
+                context.DrawRectangle(EditorTheme.Accent, null,
+                    new Rect(0, top + 3, 2, Math.Max(1, visual.Height - 6)), 1, 1);
+            }
+        }
+    }
+
     private sealed class Formatting(MarkdownView owner) : DocumentColorizingTransformer
     {
         protected override void ColorizeLine(DocumentLine line)
@@ -377,12 +405,13 @@ internal sealed partial class MarkdownView
                 if (clip.Start is not int offset) continue;
                 var start = Math.Max(line.Offset, offset);
                 var end = Math.Min(line.EndOffset, offset + clip.Length);
+                if (owner.Preview && start == line.Offset && end == line.EndOffset) continue;
                 if (start < end)
                     ChangeLinePart(start, end, element =>
                     {
                         var properties = element.TextRunProperties;
                         var decorations = new TextDecorationCollection(properties.TextDecorations ?? []);
-                        decorations.Add(ClipUnderline);
+                        if (!decorations.Contains(ClipUnderline)) decorations.Add(ClipUnderline);
                         properties.SetTextDecorations(decorations);
                     });
             }

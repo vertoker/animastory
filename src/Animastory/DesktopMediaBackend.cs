@@ -6,13 +6,19 @@ using Avalonia.Media.Imaging;
 
 namespace Animastory;
 
-internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280), IMediaSourceMetadataBackend
+internal sealed class DesktopMediaBackend() : VlcMediaBackend(1280), IMediaSourceMetadataBackend, IMediaScrubBackend
 {
     protected override bool SupportsExactStill => true;
 
-    protected override async Task<Bitmap?> ExtractStillAsync(string path, long positionMs, CancellationToken cancellation)
+    protected override Task<Bitmap?> ExtractStillAsync(string path, long positionMs, CancellationToken cancellation) =>
+        ReadStillAsync(path, positionMs, 1280, cancellation);
+
+    public Task<Bitmap?> ReadThumbnailAsync(string path, long positionMs, CancellationToken cancellation) =>
+        ReadStillAsync(path, positionMs, 288, cancellation);
+
+    private static async Task<Bitmap?> ReadStillAsync(string path, long positionMs, int edge, CancellationToken cancellation)
     {
-        const string scale = "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease";
+        var scale = $"scale='min({edge},iw)':'min({edge},ih)':force_original_aspect_ratio=decrease";
         async Task<Bitmap?> ReadFrame(Stream output)
         {
             using var memory = new MemoryStream();

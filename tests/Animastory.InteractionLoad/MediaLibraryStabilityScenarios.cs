@@ -71,8 +71,17 @@ internal static partial class Scenarios
             var point = thumb.TranslatePoint(new Point(thumb.Bounds.Width * 0.75, thumb.Bounds.Height / 2), window)!.Value;
             window.MouseMove(point); Harness.Pump();
             Harness.Check(marker.IsVisible && marker.Margin.Left > thumb.Bounds.Width / 2, "Hover must show the source position.");
+            window.MouseMove(point - new Vector(29, 0));
+            window.MouseMove(point - new Vector(62, 0));
+            window.MouseMove(point);
+            Harness.RunFor(280);
+            Harness.Check(backend.Frames.Count == 1 && Math.Abs(backend.Frames[0] - 3000) < 40,
+                "Only a settled pointer should request an accurate frame at the indicated source time.");
             Harness.Check(editor.Position == 0, "Hover must not seek the timeline.");
+            window.MouseMove(point - new Vector(36, 0));
             window.MouseMove(new Point(1, 1)); Harness.Pump();
+            Harness.RunFor(180);
+            Harness.Check(backend.Frames.Count == 1, "Exiting a thumbnail cancels pending frame extraction.");
             Harness.Check(!marker.IsVisible, "Hover marker must hide on exit.");
         }
         finally { window.Close(); editor.Dispose(); Harness.Wait(connection.DisposeAsync().AsTask()); }
@@ -80,8 +89,15 @@ internal static partial class Scenarios
 
 }
 
-internal sealed class DeferredPreviewBackend : IMediaBackend
+internal sealed class DeferredPreviewBackend : IMediaBackend, IMediaScrubBackend
 {
+    public List<long> Frames { get; } = [];
+    public Task<Bitmap?> ReadThumbnailAsync(string path, long positionMs, CancellationToken cancellation)
+    {
+        Frames.Add(positionMs);
+        return Task.FromResult<Bitmap?>(null);
+    }
+
     private readonly TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int completed;
     public int Completed => Volatile.Read(ref completed);

@@ -60,6 +60,11 @@ internal static partial class Scenarios
         var audio = backend.ReadSourceMetadataAsync(audioPath, new MediaAsset("audio", "audio.wav", MediaKind.Audio, 1000, true), CancellationToken.None);
         var image = backend.ReadSourceMetadataAsync(imagePath, new MediaAsset("image", "image.png", MediaKind.Video, 5000, false, IsStill: true), CancellationToken.None);
         Harness.Wait(Task.WhenAll(video, audio, image));
+        var thumbnail = backend.ReadThumbnailAsync(videoPath, 720, CancellationToken.None);
+        Harness.Wait(thumbnail);
+        using var frame = thumbnail.Result;
+        Harness.Check(frame is { PixelSize.Width: 288, PixelSize.Height: 162 },
+            "Source scrubbing must return an actual downscaled frame and retain aspect ratio.");
         Harness.Check(video.Result is { Width: 320, Height: 180, FramesPerSecond: 25, Codec: "h264" }, "ffprobe must report video dimensions, rate and codec.");
         Harness.Check(audio.Result is { SampleRate: 48000, Channels: 2, Codec: "pcm_s16le" }, "ffprobe must report audio sample rate, channels and codec.");
         Harness.Check(image.Result is { Width: 16, Height: 9, FramesPerSecond: null }, "ffprobe must report the original image size without a video frame rate.");

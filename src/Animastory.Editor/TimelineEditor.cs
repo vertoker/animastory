@@ -363,6 +363,8 @@ internal sealed partial class TimelineEditor : IDisposable
 
     public void SetWorkspace(WorkspaceTimeline? next)
     {
+        CancelLibraryMetadata();
+        libraryMetadata.Clear();
         surface.CancelPendingDrag();
         inspectorAppearance.CancelGesture();
         CancelScrub();
@@ -638,7 +640,8 @@ internal sealed partial class TimelineEditor : IDisposable
                 if (workspaceToken.IsCancellationRequested || !previews.TryAdd(asset.FileName, preview)) preview.Dispose();
                 if (workspaceToken.IsCancellationRequested) return;
                 if (surface.IsAssetVisible(asset.FileName)) surface.InvalidateVisual();
-                RefreshLibrary();
+                if (libraryCards.TryGetValue(asset.FileName, out var card))
+                    card.SetPreview(previews.GetValueOrDefault(asset.FileName));
                 if (asset.IsStill) RefreshPlayback(seek: false);
             }
             catch (Exception) when (workspaceToken.IsCancellationRequested) { return; }
@@ -1282,6 +1285,7 @@ internal sealed partial class TimelineEditor : IDisposable
 
     public void Dispose()
     {
+        CancelLibraryMetadata();
         CancelScrub();
         timer.Stop();
         appearanceTimer.Stop();

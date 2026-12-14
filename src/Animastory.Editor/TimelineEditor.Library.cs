@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 
 namespace Animastory;
 
@@ -132,9 +133,6 @@ internal sealed partial class TimelineEditor
             libraryList.ItemsSource = items;
             libraryList.SelectedItem = items.FirstOrDefault(item => item.Asset.FileName == selectedFile);
         }
-        // Previews arrive asynchronously; update only the affected card, preserving selection and scroll position.
-        foreach (var (name, card) in libraryCards)
-            card.SetPreview(previews.GetValueOrDefault(name));
         if (!changed) return;
         libraryEmpty.Text = EditorStrings.Get(all.Length == 0 ? "No media imported" : "No matching media");
         libraryEmpty.IsVisible = items.Length == 0;
@@ -199,46 +197,46 @@ internal sealed partial class TimelineEditor
         libraryMetadataRequest = null;
         libraryMetadataPending = null;
         request?.Cancel();
-        request?.Dispose();
     }
 
     private async Task LoadLibraryMetadataAsync(IMediaSourceMetadataBackend provider,
         (string Path, MediaKind Kind, bool Still) key, MediaAsset asset, CancellationTokenSource request)
     {
-        try
+        using (request)
         {
-            await Task.Yield();
-            request.Token.ThrowIfCancellationRequested();
-            var metadata = await provider.ReadSourceMetadataAsync(key.Path, asset, request.Token);
-            if (request.IsCancellationRequested || libraryMetadataRequest != request) return;
+            MediaSourceMetadata? metadata = null;
+            try
+            {
+                await Task.Yield();
+                request.Token.ThrowIfCancellationRequested();
+                metadata = await provider.ReadSourceMetadataAsync(key.Path, asset, request.Token);
+            }
+            catch (Exception error) when (error is OperationCanceledException or IOException or InvalidDataException or
+                System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or
+                System.Text.Json.JsonException or FormatException or UnauthorizedAccessException)
+            {
+                // Source details are optional. Keep the known library fields on probe failure.
+            }
+            if (libraryMetadataRequest != request) return;
+            libraryMetadataRequest = null;
+            libraryMetadataPending = null;
+            if (request.IsCancellationRequested) return;
             if (libraryMetadata.Count >= 128) libraryMetadata.Clear();
             libraryMetadata[key] = metadata;
-            libraryMetadataPending = null;
-            libraryMetadataRequest = null;
-            request.Dispose();
             UpdateLibrarySelection();
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
-        {
-            if (libraryMetadataRequest != request) return;
-            libraryMetadata[key] = null;
-            libraryMetadataPending = null;
-            libraryMetadataRequest = null;
-            request.Dispose();
-        }
-        catch (Exception)
-        {
-            if (libraryMetadataRequest != request) return;
-            libraryMetadata[key] = null;
-            libraryMetadataPending = null;
-            libraryMetadataRequest = null;
-            request.Dispose();
         }
     }
 
     private Control BuildLibraryItem(LibraryItem item)
     {
         var card = new LibraryCard(item.Asset);
+        if (item.Available && item.Asset is { Kind: MediaKind.Video, IsStill: false } &&
+            backend is IMediaScrubBackend reader && workspace is { } source)
+        {
+            var path = source.AssetPath(item.Asset);
+            card.ReadFrame = (time, token) => reader.ReadThumbnailAsync(path, time, token);
+            card.WorkspaceToken = workspaceLifetime.Token;
+        }
         libraryCards[item.Asset.FileName] = card;
         card.SetPreview(previews.GetValueOrDefault(item.Asset.FileName));
         card.SetSelected((libraryList.SelectedItem as LibraryItem)?.Asset.FileName == item.Asset.FileName);
@@ -253,6 +251,10 @@ internal sealed partial class TimelineEditor
             VerticalAlignment = VerticalAlignment.Stretch, IsVisible = false, IsHitTestVisible = false };
         private readonly MediaAsset asset;
         private MediaPreview? preview;
+        public Func<long, CancellationToken, Task<Bitmap?>>? ReadFrame { get; set; }
+        public CancellationToken WorkspaceToken { get; set; }
+        private CancellationTokenSource? scrub;
+        private Bitmap? precise;
         private bool selected;
         private static readonly IBrush SelectedBorder = Brush.Parse("#8AB5E2");
         private static readonly IBrush CardBackground = Brush.Parse("#25282B");
@@ -274,19 +276,58 @@ internal sealed partial class TimelineEditor
             thumb.Children.Add(marker);
             thumb.PointerMoved += (_, args) =>
             {
-                if (asset.IsStill || asset.Kind != MediaKind.Video || preview is not { Frames.Count: > 0 } || thumb.Bounds.Width <= 0) return;
+                if (asset.IsStill || asset.Kind != MediaKind.Video || thumb.Bounds.Width <= 0) return;
                 var fraction = Math.Clamp(args.GetPosition(thumb).X / thumb.Bounds.Width, 0, 0.999999);
-                image.Source = preview.Frames[(int)(fraction * preview.Frames.Count)];
+                CancelScrub();
+                if (preview is { Frames.Count: > 0 })
+                    image.Source = preview.Frames[(int)(fraction * preview.Frames.Count)];
                 marker.Margin = new Thickness(Math.Min(thumb.Bounds.Width - 2, fraction * thumb.Bounds.Width), 0, 0, 0);
                 marker.IsVisible = true;
+                if (ReadFrame is not null && !WorkspaceToken.IsCancellationRequested)
+                    _ = RefineAsync((long)(fraction * asset.DurationMs), ReadFrame);
             };
-            thumb.PointerExited += (_, _) => { image.Source = preview?.Frames.FirstOrDefault(); marker.IsVisible = false; };
+            thumb.PointerExited += (_, _) => CancelScrub();
+            DetachedFromVisualTree += (_, _) => CancelScrub();
             var name = EditorTheme.Title(asset.Name, 12);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             var detail = EditorTheme.Label($"{LibraryKind(asset)} · {TimelineSurface.FormatTime(asset.DurationMs, false)}", 11);
             detail.Foreground = Brush.Parse("#C0CAD2");
             Child = new StackPanel { Width = 144, Spacing = 3, Children = { thumb, name, detail } };
             ToolTip.SetTip(this, asset.Name);
+        }
+
+        private void CancelScrub()
+        {
+            var request = scrub;
+            scrub = null;
+            request?.Cancel();
+            image.Source = preview?.Frames.FirstOrDefault();
+            precise?.Dispose();
+            precise = null;
+            marker.IsVisible = false;
+        }
+
+        private async Task RefineAsync(long time, Func<long, CancellationToken, Task<Bitmap?>> read)
+        {
+            // While moving, display the nearest cached thumbnail immediately. A resting
+            // pointer requests a single accurate frame, independent of the playback decoder.
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(WorkspaceToken);
+            scrub = request;
+            try
+            {
+                await Task.Delay(130, request.Token);
+                request.CancelAfter(TimeSpan.FromSeconds(4));
+                var frame = await read(time, request.Token);
+                if (frame is null) return;
+                if (request != scrub || request.IsCancellationRequested) { frame.Dispose(); return; }
+                image.Source = precise = frame;
+            }
+            catch (Exception error) when (error is IOException or OperationCanceledException or InvalidDataException or
+                InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+            {
+                // A missing frame leaves the cached approximation in place.
+            }
+            finally { if (request == scrub) scrub = null; }
         }
 
         public void SetSelected(bool value)
@@ -299,9 +340,8 @@ internal sealed partial class TimelineEditor
         {
             if (ReferenceEquals(preview, value)) return;
             preview = value;
-            image.Source = value?.Frames.FirstOrDefault();
+            if (precise is null) image.Source = value?.Frames.FirstOrDefault();
             waveform.Peaks = asset.Kind == MediaKind.Audio ? value?.Peaks : null;
-            marker.IsVisible = false;
         }
     }
 
