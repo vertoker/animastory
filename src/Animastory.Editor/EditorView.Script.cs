@@ -64,7 +64,7 @@ public sealed partial class EditorView
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, narrate, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
+            Children = { modeButton, narrate, BuildSpeechButton(), bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
         };
         if (!compact)
         {

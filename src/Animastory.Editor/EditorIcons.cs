@@ -8,7 +8,7 @@ internal enum EditorIcon
 {
     Media, Script, Video, Inspector, Projects, Settings, Play, Pause, Previous, Next,
     Edit, Source, Reading, Bold, Italic, Blocks, Table, Link, Clip, More,
-    Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout, Narrate, Hidden, Muted
+    Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout, Narrate, Hidden, Muted, SpeechCursor
 }
 
 internal static class EditorIcons
@@ -39,6 +39,7 @@ internal static class EditorIcons
         [EditorIcon.Home] = Shape("M2,11 L12,3 L22,11 L20.7,12.6 L19,11.2 V21 H14 V15 H10 V21 H5 V11.2 L3.3,12.6 Z"),
         [EditorIcon.Add] = Shape("M11,4 H13 V11 H20 V13 H13 V20 H11 V13 H4 V11 H11 Z"),
         [EditorIcon.Minus] = Shape("M4,11 H20 V13 H4 Z"),
+        [EditorIcon.SpeechCursor] = Shape("M2,4 H22 V6 H2 Z M2,11 H6 V13 H2 Z M8,8 H19 V16 H8 Z M10,10 V14 H17 V10 Z M21,11 H23 V13 H21 Z M2,18 H16 V20 H2 Z"),
         [EditorIcon.Search] = Shape("M10,3 A7,7 0 1 0 14.5,15.4 L20,21 L21.5,19.5 L16,14 A7,7 0 0 0 10,3 Z M10,5 A5,5 0 1 1 10,15 A5,5 0 1 1 10,5 Z"),
         [EditorIcon.Close] = Shape("M5,3.6 L12,10.6 L19,3.6 L20.4,5 L13.4,12 L20.4,19 L19,20.4 L12,13.4 L5,20.4 L3.6,19 L10.6,12 L3.6,5 Z"),
         [EditorIcon.Back] = Shape("M12,3 L3,12 L12,21 L13.5,19.5 L7,13 H21 V11 H7 L13.5,4.5 Z"),

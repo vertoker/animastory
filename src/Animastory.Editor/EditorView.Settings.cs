@@ -19,6 +19,7 @@ internal sealed class AppSettings
     public int ScriptZoom { get; set; } = 100;
     public bool WordWrap { get; set; } = true;
     public bool FollowTimeline { get; set; } = true;
+    public bool SpeechCursor { get; set; } = true;
     public string DefaultScriptMode { get; set; } = "Live Preview";
     public string KeyboardLayout { get; set; } = KeyboardProfiles.Auto;
     public Dictionary<string, string> Shortcuts { get; set; } = [];

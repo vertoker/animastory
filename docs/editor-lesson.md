@@ -41,3 +41,33 @@ dotnet run --project tests/Animastory.InteractionLoad -- RealVlcFrames
 ```
 
 The standard interaction run included 1,200 clips with scrolling, zooming and selection, plus cross-track drag and invalid-drop checks. The interactive lesson pass ran on Windows. Android was build-checked only.
+
+## Playback and navigation
+
+- On desktop, turn the wheel over the timeline to zoom around the pointer. Shift+wheel pans horizontally. Use Alt+wheel or turn the wheel over the track names to scroll vertically. Compact layouts keep the zoom buttons.
+- Drag the ruler to within 22 display units of an edge to keep scrubbing at 144 display units per second. Releasing the pointer or losing capture stops the motion.
+- Play reveals the playhead. Pause leaves the viewport alone. Turn off **Settings → Interface → Follow the playhead** to disable automatic page changes during playback. Browsing suspends automatic following for three seconds.
+- Use the eye on V1/V2 to hide picture and the speaker on A1/A2 to mute sound. Hiding video retains embedded audio. These switches are project edits, shared with collaborators. They do not remove or move clips.
+- The button next to the narration speaker in Script toggles the word highlight. It starts enabled and follows the first active, audible audio track with a script link. It leaves the editing caret and selection intact. Manual reading suspends scrolling for three seconds.
+
+## Optional offline word alignment
+
+The Irina model used in this lesson does not report phoneme times. On Windows, the editor can run a second, isolated Python environment to align the known Russian script to the generated WAV. Install the helper dependencies once and supply an existing local `Systran/faster-whisper-medium` model in the Hugging Face cache.
+
+```powershell
+$align = "$env:LOCALAPPDATA/Animastory/voices/alignment"
+py -3.10 -m venv $align
+& "$align/Scripts/python.exe" -m pip install faster-whisper==1.2.1
+```
+
+The aligner uses CPU inference and opens the model with `local_files_only=True`. A single pass accepts up to 30 seconds and 430 tokens. The editor limits optional processing to 15 seconds per generated take. For longer recordings, changed passages or missing local data the cursor estimates timing using word lengths and the waveform when available.
+
+To index existing recordings, supply a UTF-8 JSON array with one object per recording. Each object has a `path` to an audio file and the matching `text`. The timing cache contains the words and start times, keyed by the SHA-256 of the audio. It stays on this device outside the project. Removing the cache restores estimated timings.
+
+```powershell
+& "$align/Scripts/python.exe" -I -X utf8 tools/align_narration.py batch.json "$env:LOCALAPPDATA/Animastory/word-timing"
+$env:ANIMASTORY_REQUIRE_ALIGNMENT = "1"
+dotnet run --project tests/Animastory.InteractionLoad -- RealNarration
+```
+
+For the lesson, all 15 voice clips aligned locally (361 words). The Windows check ran through the sixth scene, including automatic scrolling, formatted words and a pause at about 01:04. The real VLC test checks the first frame of a prepared cut and the outgoing frame during a cold handoff, then verifies that the decoder replaces it.

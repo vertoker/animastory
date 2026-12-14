@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 
 namespace Animastory;
 
@@ -52,6 +53,8 @@ internal sealed partial class TimelineEditor
             if (process.ExitCode != 0) throw new InvalidOperationException(diagnostic.Trim());
             cancellation.ThrowIfCancellationRequested();
             if (workspace != source) throw new OperationCanceledException();
+            await AlignIfAvailableAsync(directory, output, text, cancellation);
+            cancellation.ThrowIfCancellationRequested();
             await using var audio = File.OpenRead(output);
             var fileName = $"Narration-{DateTime.UtcNow:yyyyMMdd-HHmmss}.wav";
             var clip = await source.ImportAsync(audio, fileName, backend.ProbeAsync, cancellation,
@@ -66,6 +69,41 @@ internal sealed partial class TimelineEditor
             try { Directory.Delete(directory, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task AlignIfAvailableAsync(string directory, string audio, string text, CancellationToken cancellation)
+    {
+        var python = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Animastory", "voices", "alignment", "Scripts", "python.exe");
+        var helper = Path.Combine(AppContext.BaseDirectory, "tools", "align_narration.py");
+        if (!File.Exists(python) || !File.Exists(helper)) return;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var batch = Path.Combine(directory, "align.json");
+            await File.WriteAllTextAsync(batch, JsonSerializer.Serialize(new[] { new { path = audio, text } }), limit.Token);
+            var options = new ProcessStartInfo(python)
+            {
+                WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
+                ArgumentList = { "-I", "-X", "utf8", helper, batch, NarrationTiming.Folder }
+            };
+            using var process = Process.Start(options);
+            if (process is null) return;
+            try { await process.WaitForExitAsync(limit.Token); }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                throw;
+            }
+            if (process.ExitCode != 0) Trace.TraceInformation("Offline word timing is unavailable.");
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+            InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            Trace.TraceInformation("Optional alignment unavailable: {0}", error.GetType().Name);
         }
     }
 }

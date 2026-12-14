@@ -1091,6 +1091,18 @@ internal sealed partial class TimelineEditor : IDisposable
     public void StopPlayback() => Pause();
 
     internal long Position => position;
+    internal event Action? PlayheadChanged;
+    internal float[]? AudioPeaks(string name) => previews.GetValueOrDefault(name)?.Peaks;
+
+    internal TimelineClip? PlayingNarration(IReadOnlyDictionary<Guid, ClipLink> linked)
+    {
+        if (linked.Count == 0) return null;
+        foreach (var track in document.Tracks)
+            if (!track.Disabled && track.Kind == MediaKind.Audio && lanes.TryGetValue(track.Id, out var lane) &&
+                lane.Unavailable is null && lane.Clip is { } clip && clip.StartMs <= position && position < clip.EndMs &&
+                linked.ContainsKey(clip.Id)) return clip;
+        return null;
+    }
     internal bool IsPlaying => clock.IsRunning;
     internal void SetPlayback(bool playing)
     {
@@ -1229,6 +1241,7 @@ internal sealed partial class TimelineEditor : IDisposable
         positionLabel.Text = $"{TimelineSurface.FormatTime(position)} / {TimelineSurface.FormatTime(document.DurationMs)}";
         playhead.Position = position;
         playhead.InvalidateVisual();
+        PlayheadChanged?.Invoke();
     }
 
     private void Zoom(double factor, double? pointerX = null)

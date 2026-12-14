@@ -53,6 +53,13 @@ internal static partial class Scenarios
             Harness.Check(link.Quote == passage && link.TimelineClipId == clip.Id, "The selection must anchor the new clip.");
             Harness.Check(clip.Asset.Kind == MediaKind.Audio && clip.LengthMs > 500 && lesson.Timeline.HasAsset(clip.Asset),
                 "The generated WAV must persist in the project.");
+            if (Environment.GetEnvironmentVariable("ANIMASTORY_REQUIRE_ALIGNMENT") == "1")
+            {
+                var timing = NarrationTiming.ReadAsync(clip.Asset.Sha256!);
+                Harness.Wait(timing);
+                Harness.Check(timing.Result is { Starts.Length: 2 } marks && marks.Starts[1] > 400,
+                    "The local aligner should recognize both words separated by the pause.");
+            }
         }
         finally { Harness.Wait(lesson.DisposeAsync().AsTask()); }
     }
