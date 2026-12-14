@@ -227,7 +227,6 @@ public sealed partial class EditorView : UserControl
         timeline.Activated += async () => await PublishActivityAsync("Timeline");
         timeline.PendingAppearanceChanged += UpdateProjectSaveStatus;
         script.GotFocus += async (_, _) => await PublishActivityAsync("Script");
-        timeline.ExplicitClipSelected += LinkSelectedTextToClip;
         script.TextChanged += ScriptChanged;
         script.TextArea.SelectionChanged += (_, _) => TrackSelection();
         script.TextArea.Caret.PositionChanged += (_, _) =>
@@ -630,6 +629,7 @@ public sealed partial class EditorView : UserControl
         UpdatePreviewVisibility();
         previousScriptInput = previousScriptAction = default;
         RefreshDocument();
+        RestoreScriptDraft();
     }
 
     private static ProjectActor ReadActor()
@@ -676,18 +676,21 @@ public sealed partial class EditorView : UserControl
         rendering = true;
         try
         {
-            if (binding.HasPendingChanges)
+            if (binding.HasPendingChanges && !(scriptMode == ScriptMode.Source && !ScriptLinksMarkdown.Read(script.Text ?? "").Valid))
             {
                 var update = binding.CreateUpdate();
-                if (script.Text == update.Expected)
+                if (PlainScriptText() == update.Expected)
                 {
-                    if (script.Text != update.Value)
+                    if (PlainScriptText() != update.Value)
                     {
-                        script.Document.Replace(0, script.Document.TextLength, update.Value);
+                        script.Document.Replace(0, script.Document.TextLength, scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Write(update.Value, connection.Project.Clips()) : update.Value);
                         // Remote edits must not be replayed as local undo commands.
                         script.Document.UndoStack.ClearAll();
                     }
-                    script.Select(update.SelectionStart, update.SelectionEnd - update.SelectionStart);
+                    var projected = ScriptLinksMarkdown.Read(script.Text ?? "");
+                    var selectedStart = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.SourceOffset(projected, update.SelectionStart) : update.SelectionStart;
+                    var selectedEnd = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.SourceOffset(projected, update.SelectionEnd) : update.SelectionEnd;
+                    script.Select(selectedStart, selectedEnd - selectedStart);
                     binding.Acknowledge(update);
                 }
                 else
@@ -700,7 +703,8 @@ public sealed partial class EditorView : UserControl
             if (!clips.SequenceEqual(current))
             {
                 clips = current;
-                HideLinkStrip();
+                if (scriptMode == ScriptMode.Source) RefreshScriptProjection();
+                ShowCaretLinks();
             }
             RefreshPreview();
             RefreshStatus();
@@ -727,8 +731,13 @@ public sealed partial class EditorView : UserControl
     {
         if (rendering || binding is null || connection is not { } current) return;
         var before = binding.Value;
-        binding.ApplyInput(script.Text, script.SelectionStart, script.SelectionStart + script.SelectionLength);
-        if (!string.Equals(before, script.Text, StringComparison.Ordinal))
+        var parsed = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Read(script.Text ?? "") : null;
+        if (parsed is { Valid: false }) { SaveScriptDraft(script.Text ?? ""); return; }
+        DeleteScriptDraft();
+        var input = parsed?.Text ?? script.Text ?? "";
+        binding.ApplyInput(input, ToPlainOffset(script.Text ?? "", script.SelectionStart), ToPlainOffset(script.Text ?? "", script.SelectionStart + script.SelectionLength));
+        if (parsed is not null) current.Project.UpdateMarkdownLinks(parsed.Ranges);
+        if (!string.Equals(before, input, StringComparison.Ordinal))
         {
             var now = DateTimeOffset.UtcNow;
             if (now - previousScriptInput > TimeSpan.FromSeconds(2) || now - previousScriptAction > TimeSpan.FromSeconds(12))
@@ -738,13 +747,30 @@ public sealed partial class EditorView : UserControl
             }
             previousScriptInput = now;
         }
-        HideLinkStrip();
+        ShowCaretLinks();
         RefreshPreview();
+    }
+
+    private string PlainScriptText() => scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Read(script.Text ?? "").Text : script.Text ?? "";
+
+    private int ToPlainOffset(string text, int offset) => scriptMode == ScriptMode.Source
+        ? ScriptLinksMarkdown.Read(text).Offsets[Math.Clamp(offset, 0, text.Length)] : offset;
+
+    private void RefreshScriptProjection(int? caret = null)
+    {
+        if (binding is null || (scriptMode == ScriptMode.Source && !ScriptLinksMarkdown.Read(script.Text ?? "").Valid)) return;
+        var plainOffset = caret ?? ToPlainOffset(script.Text ?? "", script.CaretOffset);
+        var value = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Write(binding.Value, connection?.Project.Clips() ?? []) : binding.Value;
+        if (value == script.Text) return;
+        var selected = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.SourceOffset(ScriptLinksMarkdown.Read(value), plainOffset) : Math.Clamp(plainOffset, 0, value.Length);
+        var previous = rendering;
+        rendering = true;
+        try { script.Text = value; script.CaretOffset = selected; }
+        finally { rendering = previous; }
     }
 
     private void RefreshPreview()
     {
-        if (linkStrip.Parent is Grid linkArea) linkArea.IsVisible = clips.Count > 0;
         markdown.Reading = scriptMode == ScriptMode.Reading;
         markdown.Preview = scriptMode != ScriptMode.Source;
         script.IsReadOnly = binding is null || switching || markdown.Reading;
@@ -754,10 +780,9 @@ public sealed partial class EditorView : UserControl
 
     private void TrackSelection()
     {
-        if (!rendering && script.SelectionLength > 0) linkSelectionArmed = true;
-        else if (script.SelectionLength == 0) linkSelectionArmed = false;
         if (!rendering && binding is not null)
-            binding.SetSelection(script.SelectionStart, script.SelectionStart + script.SelectionLength);
+            binding.SetSelection(ToPlainOffset(script.Text ?? "", script.SelectionStart), ToPlainOffset(script.Text ?? "", script.SelectionStart + script.SelectionLength));
+        if (!rendering) ShowCaretLinks();
         RefreshActions();
     }
 

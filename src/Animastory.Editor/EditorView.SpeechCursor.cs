@@ -98,6 +98,14 @@ public sealed partial class EditorView
         var offset = passage.Start!.Value + word.Offset;
         if (offset < 0 || offset > script.Document.TextLength - word.Length)
         { ShowWord(null); return; }
+        if (scriptMode == ScriptMode.Source)
+        {
+            var projection = ScriptLinksMarkdown.Read(script.Text ?? "");
+            var start = ScriptLinksMarkdown.SourceOffset(projection, offset);
+            var end = ScriptLinksMarkdown.SourceOffset(projection, offset + word.Length);
+            offset = start;
+            word = word with { Length = end - start };
+        }
         var segment = new SimpleSegment(offset, word.Length);
         ShowWord(segment);
         var view = script.TextArea.TextView;

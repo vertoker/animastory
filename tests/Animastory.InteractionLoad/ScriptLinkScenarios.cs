@@ -4,6 +4,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 
@@ -40,17 +41,20 @@ internal static partial class Scenarios
             var script = editor.GetVisualDescendants().OfType<TextEditor>().Single();
             var view = script.TextArea.TextView;
             var origin = view.TranslatePoint(new Point(18, 8), window)!.Value;
+            script.CaretOffset = script.Text.Length; Harness.Pump();
             window.MouseMove(origin);
             Harness.RunFor(500);
-            var strip = editor.GetVisualDescendants().OfType<Border>().Single(x => AutomationProperties.GetName(x) == "Script links");
-            Harness.Check(strip.IsVisible, "Hover must reveal links after a delay.");
+            var strip = editor.GetLogicalDescendants().OfType<Border>().Single(x => AutomationProperties.GetName(x) == "Script links");
+            Harness.Check(!strip.IsVisible, "Hover must not reveal links.");
+            script.CaretOffset = 5; Harness.Pump();
+            Harness.Check(strip.IsVisible, "The caret inside linked text must reveal links.");
             var stripBottom = strip.TranslatePoint(new Point(0, strip.Bounds.Height), window)!.Value.Y;
             var textTop = view.TranslatePoint(new Point(0, 0), window)!.Value.Y;
             Harness.Check(stripBottom <= textTop, "Links must never overlap script text.");
             var buttons = strip.GetVisualDescendants().OfType<Button>().Where(b => (AutomationProperties.GetName(b) ?? "").StartsWith("Linked to script ")).ToArray();
             Harness.Check(buttons.Length == 3 && buttons.Select(b => AutomationProperties.GetName(b)).SequenceEqual(new[] { "Linked to script main.mp4", "Linked to script overlay.mp4", "Linked to script speech.wav" }), "Links must be ordered V1, V2, A1.");
             window.MouseDown(origin, MouseButton.Left); window.MouseUp(origin, MouseButton.Left); Harness.Pump();
-            Harness.Check(script.SelectionLength == 0 && !strip.IsVisible, "A text click must place the caret and hide the strip.");
+            Harness.Check(script.SelectionLength == 0 && strip.IsVisible, "A click in linked text must show the strip.");
             var stateTask = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
             Harness.Wait(stateTask);
             var state = System.Text.Json.JsonSerializer.SerializeToElement(stateTask.Result);
@@ -77,18 +81,48 @@ internal static partial class Scenarios
             Pick(create.Result[0]);
             stateTask = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None); Harness.Wait(stateTask);
             state = System.Text.Json.JsonSerializer.SerializeToElement(stateTask.Result);
-            Harness.Check(state.GetProperty("links").GetArrayLength() == 4, "Clicking a clip after selecting text must create a link.");
+            Harness.Check(state.GetProperty("links").GetArrayLength() == 3, "Clicking a clip after selecting text must not create a link.");
             Pick(create.Result[2]);
             stateTask = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None); Harness.Wait(stateTask);
             state = System.Text.Json.JsonSerializer.SerializeToElement(stateTask.Result);
-            Harness.Check(state.GetProperty("links").GetArrayLength() == 4, "Ordinary timeline navigation must not create another link.");
+            Harness.Check(state.GetProperty("links").GetArrayLength() == 3, "Ordinary timeline navigation must not create a link.");
             script.Select(0, 0); script.Select(6, 9); Harness.Pump();
             Pick(create.Result[2]);
             stateTask = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None); Harness.Wait(stateTask);
             state = System.Text.Json.JsonSerializer.SerializeToElement(stateTask.Result);
-            Harness.Check(state.GetProperty("links").GetArrayLength() == 5, "Reselecting text must allow linking another clip.");
+            Harness.Check(state.GetProperty("links").GetArrayLength() == 3, "Reselecting text must not enable automatic linking.");
+            script.CaretOffset = script.Text.Length; Harness.Pump();
+            Harness.Check(!strip.IsVisible, "The strip must collapse outside linked text.");
+            var mode = editor.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Live Preview");
+            Click(window, mode); Harness.Pump();
+            Harness.Check(script.Text.Contains("<!--a:"), "Source must display explicit link markers.");
+            var plainWord = script.Text.IndexOf("First", StringComparison.Ordinal);
+            script.Document.Insert(plainWord + 5, " edited"); Harness.Pump();
+            stateTask = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None); Harness.Wait(stateTask);
+            state = System.Text.Json.JsonSerializer.SerializeToElement(stateTask.Result);
+            Harness.Check(state.GetProperty("script").GetString()!.Contains("First edited paragraph"), "Source edits must update plain script.");
+            Harness.Check(!state.GetProperty("script").GetString()!.Contains("animastory:"), "Source markers must stay out of spoken script.");
+            var close = script.Text.IndexOf("<!--/a:", StringComparison.Ordinal);
+            var end = script.Text.IndexOf("-->", close, StringComparison.Ordinal) + 3;
+            script.Document.Remove(close, end - close); Harness.Pump();
+            Harness.Check(File.Exists(Path.Combine(path, "script-source-draft.md")), "Incomplete markers must be saved as a recovery draft.");
+            mode = editor.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Source");
+            Click(window, mode); Harness.Pump();
+            Harness.Check(AutomationProperties.GetName(mode) == "Source", "An incomplete draft must not be discarded by changing view.");
+
 
         }
         finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+        var reopened = new EditorView(new FakeBackend());
+        var reopenedWindow = Harness.Show(reopened, 1280, 800);
+        try
+        {
+            Harness.Wait(reopened.OpenFromProjectsAsync(id));
+            reopened.DesktopShowSection("Script"); Harness.Pump();
+            var recovered = reopened.GetVisualDescendants().OfType<TextEditor>().Single();
+            Harness.Check(recovered.Text.Contains("<!--a:") && !ScriptLinksMarkdown.Read(recovered.Text).Valid,
+                "An unfinished marker draft must be recovered after reopen.");
+        }
+        finally { Harness.Wait(reopened.CloseProjectAsync()); reopenedWindow.Close(); }
     }
 }

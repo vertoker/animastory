@@ -30,11 +30,17 @@ public sealed partial class EditorView
         script.FontSize = compact ? 15 : 17;
         var modeButton = WorkspaceToolbar.DockButton("Live Preview", EditorIcons.Create(EditorIcon.Edit));
         scriptModeButton = modeButton;
-        modeButton.Flyout = Menu(new[] { "Live Preview", "Source", "Reading" }.Select(mode => ActionItem(mode, () =>
+        var modeMenu = Menu(new[] { "Live Preview", "Source", "Reading" }.Select(mode => ActionItem(mode, () =>
         {
             SetScriptMode(mode);
             if (!compact && scriptMode != ScriptMode.Reading) script.TextArea.Focus();
         })).ToArray());
+        modeButton.Click += (_, _) => SetScriptMode(scriptMode switch
+        {
+            ScriptMode.LivePreview => "Source", ScriptMode.Source => "Reading", _ => "Live Preview"
+        });
+        modeButton.DoubleTapped += (_, e) => { modeMenu.ShowAt(modeButton); e.Handled = true; };
+        modeButton.Holding += (_, e) => { modeMenu.ShowAt(modeButton); e.Handled = true; };
         var bold = Tool("Bold", EditorIcon.Bold, () => Wrap("**"));
         var italic = Tool("Italic", EditorIcon.Italic, () => Wrap("*"));
         var blocks = WorkspaceToolbar.DockButton("Headings and lists", EditorIcons.Create(EditorIcon.Blocks));
@@ -64,7 +70,7 @@ public sealed partial class EditorView
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, narrate, BuildSpeechButton(), bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
+            Children = { modeButton, narrate, BuildSpeechButton(), new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame }, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
         };
         if (!compact)
         {
@@ -97,12 +103,12 @@ public sealed partial class EditorView
         var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { scrollTools, zoomControls } };
         edge.Child = toolLayout;
         var scriptBody = BuildLinkedScriptBody();
-        var linkArea = new Grid { Height = 30, IsVisible = false, Children = { linkStrip } };
+        var linkArea = linkStrip;
         var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Children = { edge, linkArea, scriptBody } };
         Grid.SetRow(linkArea, 1);
         Grid.SetRow(scriptBody, 2);
         script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        return EditorTheme.Card(body, new Thickness(0), radius: 11);
+        return body;
     }
 
     private Control BuildScriptZoom()
@@ -151,6 +157,13 @@ public sealed partial class EditorView
 
     private void SetScriptMode(string mode)
     {
+        if (scriptMode == ScriptMode.Source && !ScriptLinksMarkdown.Read(script.Text ?? "").Valid)
+        {
+            NotifyAction(EditorStrings.Get("Complete or remove script link markers before changing view"), error: true);
+            return;
+        }
+        var wasSource = scriptMode == ScriptMode.Source;
+        var plainCaret = ToPlainOffset(script.Text ?? "", script.CaretOffset);
         scriptMode = mode switch { "Source" => ScriptMode.Source, "Reading" => ScriptMode.Reading, _ => ScriptMode.LivePreview };
         if (scriptModeButton is not { } button) return;
         button.Content = EditorIcons.Create(scriptMode switch
@@ -161,7 +174,39 @@ public sealed partial class EditorView
         });
         AutomationProperties.SetName(button, mode);
         ToolTip.SetTip(button, EditorStrings.Get(mode));
+        if (wasSource != (scriptMode == ScriptMode.Source)) RefreshScriptProjection(plainCaret);
         RefreshPreview();
+    }
+
+    private string? ScriptDraftPath => currentId is { } id ? Path.Combine(WorkspaceRoot, id, "script-source-draft.md") : null;
+
+    private void SaveScriptDraft(string value)
+    {
+        try { if (ScriptDraftPath is { } path) File.WriteAllText(path, value); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { NotifyAction(EditorStrings.Get("Could not save script source draft"), error: true); }
+    }
+
+    private void DeleteScriptDraft()
+    {
+        try { if (ScriptDraftPath is { } path && File.Exists(path)) File.Delete(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private void RestoreScriptDraft()
+    {
+        try
+        {
+            if (ScriptDraftPath is not { } path || !File.Exists(path)) return;
+            var draft = File.ReadAllText(path);
+            SetScriptMode("Source");
+            rendering = true;
+            try { script.Text = draft; }
+            finally { rendering = false; }
+            NotifyAction(EditorStrings.Get("Recovered unfinished script source draft"), error: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { NotifyAction(EditorStrings.Get("Could not recover script source draft"), error: true); }
     }
 
     private void ChangeScriptZoom(int step)
@@ -212,8 +257,8 @@ public sealed partial class EditorView
             items.Add(hint);
             return;
         }
-        var startIndex = binding?.ToDocumentIndex(selectionStart);
-        var endIndex = binding?.ToDocumentIndex(selectionStart + selected.Length);
+        var startIndex = binding?.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart));
+        var endIndex = binding?.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart + selected.Length));
         var linked = clips.Where(link => link.Start == startIndex && link.Length == endIndex - startIndex)
             .Select(link => link.TimelineClipId).ToHashSet();
         foreach (var group in snapshot.Clips.OrderBy(c => c.StartMs).GroupBy(snapshot.TrackFor))
@@ -236,11 +281,10 @@ public sealed partial class EditorView
                         source.Timeline?.Snapshot().FindClip(clip.Id) is null) return;
                     if (selectionStart > script.Document.TextLength - selected.Length ||
                         script.Document.GetText(selectionStart, selected.Length) != selected) return;
-                    var start = binding.ToDocumentIndex(selectionStart);
-                    var end = binding.ToDocumentIndex(selectionStart + selected.Length);
+                    var start = binding.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart));
+                    var end = binding.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart + selected.Length));
                     if (end <= start || clips.Any(link => link.TimelineClipId == clip.Id &&
                         link.Start == start && link.Length == end - start)) return;
-                    linkSelectionArmed = false;
                     source.Project.AttachClip(start, end - start, clip.Id, clip.Asset.Name);
                     RefreshDocument();
                     script.TextArea.Focus();

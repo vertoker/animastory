@@ -10,16 +10,15 @@ public sealed partial class EditorView
     {
         if (narrationButton is not { IsEnabled: true } button || switching ||
             connection is not { } source || binding is null) return;
-        var selectedText = script.SelectedText;
+        var selectedText = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Read(script.SelectedText).Text : script.SelectedText;
         if (string.IsNullOrWhiteSpace(selectedText))
         {
             NotifyAction(EditorStrings.Get("Select text to narrate"));
             return;
         }
-        var start = binding.ToDocumentIndex(script.SelectionStart);
-        var length = binding.ToDocumentIndex(script.SelectionStart + script.SelectionLength) - start;
+        var start = binding.ToDocumentIndex(ToPlainOffset(script.Text ?? "", script.SelectionStart));
+        var length = binding.ToDocumentIndex(ToPlainOffset(script.Text ?? "", script.SelectionStart + script.SelectionLength)) - start;
         var original = source.Project.Script;
-        linkSelectionArmed = false;
         button.IsEnabled = false;
         NotifyAction(EditorStrings.Get("Generating narration…"), busy: true);
         try

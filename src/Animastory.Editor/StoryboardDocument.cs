@@ -45,6 +45,26 @@ public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? s
         return id;
     }
 
+    internal void UpdateMarkdownLinks(IReadOnlyList<ScriptLinksMarkdown.Range> ranges)
+    {
+        var existing = Clips().ToDictionary(link => link.Id);
+        using var change = document.BeginTransaction();
+        var ids = ranges.Select(range => range.Id).ToHashSet();
+        foreach (var id in existing.Keys.Where(id => !ids.Contains(id))) Links.Delete(id);
+        foreach (var range in ranges)
+        {
+            if (existing.TryGetValue(range.Id, out var old) && old.Start == range.Start && old.Length == range.Length &&
+                old.Name == range.Name && old.TimelineClipId == range.ClipId) continue;
+            var info = new BcrdtMap();
+            info.Set("name", range.Name);
+            if (range.ClipId is Guid clipId) info.Set("timelineClipId", clipId.ToString("D"));
+            info.Set("quote", Text.ToString().Substring(range.Start, range.Length));
+            info.Set("start", BcrdtRelativePosition.FromIndex(Text, range.Start, association: 1).Encode());
+            info.Set("end", BcrdtRelativePosition.FromIndex(Text, range.Start + range.Length, association: -1).Encode());
+            Links.Set(range.Id, info);
+        }
+    }
+
     public void Detach(string linkId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(linkId);

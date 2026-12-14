@@ -178,7 +178,7 @@ internal static class WorkspaceFolders
         return;
 
         (byte[] Update, string Script, TimelineDocument Timeline) Read() =>
-            (source.Shared.Crdt.EncodeStateAsUpdate(), source.Project.Script, source.Timeline?.Snapshot() ?? new TimelineDocument());
+            (source.Shared.Crdt.EncodeStateAsUpdate(), ScriptLinksMarkdown.Write(source.Project.Script, source.Project.Clips()), source.Timeline?.Snapshot() ?? new TimelineDocument());
     }
 
     public static async Task SaveMetadataAsync(IStorageFolder folder, string cache, string id, CancellationToken cancellation)
