@@ -17,7 +17,7 @@ internal sealed class TimelineSurface : Control
     private static readonly Pen GridLine = new(EditorTheme.Surface);
     private static readonly Pen Wave = new(EditorTheme.Muted);
     private static readonly Pen Selected = new(EditorTheme.Accent, 2);
-    private static readonly Pen Hovered = new(Brush.Parse("#AEBECB"));
+    private static readonly Pen Hovered = new(Brush.Parse("#708A98A4"));
     private static readonly Pen InvalidDrop = new(Brush.Parse("#E58A8A"), 2);
     private static readonly Pen RulerGuide = new(Brush.Parse("#84BFCBD6"));
     private static readonly Cursor ScrubCursor = new(StandardCursorType.SizeWestEast);
@@ -49,6 +49,9 @@ internal sealed class TimelineSurface : Control
     public double ViewHeight { get; set; }
     public event Action<long, TimelineClip?, TimelineTrack?>? Picked;
     public event Action<long, bool>? Scrubbed;
+    internal event Action<double>? EdgePan;
+    internal bool IsScrubbing => rulerDrag is not null;
+    internal bool HasRulerGuide => hoveredTime is not null;
     public event Action<long, TimelineClip, TimelineTrack>? ClipContextRequested;
     public event Action<TimelineClip, Guid, long>? ClipMoveRequested;
 
@@ -465,14 +468,64 @@ internal sealed class TimelineSurface : Control
     // Keep ruler touch input outside both ScrollViewers so their pan gestures can't capture a scrub.
     internal sealed class RulerInput(TimelineSurface surface) : Border
     {
+        private readonly DispatcherTimer edgeTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+        private double pointerX;
+        private int direction;
+        private long lastTick;
+
+        private void DragTo(double x)
+        {
+            var width = surface.ViewWidth > 0 ? Math.Min(surface.ViewWidth, Bounds.Width) : Bounds.Width;
+            pointerX = Math.Clamp(x, 0, width);
+            var edge = Math.Min(22, width / 4);
+            var next = x <= edge ? -1 : x >= width - edge ? 1 : 0;
+            if (next != direction)
+            {
+                StopEdgePan();
+                if (next != 0 && surface.EdgePan is not null)
+                {
+                    direction = next;
+                    lastTick = Environment.TickCount64;
+                    edgeTimer.Tick += Advance;
+                    edgeTimer.Start();
+                }
+            }
+            surface.Scrub(surface.ViewStart + pointerX, finished: false);
+        }
+
+        private void Advance(object? sender, EventArgs args)
+        {
+            if (surface.rulerDrag is null) { StopEdgePan(); return; }
+            var now = Environment.TickCount64;
+            // Use screen distance per second, so time per second scales with zoom.
+            var distance = 144 * Math.Clamp(now - lastTick, 0, 60) / 1000d;
+            lastTick = now;
+            surface.EdgePan?.Invoke(direction * distance);
+            surface.Scrub(surface.ViewStart + pointerX, finished: false);
+        }
+
+        private void StopEdgePan()
+        {
+            edgeTimer.Stop();
+            edgeTimer.Tick -= Advance;
+            direction = 0;
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            StopEdgePan();
+            base.OnDetachedFromVisualTree(e);
+        }
+
         protected override void OnPointerPressed(PointerPressedEventArgs e)
         {
             var point = e.GetCurrentPoint(this);
             if (!point.Properties.IsLeftButtonPressed || surface.rulerDrag is not null) return;
             if (e.Pointer.Type == PointerType.Mouse) surface.Focus();
             surface.rulerDrag = e.Pointer;
+            surface.SetRulerHover(null);
             e.Pointer.Capture(this);
-            surface.Scrub(surface.ViewStart + point.Position.X, finished: false);
+            DragTo(point.Position.X);
             e.Handled = true;
         }
 
@@ -481,7 +534,7 @@ internal sealed class TimelineSurface : Control
             var point = e.GetPosition(this);
             if (e.Pointer == surface.rulerDrag)
             {
-                surface.Scrub(surface.ViewStart + point.X, finished: false);
+                DragTo(point.X);
                 e.Handled = true;
             }
             else if (e.Pointer.Type == PointerType.Mouse) UpdateGuide(point);
@@ -491,16 +544,17 @@ internal sealed class TimelineSurface : Control
         {
             if (e.Pointer != surface.rulerDrag) return;
             var point = e.GetPosition(this);
+            StopEdgePan();
             surface.rulerDrag = null;
             e.Pointer.Capture(null);
-            surface.Scrub(surface.ViewStart + point.X, finished: true);
-            if (e.Pointer.Type == PointerType.Mouse) UpdateGuide(point);
+            surface.Scrub(surface.ViewStart + Math.Clamp(point.X, 0, Bounds.Width), finished: true);
             e.Handled = true;
         }
 
         protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
         {
             if (e.Pointer != surface.rulerDrag) return;
+            StopEdgePan();
             surface.rulerDrag = null;
             surface.SetRulerHover(null);
             surface.Scrubbed?.Invoke(surface.scrubPosition, true);

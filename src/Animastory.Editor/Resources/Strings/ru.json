@@ -345,5 +345,7 @@
   "Narration failed: {0}": "Не удалось создать озвучку. {0}",
   "Narrate selected text": "Озвучить выделенный текст",
   "Duplicated clip": "Клип дублирован",
+  "Follow the playhead": "Следовать за курсором таймлайна",
+  "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds.": "Возвращать курсор в поле зрения, когда он выходит за границу таймлайна. После ручной прокрутки слежение возобновится через три секунды.",
   "Pasted clip": "Клип вставлен"
 }

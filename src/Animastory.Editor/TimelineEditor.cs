@@ -3,6 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -84,6 +86,10 @@ internal sealed partial class TimelineEditor : IDisposable
     private bool resumeAfterScrub;
     private long? decodedScrubPosition;
     private double zoom = .080;
+    internal bool AutoFollow { get; set; } = true;
+    internal const int ManualScrollDelay = 3000;
+    private long manualScrollUntil;
+    private bool positioningView;
     private bool visible = true;
     private bool loading;
     private bool clipChangeInFlight;
@@ -137,6 +143,16 @@ internal sealed partial class TimelineEditor : IDisposable
         scroll = new ScrollViewer { Content = timelineContent, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         scroll.ScrollChanged += (_, _) => UpdateViewport();
+        scroll.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == ScrollViewer.OffsetProperty && !positioningView && clock.IsRunning)
+                manualScrollUntil = Environment.TickCount64 + ManualScrollDelay;
+        };
+        surface.EdgePan += delta =>
+        {
+            if (!scrubbing) return;
+            MoveViewport(scroll.Offset.X + delta);
+        };
         scroll.SizeChanged += (_, _) => ResizeTimeline();
         surface.Picked += (time, clip, track) =>
         {
@@ -286,10 +302,10 @@ internal sealed partial class TimelineEditor : IDisposable
         var tools = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto"), ColumnSpacing = 5 };
         Place(tools, add, 0);
         Place(tools, tracksMenu, 1);
-        Place(tools, zoomOut, 3);
-        Place(tools, zoomIn, 4);
         if (compact)
         {
+            Place(tools, zoomOut, 3);
+            Place(tools, zoomIn, 4);
             selectedClipActions = WorkspaceToolbar.DockButton("Clip actions", EditorIcons.Create(EditorIcon.More));
             selectedClipActions.HorizontalAlignment = HorizontalAlignment.Right;
             selectedClipActions.IsVisible = false;
@@ -326,6 +342,24 @@ internal sealed partial class TimelineEditor : IDisposable
         var rulerInput = surface.CreateRulerInput();
         rulerInput.Margin = new Thickness(headingWidth, 0, 0, 0);
         trackViewport.Children.Add(rulerInput);
+        if (!compact)
+        {
+            trackViewport.AddHandler(InputElement.PointerWheelChangedEvent, (_, e) =>
+            {
+                var x = e.GetPosition(scroll).X;
+                if (x < 0 || e.KeyModifiers.HasFlag(KeyModifiers.Alt)) return;
+                e.Handled = true;
+                if (surface.IsScrubbing || e.GetCurrentPoint(null).Properties.IsLeftButtonPressed) return;
+                manualScrollUntil = Environment.TickCount64 + ManualScrollDelay;
+                if (Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y) || e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+                {
+                    var delta = Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y) ? e.Delta.X : e.Delta.Y;
+                    MoveViewport(scroll.Offset.X - delta * 64);
+                }
+                else if (e.Delta.Y != 0)
+                    Zoom(Math.Pow(1.25, Math.Clamp(e.Delta.Y, -6, 6)), x);
+            }, RoutingStrategies.Tunnel);
+        }
         trackScroll.ScrollChanged += (_, _) =>
         {
             surface.RulerTop = trackScroll.Offset.Y;
@@ -678,12 +712,14 @@ internal sealed partial class TimelineEditor : IDisposable
         finally { clipChangeInFlight = false; RefreshControls(); }
     }
 
-    private void TogglePlayback()
+    private void TogglePlayback(bool resumeDrag = false)
     {
         if (scrubbing) return;
         if (clock.IsRunning) { Pause(); RefreshPlayback(seek: true); return; }
         if (document.DurationMs == 0) return;
         if (position == document.DurationMs) Seek(0);
+        manualScrollUntil = 0;
+        if (!resumeDrag) FollowPlayhead();
         clockStart = position;
         profile?.Start();
         clock.Restart();
@@ -711,7 +747,8 @@ internal sealed partial class TimelineEditor : IDisposable
         if (position >= document.DurationMs) Pause();
         RefreshPlayback(seek: !clock.IsRunning);
         RefreshControls();
-        FollowPlayhead();
+        if (clock.IsRunning && AutoFollow && Environment.TickCount64 >= manualScrollUntil)
+            FollowPlayhead();
         if (clock.IsRunning) SampleProfile();
     }
 
@@ -757,7 +794,7 @@ internal sealed partial class TimelineEditor : IDisposable
         DecodeScrubPosition();
         var resume = resumeAfterScrub;
         CancelScrub();
-        if (resume && position < document.DurationMs) TogglePlayback();
+        if (resume && position < document.DurationMs) TogglePlayback(resumeDrag: true);
         else RefreshControls();
     }
 
@@ -1191,14 +1228,15 @@ internal sealed partial class TimelineEditor : IDisposable
         playhead.InvalidateVisual();
     }
 
-    private void Zoom(double factor)
+    private void Zoom(double factor, double? pointerX = null)
     {
         var oldScale = surface.PixelsPerMs;
         if (!double.IsFinite(oldScale) || oldScale <= 0) return;
         var width = scroll.Viewport.Width;
         var left = scroll.Offset.X;
         var playheadX = position * oldScale - left;
-        var anchorX = playheadX >= 0 && playheadX <= width ? playheadX : width / 2;
+        var anchorX = pointerX is double x ? Math.Clamp(x, 0, width) :
+            playheadX >= 0 && playheadX <= width ? playheadX : width / 2;
         var anchorTime = (left + anchorX) / oldScale;
         var maxScale = TimelineScale(.640, document.DurationMs);
         var minScale = Math.Min(.0025, maxScale / 16);
@@ -1207,8 +1245,8 @@ internal sealed partial class TimelineEditor : IDisposable
         zoom = next;
         ResizeTimeline();
         scroll.UpdateLayout();
-        var maxOffset = Math.Max(0, surface.Width - scroll.Viewport.Width);
-        scroll.Offset = new Vector(Math.Clamp(anchorTime * surface.PixelsPerMs - anchorX, 0, maxOffset), scroll.Offset.Y);
+        manualScrollUntil = Environment.TickCount64 + ManualScrollDelay;
+        MoveViewport(anchorTime * surface.PixelsPerMs - anchorX);
     }
 
     private void ResizeTimeline()
@@ -1229,13 +1267,22 @@ internal sealed partial class TimelineEditor : IDisposable
         playhead.InvalidateVisual();
     }
 
+    private void MoveViewport(double x)
+    {
+        var limit = Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width);
+        positioningView = true;
+        try { scroll.Offset = new Vector(Math.Clamp(x, 0, limit), scroll.Offset.Y); }
+        finally { positioningView = false; }
+        UpdateViewport();
+    }
+
     private void FollowPlayhead()
     {
         var left = scroll.Offset.X;
         var width = scroll.Viewport.Width;
         var x = position * surface.PixelsPerMs;
-        if (width > 0 && (x < left || x > left + width - 18))
-            scroll.Offset = new Vector(Math.Max(0, x - width * .25), 0);
+        if (width > 0 && (x < left || x >= left + width - 2))
+            MoveViewport(x - Math.Min(60, width * .08));
     }
 
     private void SetMessage(string? text)

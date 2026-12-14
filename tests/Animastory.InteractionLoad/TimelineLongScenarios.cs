@@ -9,6 +9,61 @@ using Avalonia.Threading;
 
 internal static partial class Scenarios
 {
+    public static void TimelineFollowAndEdgePan()
+    {
+        var open = ProjectConnection.OpenLocalAsync("follow", Path.Combine(Harness.Directory, "follow"));
+        Harness.Wait(open);
+        var workspace = open.Result.Timeline!;
+        Harness.Wait(workspace.EditAsync(doc => doc.Append(new MediaAsset("long.mp4", "Long", MediaKind.Video, 196000, false))).AsTask());
+        var editor = new TimelineEditor(new FakeBackend(), false);
+        var window = Harness.Show(editor.Tracks, 890, 400);
+        try
+        {
+            editor.SetWorkspace(workspace);
+            window.UpdateLayout(); Harness.Pump();
+            var surface = editor.Tracks.GetVisualDescendants().OfType<TimelineSurface>().Single();
+            var ruler = editor.Tracks.GetVisualDescendants().OfType<TimelineSurface.RulerInput>().Single();
+            var scroll = surface.GetVisualAncestors().OfType<ScrollViewer>().First();
+            var left = ruler.TranslatePoint(new Point(1, 10), window)!.Value;
+            var right = ruler.TranslatePoint(new Point(ruler.Bounds.Width - 2, 10), window)!.Value;
+            window.MouseMove(left, RawInputModifiers.None);
+            Harness.Check(surface.HasRulerGuide, "Hovering must show the guide.");
+            window.MouseDown(left, MouseButton.Left, RawInputModifiers.None);
+            Harness.Check(!surface.HasRulerGuide, "Pressing must immediately hide the guide.");
+            window.MouseMove(right, RawInputModifiers.LeftMouseButton);
+            var start = editor.Position;
+            Harness.RunFor(400);
+            Harness.Check(scroll.Offset.X > 25 && editor.Position > start + 300, "Holding at the right edge must keep panning and seeking.");
+            var panned = scroll.Offset.X;
+            window.MouseMove(left, RawInputModifiers.LeftMouseButton);
+            Harness.RunFor(200);
+            Harness.Check(scroll.Offset.X < panned - 10, "Holding at the left edge must rewind.");
+            window.MouseUp(left, MouseButton.Left, RawInputModifiers.None);
+            var stopped = scroll.Offset.X;
+            Harness.RunFor(100);
+            Harness.Check(scroll.Offset.X == stopped, "Pan must stop on pointer release.");
+
+            editor.Seek(2000);
+            editor.SetPlayback(true);
+            void PanAway() => scroll.Offset = new Vector(4000, 0);
+            PanAway();
+            Harness.RunFor(300);
+            Harness.Check(scroll.Offset.X == 4000, "Manual browsing during play must be respected.");
+            editor.SetPlayback(false);
+            Harness.Check(scroll.Offset.X == 4000, "Pause must not jump to the playhead.");
+            editor.SetPlayback(true);
+            Harness.Check(scroll.Offset.X < 400, "Play must reveal the playhead immediately.");
+            PanAway();
+            Harness.RunFor(TimelineEditor.ManualScrollDelay + 250);
+            Harness.Check(scroll.Offset.X < 700, "Idle follow must resume after browsing.");
+            editor.AutoFollow = false;
+            PanAway();
+            Harness.RunFor(TimelineEditor.ManualScrollDelay + 250);
+            Harness.Check(scroll.Offset.X == 4000, "Disabled follow must not move the view.");
+        }
+        finally { editor.Dispose(); window.Close(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
+    }
+
     public static void TimelineZoomCap()
     {
         var first = ProjectConnection.OpenLocalAsync("timeline-cap", Path.Combine(Harness.Directory, "timeline-cap"));
@@ -95,9 +150,15 @@ internal static partial class Scenarios
             window.UpdateLayout(); Harness.Pump();
             var repeated = (horizontal.Offset.X + horizontal.Viewport.Width / 2) / surface.PixelsPerMs;
             Harness.Check(Math.Abs(repeated - before) < 30, $"Rapid zoom pairs must not drift: {before:F1} -> {repeated:F1} ms.");
-            for (var n = 0; n < 35; n++) window.MouseWheel(viewport, new Vector(0, -1), RawInputModifiers.None);
+            var anchor = (horizontal.Offset.X + 80) / surface.PixelsPerMs;
+            window.MouseWheel(viewport, new Vector(0, 1), RawInputModifiers.None);
             Harness.Pump(); window.UpdateLayout();
-            Harness.Check(vertical.Offset.Y > 0, "Vertical mouse wheel must scroll the multitrack viewport.");
+            Harness.Check(Math.Abs((horizontal.Offset.X + 80) / surface.PixelsPerMs - anchor) < 15 &&
+                surface.PixelsPerMs > .16, "Wheel zoom must keep the time under the pointer fixed.");
+            window.MouseWheel(viewport, new Vector(0, -1), RawInputModifiers.None);
+            for (var n = 0; n < 35; n++) window.MouseWheel(viewport, new Vector(0, -1), RawInputModifiers.Alt);
+            Harness.Pump(); window.UpdateLayout();
+            Harness.Check(vertical.Offset.Y > 0, "Alt+wheel must scroll the multitrack viewport.");
             var random = new Random(seed);
             var watch = Stopwatch.StartNew();
             for (var n = 0; n < 1000; n++)
@@ -153,7 +214,7 @@ internal static partial class Scenarios
             window.MouseMove(outside); window.MouseUp(outside, MouseButton.Left); Harness.Pump();
             Harness.Check(workspace.Snapshot().Clips.Count == 1200 && workspace.Snapshot().FindClip(moving.Id)?.StartMs == originalStart,
                 "Repeated far drag and a drop beyond the viewport must preserve clip identity, position and project size.");
-            Console.WriteLine($"TimelineLongNavigation: seed {seed}, 1200 clips, 135 routed wheel events, 200 zoom changes, 1000 selections in {watch.Elapsed.TotalMilliseconds:F0} ms. " +
+            Console.WriteLine($"TimelineLongNavigation: seed {seed}, 1200 clips, 137 routed wheel events, 200 zoom changes, 1000 selections in {watch.Elapsed.TotalMilliseconds:F0} ms. " +
                 $"12 drags p50 {dragTimes[5]:F1} ms, max {dragTimes[^1]:F1} ms; background dispatch max {dispatchTimes[^1]:F1} ms.");
         }
         finally

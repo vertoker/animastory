@@ -82,7 +82,7 @@ public sealed partial class EditorView : UserControl
         this.settings = settings;
         this.compact = compact;
         if (compact) address.Text = "https://animastory.vertoker.net";
-        timeline = new TimelineEditor(mediaBackend, compact);
+        timeline = new TimelineEditor(mediaBackend, compact) { AutoFollow = settings.FollowTimeline };
         EditorStrings.Bind(address, TextBox.PlaceholderTextProperty, "Server address");
         EditorStrings.Bind(projectId, TextBox.PlaceholderTextProperty, "Project ID");
         EditorStrings.Bind(token, TextBox.PlaceholderTextProperty, "Access token");

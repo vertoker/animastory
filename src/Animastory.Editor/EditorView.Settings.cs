@@ -18,6 +18,7 @@ internal sealed class AppSettings
     private string filePath = DefaultFilePath;
     public int ScriptZoom { get; set; } = 100;
     public bool WordWrap { get; set; } = true;
+    public bool FollowTimeline { get; set; } = true;
     public string DefaultScriptMode { get; set; } = "Live Preview";
     public string KeyboardLayout { get; set; } = KeyboardProfiles.Auto;
     public Dictionary<string, string> Shortcuts { get; set; } = [];
@@ -240,7 +241,17 @@ public sealed partial class EditorView
             EditorStrings.SetLanguage(next);
             RebuildSettings();
         };
-        var interfacePage = Page(new StackPanel { Spacing = 8, Children = { Row("Language", language, "Choose the application language.") } });
+        var follow = new CheckBox { IsChecked = settings.FollowTimeline };
+        Avalonia.Automation.AutomationProperties.SetName(follow, L("Follow the playhead"));
+        follow.IsCheckedChanged += (_, _) =>
+        {
+            timeline.AutoFollow = settings.FollowTimeline = follow.IsChecked == true;
+            settings.Save();
+        };
+        var interfacePage = Page(new StackPanel { Spacing = 8, Children = {
+            Row("Language", language, "Choose the application language."),
+            Row("Follow the playhead", follow, "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds.")
+        } });
 
         string[] modeValues = ["Live Preview", "Source", "Reading"];
         var mode = new ComboBox { ItemsSource = modeValues.Select(L).ToArray(),
