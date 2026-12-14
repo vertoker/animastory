@@ -52,7 +52,7 @@ internal sealed partial class TimelineEditor
         foreach (var t in document.Tracks.Where(t => !t.Disabled && document.HasClips(t.Id)))
         {
             if (kind == ExportKind.Audio && !document.Clips.Any(c => document.TrackFor(c) == t.Id && c.Asset.HasAudio)) continue;
-            if (kind is ExportKind.Movie or ExportKind.SilentVideo && t.Kind != MediaKind.Video) continue;
+            if (kind == ExportKind.SilentVideo && t.Kind != MediaKind.Video) continue;
             options.Add(new TrackChoice(t.Id, TrackLabel(t)));
         }
         exportTracks.ItemsSource = options;
@@ -117,3 +117,4 @@ internal sealed partial class TimelineEditor
         }
     }
 }
+

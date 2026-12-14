@@ -77,6 +77,38 @@ public sealed class TimelineExportTests
         finally { Directory.Delete(dir, true); }
     }
 
+    [Fact]
+    public async Task RenderKindsResolveOnlyMediaTheyUse()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "animastory-filter-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var video = Path.Combine(dir, "video.mp4");
+            var audio = Path.Combine(dir, "audio.wav");
+            await Run("-f", "lavfi", "-i", "color=red:s=320x240:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", video);
+            await Run("-f", "lavfi", "-i", "sine=frequency=440:duration=1", audio);
+            var doc = new TimelineDocument();
+            var v = new MediaAsset("video.mp4", "video", MediaKind.Video, 1000, false);
+            var a = new MediaAsset("audio.wav", "audio", MediaKind.Audio, 1000, true);
+            doc.Append(v); doc.Append(a);
+            string VideoOnly(MediaAsset asset) => asset == v ? video : throw new IOException("Unused audio resolved");
+            string AudioOnly(MediaAsset asset) => asset == a ? audio : throw new IOException("Unused video resolved");
+            await TimelineExport.WriteAsync(doc, VideoOnly, Path.Combine(dir, "silent.mp4"), ExportKind.SilentVideo, null, null, default);
+            await TimelineExport.WriteAsync(doc, AudioOnly, Path.Combine(dir, "audio-export.wav"), ExportKind.Audio, null, null, default);
+            await Assert.ThrowsAsync<IOException>(() => TimelineExport.WriteAsync(doc, VideoOnly, Path.Combine(dir, "movie.mp4"), ExportKind.Movie, null, null, default));
+            await Assert.ThrowsAsync<IOException>(() => TimelineExport.WriteAsync(doc, VideoOnly, Path.Combine(dir, "project.xml"), ExportKind.Interchange, null, null, default));
+            var audioDocument = new TimelineDocument(); audioDocument.Append(a);
+            await TimelineExport.WriteAsync(audioDocument, AudioOnly, Path.Combine(dir, "full-audio-movie.mp4"), ExportKind.Movie, null, null, default);
+            var audioMovie = Path.Combine(dir, "audio-movie.mp4");
+            await TimelineExport.WriteAsync(doc, AudioOnly, audioMovie, ExportKind.Movie, TimelineDocument.MainAudio.Id, null, default);
+            var frame = await Run("-ss", "0.2", "-i", audioMovie, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1");
+            Assert.All(frame, value => Assert.True(value < 10));
+            var samples = await Run("-ss", "0.2", "-i", audioMovie, "-t", "0.1", "-f", "s16le", "pipe:1");
+            Assert.Contains(samples, b => b != 0);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
     private sealed class InlineProgress(Action<double> report) : IProgress<double>
     {
         public void Report(double value) => report(value);
@@ -218,3 +250,5 @@ public sealed class TimelineExportTests
         Assert.True(new FileInfo(target).Length > 0);
     }
 }
+
+

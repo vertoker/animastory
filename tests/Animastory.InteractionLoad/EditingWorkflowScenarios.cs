@@ -131,4 +131,72 @@ internal static partial class Scenarios
         }
         finally { editor.Dispose(); window.Close(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
     }
+    public static void TimelineDragOverwritesOccupiedTrack()
+    {
+        var open = ProjectConnection.OpenLocalAsync("overwrite-drag", Path.Combine(Harness.Directory, "overwrite-drag"));
+        Harness.Wait(open);
+        var workspace = open.Result.Timeline!;
+        var seed = workspace.EditAsync(doc =>
+        {
+            var longClip = doc.Append(new MediaAsset("long.mp4", "Long", MediaKind.Video, 10000, false));
+            var upper = doc.AddTrack(MediaKind.Video);
+            var dragged = doc.Insert(new MediaAsset("short.mp4", "Short", MediaKind.Video, 2000, false), upper.Id, 0);
+            return (longClip, dragged, upper);
+        }).AsTask();
+        Harness.Wait(seed);
+        var (longClip, dragged, upper) = seed.Result;
+        var editor = new TimelineEditor(new FakeBackend(), false);
+        var window = Harness.Show(editor.Tracks, 1000, 360);
+        try
+        {
+            editor.SetWorkspace(workspace); window.UpdateLayout(); Harness.Pump();
+            var surface = editor.Tracks.GetVisualDescendants().OfType<TimelineSurface>().Single();
+            Point At(Guid track, long ms)
+            {
+                var row = surface.Rows.ToList().FindIndex(r => r.Id == track);
+                return surface.TranslatePoint(new Point(ms * surface.PixelsPerMs, TimelineSurface.RulerHeight + row * TimelineSurface.TrackHeight + 20), window)!.Value;
+            }
+            var start = At(upper.Id, 500);
+            var target = At(longClip.TrackId, 4500);
+            window.MouseMove(start); window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(target, RawInputModifiers.LeftMouseButton); Harness.Pump();
+            var valid = typeof(TimelineSurface).GetField("dragValid", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            Harness.Check((bool)valid.GetValue(surface)!, "Overlapping drag preview must be valid.");
+            Harness.Check(workspace.Snapshot().FindClip(longClip.Id) == longClip, "Preview must not mutate the occupied clip.");
+            window.MouseUp(target, MouseButton.Left); Harness.Pump();
+            WaitUntil(() => workspace.Snapshot().FindClip(dragged.Id)?.TrackId == longClip.TrackId);
+            var snapshot = workspace.Snapshot();
+            var moved = snapshot.FindClip(dragged.Id)!;
+            var left = snapshot.FindClip(longClip.Id)!;
+            var right = snapshot.At(longClip.TrackId, 6500)!;
+            Harness.Check(moved.StartMs == 4000 && moved.LengthMs == 2000 && moved.InMs == 0, "Moved clip timing must retain its source offset.");
+            Harness.Check(left.StartMs == 0 && left.LengthMs == 4000 && left.InMs == 0, "Left fragment must retain its timing.");
+            Harness.Check(right.StartMs == 6000 && right.LengthMs == 4000 && right.InMs == 6000, "Right fragment must retain its source offset.");
+        }
+        finally { editor.Dispose(); window.Close(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
+    }
+
+    public static void AudioOnlyMovieExportOptions()
+    {
+        var open = ProjectConnection.OpenLocalAsync("audio-export", Path.Combine(Harness.Directory, "audio-export"));
+        Harness.Wait(open);
+        var workspace = open.Result.Timeline!;
+        Harness.Wait(workspace.EditAsync(doc => doc.Append(new MediaAsset("audio.wav", "Audio", MediaKind.Audio, 2000, true))).AsTask());
+        var editor = new TimelineEditor(new FakeBackend(), false);
+        var window = Harness.Show(editor.ExportPanel, 500, 500);
+        try
+        {
+            editor.SetWorkspace(workspace); window.UpdateLayout(); Harness.Pump();
+            var controls = editor.ExportPanel.GetVisualDescendants().OfType<ComboBox>().ToArray();
+            var format = controls.Single(c => c.ItemsSource!.Cast<object>().Any(o => o.ToString() == "MP4 · H.264 + AAC"));
+            var tracks = controls.Single(c => c != format);
+            var button = editor.ExportPanel.GetVisualDescendants().OfType<Button>().Single(b => b.Content?.ToString() == "Export file…");
+            Harness.Check(format.SelectedIndex == 0 && button.IsEnabled, "Full movie export must be enabled for an audio-only timeline.");
+            Harness.Check(tracks.ItemsSource!.Cast<object>().Count() == 2, "Movie export must offer the individual audio track.");
+            format.SelectedIndex = 1; Harness.Pump();
+            Harness.Check(!button.IsEnabled && tracks.ItemsSource!.Cast<object>().Count() == 1, "Silent video needs a video track.");
+        }
+        finally { editor.Dispose(); window.Close(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
+    }
 }
+

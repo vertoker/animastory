@@ -24,7 +24,14 @@ internal static class TimelineExport
         var target = Path.GetFullPath(destination);
         if (File.Exists(target) || Directory.Exists(target)) throw new IOException("The destination already exists. Choose a new name.");
         var tracks = document.Tracks.Where(t => !t.Disabled && (trackId is null || t.Id == trackId)).ToArray();
-        var selected = document.Clips.Where(c => tracks.Any(t => t.Id == document.TrackFor(c))).ToArray();
+        var selected = document.Clips.Where(c => tracks.Any(t => t.Id == document.TrackFor(c)) && kind switch
+        {
+            ExportKind.Movie => c.Asset.Kind == MediaKind.Video || c.Asset.HasAudio,
+            ExportKind.SilentVideo => c.Asset.Kind == MediaKind.Video,
+            ExportKind.Audio => c.Asset.HasAudio,
+            ExportKind.Interchange => true,
+            _ => false
+        }).ToArray();
         var paths = selected.Select(c => c.Asset).Distinct().ToDictionary(a => a, a => Path.GetFullPath(resolve(a)));
         foreach (var clip in selected)
             if (!File.Exists(paths[clip.Asset])) throw new FileNotFoundException("Media file is missing.", paths[clip.Asset]);
@@ -212,3 +219,4 @@ internal static class TimelineExport
         await xml.SaveAsync(stream, SaveOptions.None, cancellation);
     }
 }
+
