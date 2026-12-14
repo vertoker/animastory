@@ -212,6 +212,3 @@ internal static class TimelineExport
         await xml.SaveAsync(stream, SaveOptions.None, cancellation);
     }
 }
-
-
-
