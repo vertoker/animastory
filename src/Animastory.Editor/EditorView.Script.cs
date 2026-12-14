@@ -53,6 +53,9 @@ public sealed partial class EditorView
         var clipMenu = Menu();
         clipMenu.Opening += (_, _) => PopulateClipMenu(clipMenu.Items);
         scriptClipButton.Flyout = clipMenu;
+        var narrate = Tool("Narrate selected text", EditorIcon.Narrate, () => _ = NarrateSelectionAsync());
+        narrate.IsVisible = OperatingSystem.IsWindows() && !compact;
+        narrationButton = narrate;
         var callouts = WorkspaceToolbar.DockButton("Insert callout", EditorIcons.Create(EditorIcon.Callout));
         callouts.Flyout = Menu(new[] { "Note", "Tip", "Attention", "Success", "Summary", "Question", "Example", "Important", "Warning", "Danger", "Quote" }
             .Select(kind => ActionItem(kind, () => InsertCallout(kind.ToLowerInvariant()))).ToArray());
@@ -61,7 +64,7 @@ public sealed partial class EditorView
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
+            Children = { modeButton, narrate, narrationStatus, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
         };
         if (!compact)
         {
@@ -93,8 +96,9 @@ public sealed partial class EditorView
         Grid.SetColumn(zoomControls, 1);
         var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { scrollTools, zoomControls } };
         edge.Child = toolLayout;
-        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { edge, script } };
-        Grid.SetRow(script, 1);
+        var scriptBody = BuildLinkedScriptBody();
+        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { edge, scriptBody } };
+        Grid.SetRow(scriptBody, 1);
         script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         return EditorTheme.Card(body, new Thickness(0), radius: 11);
     }
@@ -198,11 +202,11 @@ public sealed partial class EditorView
         var source = connection;
         var selected = script.SelectedText;
         var selectionStart = script.SelectionStart;
-        var assets = source?.Timeline?.Assets() ?? [];
-        foreach (var group in assets.GroupBy(asset => asset.Name, StringComparer.Ordinal))
+        var timelineClips = source?.Timeline?.Snapshot().Clips ?? [];
+        foreach (var clip in timelineClips)
         {
-            var name = group.Key;
-            items.Add(ActionItem(name, () =>
+            var label = $"{clip.Asset.Name} · {TimelineSurface.FormatTime(clip.StartMs)}";
+            items.Add(ActionItem(label, () =>
             {
                 if (source != connection || source is null || binding is null || switching || selected.Length == 0) return;
                 if (selectionStart > script.Document.TextLength - selected.Length ||
@@ -210,14 +214,14 @@ public sealed partial class EditorView
                 var start = binding.ToDocumentIndex(selectionStart);
                 var end = binding.ToDocumentIndex(selectionStart + selected.Length);
                 if (end <= start) return;
-                source.Project.Attach(start, end - start, name);
+                source.Project.AttachClip(start, end - start, clip.Id, clip.Asset.Name);
                 RefreshDocument();
                 script.TextArea.Focus();
             }, localize: false));
         }
         if (items.Count == 0)
         {
-            var hint = EditorStrings.Menu("Import a clip in Media first");
+            var hint = EditorStrings.Menu("Add a clip to the timeline first");
             hint.IsEnabled = false;
             items.Add(hint);
         }

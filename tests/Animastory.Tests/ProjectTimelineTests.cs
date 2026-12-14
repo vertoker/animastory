@@ -3,6 +3,29 @@ namespace Animastory.Tests;
 public sealed class ProjectTimelineTests
 {
     [Fact]
+    public async Task NarrationImportUsesFreeAudioTrackAtRequestedPosition()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var project = await ProjectConnection.OpenLocalAsync("narration", root.FullName);
+            var timeline = project.Timeline!;
+            var existing = await timeline.EditAsync(doc => doc.Insert(
+                new MediaAsset("existing.wav", "Existing", MediaKind.Audio, 3000, true), doc.Tracks[1].Id, 1000));
+            using var input = new MemoryStream([1, 2, 3]);
+            var narration = await timeline.ImportAsync(input, "Narration.wav",
+                (_, _) => Task.FromResult(new MediaInfo(MediaKind.Audio, 2000, true)), CancellationToken.None,
+                start: 2000, freeAudioTrack: true);
+            var snapshot = timeline.Snapshot();
+            Assert.Equal(2000, narration.StartMs);
+            Assert.NotEqual(snapshot.TrackFor(existing), snapshot.TrackFor(narration));
+            Assert.Contains(timeline.Assets(), asset => asset.Sha256 == narration.Asset.Sha256);
+            Assert.True(timeline.HasAsset(narration.Asset));
+            Assert.Equal(1000, snapshot.FindClip(existing.Id)!.StartMs);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+    [Fact]
     public async Task LegacyTimelineAndSourceAreMigratedAndRemovalSurvivesReopening()
     {
         var root = Directory.CreateTempSubdirectory();

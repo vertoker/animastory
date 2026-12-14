@@ -53,11 +53,21 @@ public sealed partial class EditorView
         try
         {
             await timeline.FlushAppearancesAsync();
-            await SavePendingChangesAsync();
-            if (connection is { } current && currentId is { } id && folderLink is { } link)
-                await FlushFolderAsync(current, id, link, force: true);
+            if (saveProgress is not { } state) return;
+            while (state.Busy && saveProgress == state && !lifetime.IsCancellationRequested)
+                await Task.Delay(25, lifetime.Token);
+            if (saveProgress != state) return;
+            state.Busy = true;
+            try
+            {
+                var changed = Interlocked.Read(ref state.Changed);
+                await state.Connection.Shared.FlushAsync();
+                state.Local = Math.Max(state.Local, changed);
+                status.Text = EditorStrings.Get("Saved locally");
+            }
+            finally { state.Busy = false; UpdateProjectSaveStatus(); }
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or OperationCanceledException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or OperationCanceledException or UnauthorizedAccessException)
         {
             status.Text = exception.Message;
         }

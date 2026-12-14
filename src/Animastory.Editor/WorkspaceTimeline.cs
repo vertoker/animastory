@@ -167,7 +167,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     }
 
     public async Task<TimelineClip> ImportAsync(Stream input, string name, Func<string, CancellationToken, Task<MediaInfo>> probe,
-        CancellationToken cancel, Guid? track = null, long? start = null)
+        CancellationToken cancel, Guid? track = null, long? start = null, bool freeAudioTrack = false)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var cancellation = operation.Token;
@@ -179,11 +179,13 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
         try
         {
             await using (var output = File.Create(path)) await input.CopyToAsync(output, cancellation);
-            var info = await probe(path, cancellation);
+            var info = MediaImages.IsImageName(name)
+                ? await MediaImages.ProbeAsync(path, cancellation)
+                : await probe(path, cancellation);
             var hash = await MediaTransfer.HashAsync(path, cancellation);
             cancellation.ThrowIfCancellationRequested();
             var author = session.LocalActor;
-            var asset = new MediaAsset(hash, name, info.Kind, info.DurationMs, info.HasAudio, hash, author.Name, author.Device);
+            var asset = new MediaAsset(hash, name, info.Kind, info.DurationMs, info.HasAudio, hash, author.Name, author.Device, info.IsStill);
             var target = AssetPath(asset);
             if (!File.Exists(target))
             {
@@ -191,7 +193,18 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                 catch (IOException) when (File.Exists(target)) { }
             }
             var appended = await EditAsync(timeline =>
-                start is long at && track is Guid id ? timeline.Insert(asset, id, at) : timeline.Append(asset, track),
+            {
+                if (freeAudioTrack && start is long time)
+                {
+                    if (asset.Kind != MediaKind.Audio || time < 0 || time > TimelineDocument.MaxTimeMs - asset.DurationMs)
+                        throw new InvalidDataException("Invalid narration duration or position.");
+                    var lane = timeline.Tracks.FirstOrDefault(row => row.Kind == MediaKind.Audio &&
+                        timeline.TrackRange(row.Id, time, time + asset.DurationMs).IsEmpty)
+                        ?? timeline.AddTrack(MediaKind.Audio);
+                    return timeline.Insert(asset, lane.Id, time);
+                }
+                return start is long at && track is Guid id ? timeline.Insert(asset, id, at) : timeline.Append(asset, track);
+            },
                 cancellation, "Imported media", name);
             await shared.FlushAsync();
             return appended;

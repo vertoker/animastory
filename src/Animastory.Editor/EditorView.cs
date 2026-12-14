@@ -32,7 +32,6 @@ public sealed partial class EditorView : UserControl
     private readonly TextBox displayName = new() { MaxLength = 60 };
     private readonly TextEditor script = new() { WordWrap = true, FontSize = 17, Padding = new Thickness(18), IsReadOnly = true };
     private readonly Func<string, string, CancellationToken, Task<ProjectConnection>> openLocalProject;
-    private readonly ListBox clipList = new() { Background = Brushes.Transparent };
     private readonly CancellationTokenSource lifetime = new();
     private readonly MarkdownView markdown;
     private BcrdtTextInputBinding? binding;
@@ -61,7 +60,7 @@ public sealed partial class EditorView : UserControl
     private readonly Control? videoPanel;
     private readonly Grid? desktop;
     private readonly GridSplitter? workspaceDivider;
-    private GridLength sidebarWidth = new(315);
+    private GridLength sidebarWidth = GridLength.Star;
     private readonly bool compact;
     private WorkspaceSection section;
     private Button? panelButton;
@@ -128,12 +127,7 @@ public sealed partial class EditorView : UserControl
 
         scriptPanel = BuildScriptPanel();
 
-        var media = new Grid { RowDefinitions = new RowDefinitions("4*,2*"), RowSpacing = 8 };
-        media.Children.Add(timeline.Library);
-        var scriptLinks = Panel("Script links", clipList);
-        Grid.SetRow(scriptLinks, 1);
-        media.Children.Add(scriptLinks);
-        mediaPanel = media;
+        mediaPanel = timeline.Library;
         Control body;
         if (compact)
         {
@@ -154,7 +148,7 @@ public sealed partial class EditorView : UserControl
         {
             desktop = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("315,6,*"),
+                ColumnDefinitions = new ColumnDefinitions("*,6,*"),
                 RowDefinitions = new RowDefinitions("*,Auto"),
                 RowSpacing = 6
             };
@@ -234,7 +228,7 @@ public sealed partial class EditorView : UserControl
         timeline.Activated += async () => await PublishActivityAsync("Timeline");
         timeline.PendingAppearanceChanged += UpdateProjectSaveStatus;
         script.GotFocus += async (_, _) => await PublishActivityAsync("Script");
-        clipList.SelectionChanged += JumpToClip;
+        timeline.ExplicitClipSelected += LinkSelectedTextToClip;
         script.TextChanged += ScriptChanged;
         script.TextArea.SelectionChanged += (_, _) => TrackSelection();
         script.TextArea.Caret.PositionChanged += (_, _) =>
@@ -314,7 +308,7 @@ public sealed partial class EditorView : UserControl
             var showSide = next != WorkspaceSection.Video;
             var left = desktop.ColumnDefinitions[0];
             left.MinWidth = next == WorkspaceSection.Media ? 210 : 0;
-            left.MaxWidth = next == WorkspaceSection.Media ? 530 : double.PositiveInfinity;
+            left.MaxWidth = double.PositiveInfinity;
             left.Width = next switch
             {
                 WorkspaceSection.Script => GridLength.Star,
@@ -409,24 +403,6 @@ public sealed partial class EditorView : UserControl
         grid.Children.Add(list);
         return EditorTheme.Card(grid, new Thickness(10));
     }
-
-    private static ListBoxItem CreateClipItem(ClipLink clip) => new()
-    {
-        Content = new StackPanel
-        {
-            Spacing = 4,
-            Children =
-            {
-                new TextBlock { Text = clip.Name, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                new TextBlock
-                {
-                    Text = clip.Start is null ? EditorStrings.Format("Text removed · {0}", clip.Quote) : clip.Quote,
-                    Opacity = 0.7,
-                    TextWrapping = TextWrapping.Wrap
-                }
-            }
-        }
-    };
 
     private static void Place(Grid grid, Control control, int column)
     {
@@ -723,7 +699,7 @@ public sealed partial class EditorView : UserControl
             if (!clips.SequenceEqual(current))
             {
                 clips = current;
-                clipList.ItemsSource = clips.Select(CreateClipItem).ToArray();
+                HideLinkStrip();
             }
             RefreshPreview();
             RefreshStatus();
@@ -778,18 +754,6 @@ public sealed partial class EditorView : UserControl
         if (!rendering && binding is not null)
             binding.SetSelection(script.SelectionStart, script.SelectionStart + script.SelectionLength);
         RefreshActions();
-    }
-
-    private void JumpToClip(object? sender, SelectionChangedEventArgs args)
-    {
-        if (clipList.SelectedIndex < 0 || clipList.SelectedIndex >= clips.Count ||
-            clips[clipList.SelectedIndex].Start is not int start) return;
-        SelectWorkspace(WorkspaceSection.Script);
-        var clip = clips[clipList.SelectedIndex];
-        if (start + clip.Length > script.Document.TextLength) return;
-        script.TextArea.Focus();
-        script.Select(start, clip.Length);
-        script.ScrollToLine(script.Document.GetLineByOffset(start).LineNumber);
     }
 
     private async void OnClosed(object? sender, EventArgs args)

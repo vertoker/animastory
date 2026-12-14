@@ -4,6 +4,25 @@ namespace Animastory.Tests;
 
 public sealed class TimelineTests
 {
+    [Fact]
+    public void CopiedClipPreservesTrimAndAppearanceAndFindsFirstAvailableGap()
+    {
+        var timeline = new TimelineDocument();
+        var asset = new MediaAsset("test.mp4", "Test", MediaKind.Video, 4000, false);
+        var original = timeline.Append(asset);
+        Assert.True(timeline.SetAppearance(original.Id, new ClipAppearance(.8, .2, -.1, .6)));
+        Assert.True(timeline.TrimStart(original.Id, 1000));
+        original = timeline.FindClip(original.Id)!;
+        var track = timeline.TrackFor(original);
+        timeline.Insert(asset, track, 5000);
+        var copy = timeline.InsertCopy(original, track, 2000)!;
+        Assert.Equal(9000, copy.StartMs);
+        Assert.Equal(original.InMs, copy.InMs);
+        Assert.Equal(original.LengthMs, copy.LengthMs);
+        Assert.Equal(original.Visual, copy.Visual);
+        Assert.NotEqual(original.Id, copy.Id);
+        Assert.Null(timeline.InsertCopy(original, timeline.Tracks[1].Id, 0));
+    }
     [Theory]
     [InlineData(0L)]
     [InlineData(1L)]
@@ -89,6 +108,40 @@ public sealed class TimelineTests
             await using var reopened = await ProjectConnection.OpenLocalAsync("offline-edit", directory.FullName);
             Assert.Equal("# Монтаж 🎬\n\n次のカット", reopened.Project.Script);
             Assert.Equal("次のカット", reopened.Project.Clips().Single().Quote);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task OverlappingTimelineLinksAndLegacyLinksSurviveReopenAndUnlinkIndependently()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var firstClip = Guid.NewGuid();
+        var secondClip = Guid.NewGuid();
+        string firstLink;
+        try
+        {
+            await using (var project = await ProjectConnection.OpenLocalAsync("overlapping-links", directory.FullName))
+            {
+                project.Project.Append("A lighthouse by the shore");
+                firstLink = project.Project.AttachClip(2, 10, firstClip, "same name.mp4");
+                project.Project.AttachClip(4, 12, secondClip, "same name.mp4");
+                project.Project.Attach(2, 10, "legacy.mp4");
+                project.Project.Edit(0, 0, "New ");
+            }
+            await using (var reopened = await ProjectConnection.OpenLocalAsync("overlapping-links", directory.FullName))
+            {
+                var links = reopened.Project.Clips();
+                Assert.Equal(3, links.Count);
+                Assert.Equal(6, links.Single(link => link.TimelineClipId == firstClip).Start);
+                Assert.Equal("lighthouse", links.Single(link => link.TimelineClipId == firstClip).Quote);
+                Assert.Equal(8, links.Single(link => link.TimelineClipId == secondClip).Start);
+                Assert.Null(links.Single(link => link.Name == "legacy.mp4").TimelineClipId);
+                reopened.Project.Detach(firstLink);
+            }
+            await using var again = await ProjectConnection.OpenLocalAsync("overlapping-links", directory.FullName);
+            Assert.Equal(2, again.Project.Clips().Count);
+            Assert.Contains(again.Project.Clips(), link => link.TimelineClipId == secondClip);
         }
         finally { directory.Delete(recursive: true); }
     }

@@ -8,7 +8,8 @@ internal enum AppCommand
     Bold, Italic, Highlight, Strikethrough, InlineCode, CodeBlock,
     Heading1, Heading2, Heading3, BulletList, NumberedList, TaskList, Quote,
     Table, Callout, LinkClip, ZoomIn, ZoomOut, ResetZoom, ToggleReading, LivePreview, Source,
-    Play, PreviousClip, NextClip, ClipActions, Split, TrimStart, TrimEnd, MoveClip, MoveTrack, RemoveClip,
+    Play, PreviousClip, NextClip, ClipActions, Split, TrimStart, TrimEnd, MoveClip, MoveTrack, RemoveClip, DuplicateClip,
+    StepLeft, StepRight, TrackUp, TrackDown,
     TimelineZoomIn, TimelineZoomOut, Import, InsertAsset, VideoTrack, AudioTrack,
     Projects, OpenProject, SaveProject, SaveToFolder, RefreshProjects, Settings, FullScreen,
     Media, Script, Video, Inspector, Session, Account
@@ -58,6 +59,11 @@ internal static class EditorShortcuts
         [AppCommand.MoveClip] = new("Timeline", "Move start to playhead"),
         [AppCommand.MoveTrack] = new("Timeline", "Move to track"),
         [AppCommand.RemoveClip] = new("Timeline", "Remove clip", "Delete"),
+        [AppCommand.DuplicateClip] = new("Timeline", "Duplicate clip", "Ctrl+D"),
+        [AppCommand.StepLeft] = new("Timeline", "Step backward", "Left"),
+        [AppCommand.StepRight] = new("Timeline", "Step forward", "Right"),
+        [AppCommand.TrackUp] = new("Timeline", "Select track above", "Up"),
+        [AppCommand.TrackDown] = new("Timeline", "Select track below", "Down"),
         [AppCommand.TimelineZoomIn] = new("Timeline", "Zoom in timeline"),
         [AppCommand.TimelineZoomOut] = new("Timeline", "Zoom out timeline"),
         [AppCommand.Import] = new("Timeline", "Import"),
@@ -111,6 +117,6 @@ internal static class EditorShortcuts
         if (key is Key.None or Key.Escape or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
             or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return false;
         return (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) != 0 ||
-            key is >= Key.F1 and <= Key.F24 or Key.Delete or Key.Space or Key.Apps;
+            key is >= Key.F1 and <= Key.F24 or Key.Delete or Key.Space or Key.Apps or Key.Left or Key.Right or Key.Up or Key.Down;
     }
 }

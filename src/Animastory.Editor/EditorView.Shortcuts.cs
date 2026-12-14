@@ -21,13 +21,21 @@ public sealed partial class EditorView
 
     private void RegisterWorkspaceShortcuts()
     {
+        timeline.ShortcutLabel = settings.Shortcut;
         AddHandler(KeyDownEvent, (_, args) =>
         {
             if (args.Source is not Control origin) return;
             var inScript = origin == script.TextArea || origin.GetVisualAncestors().Contains(script.TextArea);
             var otherTextInput = origin is TextBox || origin.FindAncestorOfType<TextBox>() is not null;
-            if (!inScript && otherTextInput &&
-                (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0) return;
+            if (inScript || otherTextInput)
+            {
+                if (settings.ShortcutMatches(AppCommand.SaveProject, args) && HasOpenProject)
+                {
+                    _ = SaveProjectFromShortcutAsync();
+                    args.Handled = true;
+                }
+                return;
+            }
             if (args.Key == Key.Space && args.KeyModifiers == KeyModifiers.None &&
                 (origin is Button || origin.FindAncestorOfType<Button>() is not null)) return;
             args.Handled = TryRunWorkspaceShortcut(AppSettings.Gesture(args), allowScript: false,
@@ -77,9 +85,16 @@ public sealed partial class EditorView
     private bool TryRunWorkspaceShortcut(string gesture, bool allowScript, bool timelineFocused = false)
     {
         if (settingsScreen?.IsVisible == true || switching || lifetime.IsCancellationRequested) return false;
+        if (timelineFocused && HasOpenProject && workspaceRoot.IsVisible)
+        {
+            if (settings.ShortcutMatches(AppCommand.Copy, gesture)) return timeline.CopySelectedClip();
+            if (settings.ShortcutMatches(AppCommand.Paste, gesture)) return timeline.PasteSelectedClip();
+        }
         foreach (var command in EditorShortcuts.Definitions.Keys)
         {
             if (command <= AppCommand.Source || !settings.ShortcutMatches(command, gesture)) continue;
+            if (command is AppCommand.DuplicateClip or AppCommand.StepLeft or AppCommand.StepRight or AppCommand.TrackUp or AppCommand.TrackDown && !timelineFocused)
+                return false;
             if (command is >= AppCommand.Play and <= AppCommand.AudioTrack)
                 return HasOpenProject && workspaceRoot.IsVisible &&
                     (section == WorkspaceSection.Video || !compact && timelineFocused || section == WorkspaceSection.Media &&

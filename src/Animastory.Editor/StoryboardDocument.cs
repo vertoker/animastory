@@ -17,7 +17,15 @@ public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? s
         if (removed > 0 || inserted.Length > 0) session?.Record("Edited script");
     }
 
-    public string Attach(int start, int length, string name)
+    public string Attach(int start, int length, string name) => AttachCore(start, length, name, null);
+
+    public string AttachClip(int start, int length, Guid clipId, string name)
+    {
+        if (clipId == Guid.Empty) throw new ArgumentException("A timeline clip ID is required.", nameof(clipId));
+        return AttachCore(start, length, name, clipId);
+    }
+
+    private string AttachCore(int start, int length, string name, Guid? clipId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         using var change = document.BeginTransaction();
@@ -28,12 +36,20 @@ public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? s
         var id = Guid.NewGuid().ToString("N");
         var clip = new BcrdtMap();
         clip.Set("name", name.Trim());
+        if (clipId is Guid timelineId) clip.Set("timelineClipId", timelineId.ToString("D"));
         clip.Set("quote", Text.ToString().Substring(start, length));
         clip.Set("start", BcrdtRelativePosition.FromIndex(Text, start, association: 1).Encode());
         clip.Set("end", BcrdtRelativePosition.FromIndex(Text, start + length, association: -1).Encode());
         Links.Set(id, clip);
         session?.Record("Linked clip to script", name.Trim());
         return id;
+    }
+
+    public void Detach(string linkId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(linkId);
+        using var change = document.BeginTransaction();
+        Links.Delete(linkId);
     }
 
     public void Append(string markdown)
@@ -76,15 +92,16 @@ public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? s
         foreach (var (id, value) in Links)
         {
             if (value is not BcrdtMap info || info.Get<string>("name") is not { } name) continue;
+            var clipId = Guid.TryParse(info.Get<string>("timelineClipId"), out var parsedId) ? parsedId : (Guid?)null;
             var start = Resolve(info, "start");
             var end = Resolve(info, "end");
             if (start is int first && end is int last && first >= 0 && first < last && last <= script.Length)
             {
-                result.Add(new ClipLink(id, name, first, last - first, script[first..last]));
+                result.Add(new ClipLink(id, name, first, last - first, script[first..last], clipId));
             }
             else
             {
-                result.Add(new ClipLink(id, name, null, 0, info.Get<string>("quote") ?? ""));
+                result.Add(new ClipLink(id, name, null, 0, info.Get<string>("quote") ?? "", clipId));
             }
         }
         return result.OrderBy(clip => clip.Start ?? int.MaxValue).ThenBy(clip => clip.Id, StringComparer.Ordinal).ToArray();
@@ -105,4 +122,4 @@ public sealed class StoryboardDocument(BcrdtDocument document, ProjectSession? s
     }
 }
 
-public sealed record ClipLink(string Id, string Name, int? Start, int Length, string Quote);
+public sealed record ClipLink(string Id, string Name, int? Start, int Length, string Quote, Guid? TimelineClipId = null);

@@ -3,7 +3,7 @@ using Avalonia.Media.Imaging;
 
 namespace Animastory;
 
-public sealed record MediaInfo(MediaKind Kind, long DurationMs, bool HasAudio);
+public sealed record MediaInfo(MediaKind Kind, long DurationMs, bool HasAudio, bool IsStill = false);
 
 public sealed record MediaPreview(IReadOnlyList<Bitmap> Frames, float[] Peaks) : IDisposable
 {

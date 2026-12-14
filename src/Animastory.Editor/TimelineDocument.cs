@@ -6,7 +6,8 @@ namespace Animastory;
 public enum MediaKind { Video, Audio }
 
 public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, long DurationMs, bool HasAudio, string? Sha256 = null,
-    string? AuthorName = null, string? AuthorDevice = null);
+    string? AuthorName = null, string? AuthorDevice = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsStill = false);
 
 public sealed record TimelineTrack(Guid Id, MediaKind Kind, int Order);
 
@@ -163,6 +164,24 @@ public sealed class TimelineDocument
         return clip;
     }
 
+    internal TimelineClip? InsertCopy(TimelineClip source, Guid track, long start)
+    {
+        if (start < 0 || !tracks.Any(row => row.Id == track && row.Kind == source.Asset.Kind)) return null;
+        // Find the first interval that fits, without modifying existing clips.
+        foreach (var other in clips.Where(clip => TrackFor(clip) == track).OrderBy(clip => clip.StartMs))
+        {
+            if (other.EndMs <= start) continue;
+            if (source.LengthMs <= other.StartMs - start) break;
+            start = other.EndMs;
+        }
+        if (start > MaxTimeMs - source.LengthMs) return null;
+        var copy = source with { Id = Guid.NewGuid(), TrackId = track, StartMs = start };
+        if (!IsValid(copy) || !Accepts(copy)) return null;
+        clips.Add(copy);
+        index = null;
+        return copy;
+    }
+
     public bool Move(Guid id, long timeMs, Guid? track = null)
     {
         var index = clips.FindIndex(clip => clip.Id == id);
@@ -182,6 +201,17 @@ public sealed class TimelineDocument
         if (!IsValid(moved) || !Accepts(moved)) return false;
         foreach (var other in TrackRange(track, moved.StartMs, moved.EndMs))
             if (other.Id != id) return false;
+        return true;
+    }
+
+    public bool SetStillDuration(Guid id, long durationMs)
+    {
+        var index = clips.FindIndex(clip => clip.Id == id && clip.Asset.IsStill);
+        if (index < 0 || durationMs <= 0 || durationMs > MaxTimeMs) return false;
+        var changed = clips[index] with { LengthMs = durationMs };
+        if (!IsValid(changed) || Overlaps(changed)) return false;
+        clips[index] = changed;
+        this.index = null;
         return true;
     }
 
@@ -295,11 +325,12 @@ public sealed class TimelineDocument
     internal static bool IsValid(MediaAsset? asset) => asset is { DurationMs: > 0 and <= MaxTimeMs } &&
         !string.IsNullOrWhiteSpace(asset.Name) && !string.IsNullOrWhiteSpace(asset.FileName) &&
         asset.FileName is not ("." or "..") && asset.FileName.IndexOfAny(['/', '\\', ':', '\0']) < 0 &&
-        (asset.Sha256 is null || MediaTransfer.IsHash(asset.Sha256)) && Enum.IsDefined(asset.Kind);
+        (asset.Sha256 is null || MediaTransfer.IsHash(asset.Sha256)) && Enum.IsDefined(asset.Kind) &&
+        (!asset.IsStill || (asset.Kind == MediaKind.Video && !asset.HasAudio));
 
     internal static bool IsValid(TimelineClip clip) => IsValid(clip.Asset) && clip.Id != Guid.Empty && clip.LengthMs > 0 &&
         clip.StartMs >= 0 && clip.StartMs <= 1000 * MaxTimeMs - clip.LengthMs && clip.InMs >= 0 &&
-        clip.InMs <= clip.Asset.DurationMs - clip.LengthMs &&
+        (clip.Asset.IsStill ? clip.InMs <= MaxTimeMs - clip.LengthMs : clip.InMs <= clip.Asset.DurationMs - clip.LengthMs) &&
         (clip.Appearance is null || (clip.Asset.Kind == MediaKind.Video && clip.Visual.IsValid));
 
     private sealed record Snapshot(int Version, IReadOnlyList<TimelineClip> Clips, IReadOnlyList<TimelineTrack>? Tracks);
