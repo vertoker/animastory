@@ -19,6 +19,7 @@ internal sealed class AppSettings
     public int ScriptZoom { get; set; } = 100;
     public bool WordWrap { get; set; } = true;
     public bool FollowTimeline { get; set; } = true;
+    public bool ConfirmTrackRemoval { get; set; } = true;
     public bool SpeechCursor { get; set; } = true;
     public string DefaultScriptMode { get; set; } = "Live Preview";
     public string KeyboardLayout { get; set; } = KeyboardProfiles.Auto;
@@ -151,6 +152,7 @@ public sealed partial class EditorView
 
     private void ApplyScriptDefaults()
     {
+        timeline.ConfirmTrackRemoval = settings.ConfirmTrackRemoval;
         if (scriptZoom is not null) scriptZoom.Value = settings.ScriptZoom;
         script.WordWrap = settings.WordWrap;
         SetScriptMode(settings.DefaultScriptMode);
@@ -249,8 +251,16 @@ public sealed partial class EditorView
             timeline.AutoFollow = settings.FollowTimeline = follow.IsChecked == true;
             settings.Save();
         };
+        var confirm = new CheckBox { IsChecked = settings.ConfirmTrackRemoval };
+        Avalonia.Automation.AutomationProperties.SetName(confirm, L("Confirm track deletion"));
+        confirm.IsCheckedChanged += (_, _) =>
+        {
+            timeline.ConfirmTrackRemoval = settings.ConfirmTrackRemoval = confirm.IsChecked == true;
+            settings.Save();
+        };
         var interfacePage = Page(new StackPanel { Spacing = 8, Children = {
             Row("Language", language, "Choose the application language."),
+            Row("Confirm track deletion", confirm, "Ask before removing a track that contains clips."),
             Row("Follow the playhead", follow, "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds.")
         } });
 

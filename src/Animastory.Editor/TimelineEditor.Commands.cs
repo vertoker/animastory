@@ -2,7 +2,6 @@ namespace Animastory;
 
 internal sealed partial class TimelineEditor
 {
-    internal event Action<Guid>? ExplicitClipSelected;
     internal Func<AppCommand, string>? ShortcutLabel { get; set; }
     private TimelineClip? copiedClip;
     private WorkspaceTimeline? copiedFrom;
@@ -42,7 +41,8 @@ internal sealed partial class TimelineEditor
             Pause();
             await FlushAppearancesAsync();
             if (cancel.IsCancellationRequested || workspace != current) return;
-            var inserted = await current.EditAsync(next => next.InsertCopy(source, target, start), cancel,
+            var inserted = await current.EditAsync(next => duplicate ? next.InsertCopy(source, target, start)
+                : next.Overwrite(source with { Id = Guid.NewGuid(), StartMs = start, TrackId = target }), cancel,
                 duplicate ? "Duplicated clip" : "Pasted clip", source.Asset.Name);
             if (cancel.IsCancellationRequested || workspace != current) return;
             if (inserted is null) { SetMessage("Choose an open range on the same lane."); return; }

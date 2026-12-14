@@ -111,6 +111,8 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                 var tracks = shared.Crdt.GetMap("timeline-tracks-v1");
                 var removed = shared.Crdt.GetMap("timeline-removed-v1");
                 var assets = shared.Crdt.GetMap("media-v1");
+                foreach (var main in new[] { TimelineDocument.MainVideo, TimelineDocument.MainAudio })
+                    if (!legacy.Tracks.Any(t => t.Id == main.Id)) removed.Set("track:" + Key(main.Id), true);
                 foreach (var track in legacy.Tracks.Where(track => track.Disabled || TimelineDocument.IsAdditionalTrack(track)))
                     if (!tracks.ContainsKey(Key(track.Id))) tracks.Set(Key(track.Id), JsonSerializer.Serialize(track, TimelineDocument.Json));
                 foreach (var clip in imported)
@@ -139,6 +141,12 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
         var beforeTracks = next.Tracks.ToDictionary(track => track.Id);
         var result = action(next);
         var changed = false;
+        foreach (var id in beforeTracks.Keys.Except(next.Tracks.Select(t => t.Id)))
+        {
+            removed.Set("track:" + Key(id), true);
+            tracks.Delete(Key(id));
+            changed = true;
+        }
         foreach (var track in next.Tracks.Where(track => beforeTracks.GetValueOrDefault(track.Id) != track))
         {
             tracks.Set(Key(track.Id), JsonSerializer.Serialize(track, TimelineDocument.Json));
@@ -203,7 +211,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
                         ?? timeline.AddTrack(MediaKind.Audio);
                     return timeline.Insert(asset, lane.Id, time);
                 }
-                return start is long at && track is Guid id ? timeline.Insert(asset, id, at) : timeline.Append(asset, track);
+                return start is long at && track is Guid id ? timeline.Overwrite(asset, id, at) : timeline.Append(asset, track);
             },
                 cancellation, "Imported media", name);
             await shared.FlushAsync();
@@ -236,7 +244,7 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             }
             catch (JsonException) { }
         }
-        return TimelineDocument.Project(items, lanes);
+        return TimelineDocument.Project(items, lanes, id => removed.ContainsKey("track:" + Key(id)));
     }
 
     private async Task ProcessAsync()

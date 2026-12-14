@@ -3,6 +3,46 @@ namespace Animastory.Tests;
 public sealed class ProjectTimelineTests
 {
     [Fact]
+    public async Task RemovingMainAndAdditionalTracksPersistsAcrossExchangeAndReopen()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(root.FullName, "one");
+            var video = new MediaAsset("clip.mp4", "Video", MediaKind.Video, 4000, false);
+            await using (var first = await ProjectConnection.OpenLocalAsync("layers", path))
+            await using (var second = await ProjectConnection.OpenLocalAsync("layers", Path.Combine(root.FullName, "two")))
+            {
+                var one = first.Timeline!;
+                var other = await one.EditAsync(d =>
+                {
+                    d.Append(video);
+                    return d.AddTrack(MediaKind.Video);
+                });
+                Exchange(first, second);
+                await second.Timeline!.EditAsync(d => d.Append(video, other.Id));
+                Assert.True(await one.EditAsync(d => d.RemoveTrack(TimelineDocument.MainVideo.Id) && d.RemoveTrack(other.Id)));
+                Exchange(first, second);
+                foreach (var session in new[] { first, second })
+                {
+                    var state = session.Timeline!.Snapshot();
+                    Assert.Empty(state.Clips);
+                    Assert.Equal(MediaKind.Audio, Assert.Single(state.Tracks).Kind);
+                }
+                var file = Path.Combine(root.FullName, "snapshot.json");
+                one.Snapshot().Save(file);
+                Assert.Equal(MediaKind.Audio, Assert.Single(TimelineDocument.Load(file).Tracks).Kind);
+            }
+            await using var reopened = await ProjectConnection.OpenLocalAsync("layers", path);
+            Assert.Single(reopened.Timeline!.Snapshot().Tracks);
+            var replacement = await reopened.Timeline.EditAsync(d => d.Append(video));
+            Assert.NotEqual(TimelineDocument.MainVideo.Id, replacement.TrackId);
+            Assert.Equal(replacement, Assert.Single(reopened.Timeline.Snapshot().Clips));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task HiddenAndMutedTracksSurviveSnapshotsExchangeAndReopening()
     {
         var root = Directory.CreateTempSubdirectory();

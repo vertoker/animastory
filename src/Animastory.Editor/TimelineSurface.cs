@@ -38,6 +38,29 @@ internal sealed class TimelineSurface : Control
     private long dragStart;
     private TimelineTrack? dragTrack;
     private bool dragValid;
+    private bool? hoverLeft, trimLeft;
+    private TimelineClip? resized;
+    internal IReadOnlyList<TimelineClip> DropPreview { get; private set; } = [];
+    internal void ShowDrop(IReadOnlyList<TimelineClip> clips)
+    {
+        DropPreview = clips;
+        InvalidateVisual();
+    }
+
+    internal (TimelineTrack Track, long Start)? DropAt(Point p)
+    {
+        if (p.X < ViewStart || p.X >= ViewStart + ViewWidth || p.Y >= RulerTop + ViewHeight ||
+            TrackAt(p.Y) is not { } track || PixelsPerMs <= 0) return null;
+        var time = (long)Math.Round(p.X / PixelsPerMs);
+        var tolerance = Math.Min(500, (long)Math.Ceiling(5 / PixelsPerMs));
+        var snap = time;
+        foreach (var clip in Document.TrackRange(track.Id, Math.Max(0, time - tolerance - 1), time + tolerance + 1))
+        {
+            if (Math.Abs(clip.StartMs - time) <= tolerance) snap = clip.StartMs;
+            if (Math.Abs(clip.EndMs - time) <= tolerance) snap = clip.EndMs;
+        }
+        return (track, snap);
+    }
     public TimelineDocument Document { get; set; } = new();
     public IReadOnlyList<TimelineTrack> Rows { get; set; } = [];
     public IReadOnlyDictionary<string, MediaPreview> Previews { get; init; } = new Dictionary<string, MediaPreview>();
@@ -54,6 +77,7 @@ internal sealed class TimelineSurface : Control
     internal bool HasRulerGuide => hoveredTime is not null;
     public event Action<long, TimelineClip, TimelineTrack>? ClipContextRequested;
     public event Action<TimelineClip, Guid, long>? ClipMoveRequested;
+    public event Action<TimelineClip, bool, long>? ClipResizeRequested;
 
     public bool IsAssetVisible(string fileName)
     {
@@ -187,8 +211,22 @@ internal sealed class TimelineSurface : Control
             if (Rows[row].Disabled) context.DrawRectangle(DisabledShade, null, rect, 7, 7);
             if (clip.Id == Selection) context.DrawRectangle(null, Selected, rect.Deflate(1), 6, 6);
             else if (clip.Id == hoveredClip) context.DrawRectangle(null, Hovered, rect.Deflate(0.5), 6, 6);
+            if (clip.Id == hoveredClip && hoverLeft is bool handle && pressedPointer is null)
+                context.FillRectangle(EditorTheme.Accent, new Rect(handle ? rect.X : rect.Right - 4, rect.Y + 2, 4, rect.Height - 4), 2);
         }
 
+        foreach (var drop in DropPreview)
+        {
+            var row = -1;
+            for (var i = 0; i < Rows.Count; i++) if (Rows[i].Id == drop.TrackId) { row = i; break; }
+            if (row < 0 || drop.EndMs * PixelsPerMs < left || drop.StartMs * PixelsPerMs > right) continue;
+            var box = new Rect(drop.StartMs * PixelsPerMs, RulerHeight + row * TrackHeight + 3,
+                Math.Max(1, drop.LengthMs * PixelsPerMs), TrackHeight - 6);
+            context.DrawRectangle(EditorTheme.AccentSurface, Selected, box, 4, 4);
+            using var clipBox = context.PushClip(box);
+            context.DrawText(CreateText(drop.Asset.Name, Brushes.White), box.TopLeft + new Vector(5, 5));
+            context.DrawText(CreateText(FormatTime(drop.StartMs), EditorTheme.Text), box.TopLeft + new Vector(5, 23));
+        }
         if (draggedClip is { } dragging && dragTrack is { } target)
         {
             var row = -1;
@@ -197,13 +235,14 @@ internal sealed class TimelineSurface : Control
             if (row >= 0)
             {
                 var ghost = new Rect(dragStart * PixelsPerMs, RulerHeight + row * TrackHeight + 3,
-                    Math.Max(1, dragging.LengthMs * PixelsPerMs - 1), TrackHeight - 6);
+                    Math.Max(1, (resized ?? dragging).LengthMs * PixelsPerMs - 1), TrackHeight - 6);
                 context.DrawRectangle(dragValid ? EditorTheme.AccentSurface : EditorTheme.Danger,
                     dragValid ? Selected : InvalidDrop, ghost, 7, 7);
                 if (ghost.Width >= 65)
                 {
                     using var labelClip = context.PushClip(ghost.Deflate(4));
-                    context.DrawText(CreateText(FormatTime(dragStart), Brushes.White), new Point(ghost.X + 6, ghost.Y + 4));
+                    var value = trimLeft == false && resized is not null ? resized.EndMs : dragStart;
+                    context.DrawText(CreateText(FormatTime(value), Brushes.White), new Point(Math.Max(left, ghost.X) + 6, ghost.Y + 4));
                 }
             }
         }
@@ -254,6 +293,9 @@ internal sealed class TimelineSurface : Control
     private static FormattedText CreateText(string text, IBrush color) =>
         new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 11, color);
 
+    // Stored times have millisecond resolution. Round the boundary up to the first ms of the frame.
+    internal static long FrameStart(long ms, int step) => (Math.Max(0L, ms * 30 / 1000 + step) * 1000 + 29) / 30;
+
     public static string FormatTime(long ms, bool fractions = true)
     {
         var time = TimeSpan.FromMilliseconds(ms);
@@ -279,12 +321,14 @@ internal sealed class TimelineSurface : Control
         pressedPointer = e.Pointer;
         contextOpened = false;
         pressedClip = null;
+        trimLeft = null;
         if (e.Pointer.Type == PointerType.Mouse && TrackAt(pressed.Y) is { } track)
         {
             pressedClip = Document.At(track.Id, TimeAt(pressed.X));
             if (pressedClip is not null)
             {
                 dragAnchorMs = pressed.X / PixelsPerMs - pressedClip.StartMs;
+                trimLeft = Handle(pressedClip, pressed.X);
                 e.Pointer.Capture(this);
             }
         }
@@ -305,7 +349,7 @@ internal sealed class TimelineSurface : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         var position = e.GetPosition(this);
-        if (e.Pointer == pressedPointer && (Math.Abs(position.X - pressed.X) >= 10 || Math.Abs(position.Y - pressed.Y) >= 10))
+        if (e.Pointer == pressedPointer && (Math.Abs(position.X - pressed.X) >= (trimLeft is null ? 10 : 3) || Math.Abs(position.Y - pressed.Y) >= 10))
         {
             holdTimer?.Stop();
             if (pressedClip is not null) draggedClip ??= pressedClip;
@@ -328,8 +372,12 @@ internal sealed class TimelineSurface : Control
                 var track = dragTrack;
                 var start = dragStart;
                 var valid = dragValid;
+                var edge = trimLeft;
+                var change = resized;
                 CancelClipDrag(e.Pointer);
-                if (valid && track is not null && (track.Id != Document.TrackFor(clip) || start != clip.StartMs))
+                if (valid && edge is bool left && change is not null && change != clip)
+                    ClipResizeRequested?.Invoke(clip, left, left ? change.StartMs : change.EndMs);
+                else if (edge is null && valid && track is not null && (track.Id != Document.TrackFor(clip) || start != clip.StartMs))
                     ClipMoveRequested?.Invoke(clip, track.Id, start);
                 e.Handled = true;
                 return;
@@ -363,6 +411,8 @@ internal sealed class TimelineSurface : Control
         pressedPointer = null;
         pressedClip = null;
         draggedClip = null;
+        trimLeft = null;
+        resized = null;
         dragTrack = null;
         dragValid = false;
         holdTimer?.Stop();
@@ -378,6 +428,20 @@ internal sealed class TimelineSurface : Control
         var left = ViewStart;
         var right = left + (ViewWidth > 0 ? ViewWidth : Bounds.Width);
         var bottom = ViewHeight > 0 ? RulerTop + ViewHeight : Bounds.Height;
+        if (trimLeft is bool trimming)
+        {
+            dragTrack = Rows.FirstOrDefault(t => t.Id == Document.TrackFor(clip));
+            dragValid = dragTrack is not null && point.X >= left && point.X <= right && point.Y >= RulerTop && point.Y <= bottom &&
+                Document.FindClip(clip.Id) == clip;
+            if (dragValid)
+            {
+                var delta = (long)Math.Round((point.X - pressed.X) / PixelsPerMs);
+                resized = Document.ResizeEdge(clip, trimming, (trimming ? clip.StartMs : clip.EndMs) + delta);
+                dragStart = resized.StartMs;
+            }
+            InvalidateVisual();
+            return;
+        }
         dragTrack = point.X >= left && point.X < right && point.Y >= RulerTop + RulerHeight && point.Y < bottom
             ? TrackAt(point.Y) : null;
         var maxTime = 1000L * TimelineDocument.MaxTimeMs;
@@ -413,7 +477,7 @@ internal sealed class TimelineSurface : Control
                 if (candidate >= 0 && distance < best) { best = distance; snapped = candidate; }
             }
         }
-        dragValid = dragTrack is { } target && Document.CanMove(clip.Id, dragStart, target.Id);
+        dragValid = dragTrack is { } target && Document.CanPlace(clip.Id, dragStart, target.Id);
         InvalidateVisual();
     }
 
@@ -433,14 +497,27 @@ internal sealed class TimelineSurface : Control
         Scrubbed?.Invoke(scrubPosition, finished);
     }
 
+    private bool? Handle(TimelineClip clip, double x)
+    {
+        var width = PixelsPerMs * clip.LengthMs;
+        if (width < 10) return null;
+        var hit = Math.Min(7, width * .26);
+        if (x - clip.StartMs * PixelsPerMs <= hit) return true;
+        if (clip.EndMs * PixelsPerMs - x <= hit) return false;
+        return null;
+    }
+
     private void UpdateHover(Point point)
     {
         var inside = point.X >= 0 && point.X < Bounds.Width && point.Y >= 0 && point.Y < Bounds.Height;
         var time = TimeAt(point.X);
-        var clip = inside && TrackAt(point.Y) is { } track ? Document.At(track.Id, time)?.Id : null;
-        var cursor = clip.HasValue ? SelectCursor : null;
+        var target = inside && TrackAt(point.Y) is { } track ? Document.At(track.Id, time) : null;
+        var clip = target?.Id;
+        var handle = target is not null ? Handle(target, point.X) : null;
+        var cursor = (pressedPointer is null ? handle : trimLeft) is not null ? ScrubCursor : clip.HasValue ? SelectCursor : null;
         if (Cursor != cursor) Cursor = cursor;
-        if (clip == hoveredClip) return;
+        if (clip == hoveredClip && handle == hoverLeft) return;
+        hoverLeft = handle;
         hoveredClip = clip;
         InvalidateVisual();
     }

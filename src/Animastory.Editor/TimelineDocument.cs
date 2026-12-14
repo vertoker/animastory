@@ -119,7 +119,8 @@ public sealed class TimelineDocument
         return copy;
     }
 
-    internal static TimelineDocument Project(IEnumerable<TimelineClip> clips, IEnumerable<TimelineTrack>? tracks = null)
+    internal static TimelineDocument Project(IEnumerable<TimelineClip> clips, IEnumerable<TimelineTrack>? tracks = null,
+        Func<Guid, bool>? removed = null)
     {
         var result = new TimelineDocument();
         if (tracks is not null)
@@ -130,6 +131,7 @@ public sealed class TimelineDocument
                 else result.tracks.Add(track);
             }
         }
+        if (removed is not null) result.tracks.RemoveAll(t => removed(t.Id));
         var known = result.tracks.ToDictionary(track => track.Id);
         foreach (var lane in clips.GroupBy(result.TrackFor))
         {
@@ -158,7 +160,7 @@ public sealed class TimelineDocument
     public TimelineTrack AddTrack(MediaKind kind)
     {
         if (!Enum.IsDefined(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
-        var order = tracks.Where(track => track.Kind == kind).Max(track => track.Order);
+        var order = tracks.Where(track => track.Kind == kind).Select(track => track.Order).DefaultIfEmpty().Max();
         var added = new TimelineTrack(Guid.NewGuid(), kind, checked(order + 1));
         tracks.Add(added);
         return added;
@@ -166,7 +168,8 @@ public sealed class TimelineDocument
 
     public TimelineClip Append(MediaAsset asset, Guid? track = null)
     {
-        var id = track ?? DefaultTrack(asset.Kind).Id;
+        if (!IsValid(asset)) throw new InvalidDataException("Invalid media.");
+        var id = track ?? (tracks.FirstOrDefault(t => t.Kind == asset.Kind) ?? AddTrack(asset.Kind)).Id;
         var start = clips.Where(clip => TrackFor(clip) == id).Select(clip => clip.EndMs).DefaultIfEmpty().Max();
         return Insert(asset, id, start);
     }
@@ -179,6 +182,70 @@ public sealed class TimelineDocument
         clips.Add(clip);
         index = null;
         return clip;
+    }
+
+    public bool RemoveTrack(Guid id)
+    {
+        if (tracks.RemoveAll(t => t.Id == id) == 0) return false;
+        clips.RemoveAll(c => TrackFor(c) == id);
+        index = null;
+        return true;
+    }
+
+    // Overwrite a half-open interval. Only the new right-hand fragment needs a new identity.
+    internal TimelineClip Overwrite(MediaAsset asset, Guid track, long start) =>
+        Overwrite(new TimelineClip(Guid.NewGuid(), asset, start, 0, asset.DurationMs, track));
+
+    internal TimelineClip Overwrite(TimelineClip incoming)
+    {
+        if (!IsValid(incoming) || !Accepts(incoming) || incoming.EndMs > MaxTimeMs)
+            throw new InvalidDataException("Choose a compatible track and valid clip range.");
+        var lane = TrackFor(incoming);
+        var survivors = new List<TimelineClip>();
+        foreach (var old in TrackRange(lane, incoming.StartMs, incoming.EndMs))
+        {
+            if (old.Id == incoming.Id) continue;
+            var left = old.StartMs < incoming.StartMs;
+            if (left) survivors.Add(old with { LengthMs = incoming.StartMs - old.StartMs });
+            if (old.EndMs > incoming.EndMs)
+                survivors.Add(old with
+                {
+                    Id = left ? Guid.NewGuid() : old.Id, StartMs = incoming.EndMs,
+                    InMs = old.SourceTime(incoming.EndMs), LengthMs = old.EndMs - incoming.EndMs
+                });
+        }
+        clips.RemoveAll(c => c.Id == incoming.Id || TrackFor(c) == lane && c.StartMs < incoming.EndMs && incoming.StartMs < c.EndMs);
+        clips.AddRange(survivors);
+        clips.Add(incoming);
+        index = null;
+        return incoming;
+    }
+
+    internal TimelineClip ResizeEdge(TimelineClip clip, bool left, long time)
+    {
+        var lane = Index.ByTrack[TrackFor(clip)];
+        var at = UpperBound(lane, clip.StartMs) - 1;
+        if (left)
+        {
+            var min = Math.Max(at > 0 ? lane[at - 1].EndMs : 0, clip.Asset.IsStill ? 0 : clip.StartMs - clip.InMs);
+            var start = Math.Clamp(time, min, clip.EndMs - 1);
+            return clip with { StartMs = start, InMs = clip.Asset.IsStill ? 0 : clip.SourceTime(start), LengthMs = clip.EndMs - start };
+        }
+        var max = Math.Min(at + 1 < lane.Length ? lane[at + 1].StartMs : MaxTimeMs,
+            clip.Asset.IsStill ? MaxTimeMs : clip.StartMs + clip.Asset.DurationMs - clip.InMs);
+        var end = Math.Clamp(time, clip.StartMs + 1, max);
+        return clip with { LengthMs = end - clip.StartMs, InMs = clip.Asset.IsStill ? 0 : clip.InMs };
+    }
+
+    internal bool ApplyResize(TimelineClip original, bool left, long time)
+    {
+        var at = clips.IndexOf(original);
+        if (at < 0) return false;
+        var resized = ResizeEdge(original, left, time);
+        if (resized == original || !IsValid(resized)) return false;
+        clips[at] = resized;
+        index = null;
+        return true;
     }
 
     internal TimelineClip? InsertCopy(TimelineClip source, Guid track, long start)
@@ -209,6 +276,10 @@ public sealed class TimelineDocument
         this.index = null;
         return true;
     }
+
+    internal bool CanPlace(Guid id, long timeMs, Guid track) =>
+        FindClip(id) is { } original && timeMs >= 0 && timeMs <= MaxTimeMs - original.LengthMs &&
+        tracks.Exists(t => t.Id == track && t.Kind == original.Asset.Kind);
 
     internal bool CanMove(Guid id, long timeMs, Guid track)
     {
@@ -303,6 +374,8 @@ public sealed class TimelineDocument
                 snapshot.Tracks.Select(track => track.Id).Distinct().Count() != snapshot.Tracks.Count)
                 throw new InvalidDataException("The timeline contains an invalid track.");
             timeline.tracks.AddRange(snapshot.Tracks.OrderBy(track => track.Order).ThenBy(track => track.Id));
+            if (snapshot.RemovedMainTracks is { } deleted)
+                timeline.tracks.RemoveAll(t => t.Order == 0 && deleted.Contains(t.Id));
             if (snapshot.DisabledMainTracks is not null)
                 foreach (var id in snapshot.DisabledMainTracks)
                     if (id == MainAudio.Id || id == MainVideo.Id) timeline.SetDisabled(id, true);
@@ -329,8 +402,9 @@ public sealed class TimelineDocument
     }
 
     internal void Write(Stream stream) =>
-        JsonSerializer.Serialize(stream, new Snapshot(2, clips, tracks.Skip(2).ToArray(),
-            tracks.Take(2).Where(track => track.Disabled).Select(track => track.Id).ToArray()), Json);
+        JsonSerializer.Serialize(stream, new Snapshot(2, clips, tracks.Where(IsAdditionalTrack).ToArray(),
+            tracks.Where(track => track.Order == 0 && track.Disabled).Select(track => track.Id).ToArray(),
+            new[] { MainVideo.Id, MainAudio.Id }.Where(id => !tracks.Any(t => t.Id == id)).ToArray()), Json);
 
     private int InteriorClip(Guid id, long timeMs) => clips.FindIndex(clip =>
         clip.Id == id && timeMs > clip.StartMs && timeMs < clip.EndMs);
@@ -357,5 +431,5 @@ public sealed class TimelineDocument
         (clip.Appearance is null || (clip.Asset.Kind == MediaKind.Video && clip.Visual.IsValid));
 
     private sealed record Snapshot(int Version, IReadOnlyList<TimelineClip> Clips, IReadOnlyList<TimelineTrack>? Tracks,
-        IReadOnlyList<Guid>? DisabledMainTracks = null);
+        IReadOnlyList<Guid>? DisabledMainTracks = null, IReadOnlyList<Guid>? RemovedMainTracks = null);
 }

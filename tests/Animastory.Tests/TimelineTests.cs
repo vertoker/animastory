@@ -4,6 +4,59 @@ namespace Animastory.Tests;
 
 public sealed class TimelineTests
 {
+    [Theory]
+    [InlineData(0, "00:00.00")]
+    [InlineData(999, "00:00.29")]
+    [InlineData(60000, "01:00.00")]
+    [InlineData(3600067, "01:00:00.02")]
+    public void FramesAreZeroBased(int ms, string expected) => Assert.Equal(expected, TimelineSurface.FormatTime(ms));
+
+    [Fact]
+    public void OverwriteSplitsTrimmedSourceAndPreservesOtherTracksAndTransform()
+    {
+        var doc = new TimelineDocument();
+        var asset = new MediaAsset("source.mp4", "Film", MediaKind.Video, 10000, true);
+        var raw = doc.Append(asset);
+        var extra = doc.Append(asset, doc.AddTrack(MediaKind.Video).Id);
+        doc.TrimStart(raw.Id, 500);
+        doc.Move(raw.Id, 0);
+        doc.SetAppearance(raw.Id, new ClipAppearance(.7, .2, .3, .5));
+        var lane = raw.TrackId;
+        var insert = doc.Overwrite(asset with { DurationMs = 2000 }, lane, 3000);
+        var left = doc.At(lane, 2999)!;
+        var right = doc.At(lane, 5000)!;
+        Assert.Equal(raw.Id, left.Id);
+        Assert.Equal(3000, left.EndMs);
+        Assert.Equal(insert, doc.At(lane, 3000));
+        Assert.Equal(5500, right.InMs);
+        Assert.Equal(9500, right.EndMs);
+        Assert.Equal(left.Visual, right.Visual);
+        Assert.Equal(extra, doc.FindClip(extra.Id));
+        Assert.False(doc.ApplyResize(right, true, 0));
+        Assert.True(doc.ApplyResize(right, true, 6000));
+        Assert.Equal(6500, doc.FindClip(right.Id)!.InMs);
+        Assert.False(doc.ApplyResize(right, false, 8000));
+        var replacement = doc.Overwrite(asset, lane, 0);
+        Assert.Equal(replacement, doc.At(lane, 0));
+        Assert.Equal(2, doc.Clips.Count);
+    }
+
+    [Fact]
+    public void BothTrimEdgesRecoverOnlyExistingSourceAndStillsCanExtend()
+    {
+        var doc = new TimelineDocument();
+        var a = doc.Append(new MediaAsset("a.wav", "A", MediaKind.Audio, 2000, true));
+        doc.TrimEnd(a.Id, 1000);
+        doc.TrimStart(a.Id, 300);
+        var cut = doc.FindClip(a.Id)!;
+        Assert.True(doc.ApplyResize(cut, true, -500));
+        Assert.True(doc.ApplyResize(doc.FindClip(a.Id)!, false, 3000));
+        Assert.Equal(a, doc.FindClip(a.Id));
+        var poster = doc.Append(new MediaAsset("b.png", "B", MediaKind.Video, 2000, false, IsStill: true));
+        Assert.True(doc.ApplyResize(poster, false, 9000));
+        Assert.Equal(9000, doc.FindClip(poster.Id)!.EndMs);
+    }
+
     [Fact]
     public void CopiedClipPreservesTrimAndAppearanceAndFindsFirstAvailableGap()
     {

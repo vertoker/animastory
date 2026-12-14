@@ -42,7 +42,7 @@ internal static partial class Scenarios
             window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control | RawInputModifiers.Shift);
             Harness.Pump();
             Harness.Check(script.Text == "**" + replacement + "**", "Redo must restore formatting and replacement in order.");
-            foreach (var section in new[] { "Media", "Video", "Script" }) Click(window, VisibleButton(editor, section));
+            foreach (var section in new[] { "Media", "Export", "Script" }) Click(window, VisibleButton(editor, section));
             Click(window, script);
             window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
             Harness.Pump();

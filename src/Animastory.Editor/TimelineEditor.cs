@@ -40,7 +40,6 @@ internal sealed partial class TimelineEditor : IDisposable
     private readonly PathIcon playGlyph = EditorIcons.Create(EditorIcon.Play);
     private readonly Button add = EditorStrings.Button("Import");
     private readonly Button libraryImport = EditorStrings.Button("Import");
-    private readonly Button insertAsset = EditorStrings.Button("Add to timeline", primary: true);
     private readonly Button tracksMenu = EditorStrings.Button("+ Track");
     private readonly Button? selectedClipActions;
     private readonly TextBlock positionLabel = EditorTheme.Label("", 12);
@@ -87,6 +86,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private long? decodedScrubPosition;
     private double zoom = .080;
     internal bool AutoFollow { get; set; } = true;
+    internal bool ConfirmTrackRemoval { get; set; } = true;
     internal const int ManualScrollDelay = 3000;
     private long manualScrollUntil;
     private bool positioningView;
@@ -157,12 +157,24 @@ internal sealed partial class TimelineEditor : IDisposable
         surface.Picked += (time, clip, track) =>
         {
             Activated?.Invoke();
-            if (clip is not null) ExplicitClipSelected?.Invoke(clip.Id);
             if (track is not null) SelectTrack(track, clip?.Id == selected ? null : clip?.Id);
             Seek(time);
         };
         surface.Scrubbed += ScrubTo;
         surface.ClipMoveRequested += (clip, track, start) => _ = MoveDraggedClipAsync(clip, track, start);
+        surface.ClipResizeRequested += (clip, left, time) => _ = RunTimelineActionAsync(async () =>
+        {
+            if (workspace is not { } source) return;
+            Pause();
+            var cancel = workspaceLifetime.Token;
+            var changed = await source.EditAsync(next => next.ApplyResize(clip, left, time), cancel, "Adjusted clip edge", clip.Asset.Name);
+            cancel.ThrowIfCancellationRequested();
+            if (changed && source.Snapshot().FindClip(clip.Id) is { } updated)
+            {
+                ShowClip(updated);
+                if (!left) Seek(updated.EndMs - 1);
+            }
+        });
         scrubPreview.Tick += (_, _) => DecodeScrubPosition();
 
         viewport.Children.Add(picture);
@@ -392,6 +404,7 @@ internal sealed partial class TimelineEditor : IDisposable
 
     public void SetWorkspace(WorkspaceTimeline? next)
     {
+        CancelLibraryGesture();
         CancelLibraryMetadata();
         libraryMetadata.Clear();
         surface.CancelPendingDrag();
@@ -511,7 +524,7 @@ internal sealed partial class TimelineEditor : IDisposable
     {
         var source = workspace ?? throw new InvalidOperationException("Open a workspace first.");
         var cancellation = workspaceLifetime.Token;
-        var clip = await source.EditAsync(timeline => timeline.Insert(asset, track, start), cancellation, "Placed clip", asset.Name);
+        var clip = await source.EditAsync(timeline => timeline.Overwrite(asset, track, start), cancellation, "Placed clip", asset.Name);
         cancellation.ThrowIfCancellationRequested();
         ShowClip(clip);
         return clip;
@@ -536,7 +549,9 @@ internal sealed partial class TimelineEditor : IDisposable
             var moved = await source.EditAsync(next =>
             {
                 if (next.FindClip(original.Id) != original) return false;
-                return next.Move(original.Id, start, track);
+                if (!next.CanPlace(original.Id, start, track)) return false;
+                next.Overwrite(original with { TrackId = track, StartMs = start });
+                return true;
             }, cancellation, "Moved clip", original.Asset.Name);
             if (cancellation.IsCancellationRequested || workspace != source) return;
             if (!moved) { SetMessage("Choose a compatible track and an open time range."); return; }
@@ -1056,7 +1071,7 @@ internal sealed partial class TimelineEditor : IDisposable
                     PickFiles(importer, new Avalonia.Interactivity.RoutedEventArgs());
                 else return false;
                 break;
-            case AppCommand.InsertAsset when fromMedia && insertAsset.IsEnabled: ShowInsertMenu(); break;
+            case AppCommand.InsertAsset when fromMedia && libraryList.SelectedItem is not null: ShowInsertMenu(); break;
             case AppCommand.Play when play.IsEnabled: Activated?.Invoke(); TogglePlayback(); break;
             case AppCommand.PreviousClip when previous.IsEnabled: JumpToBoundary(false); break;
             case AppCommand.NextClip when next.IsEnabled: JumpToBoundary(true); break;
@@ -1076,8 +1091,8 @@ internal sealed partial class TimelineEditor : IDisposable
             case AppCommand.VideoTrack: _ = AddTrackFromUiAsync(MediaKind.Video); break;
             case AppCommand.AudioTrack: _ = AddTrackFromUiAsync(MediaKind.Audio); break;
             case AppCommand.DuplicateClip when selected is not null: _ = PasteClipAsync(true); break;
-            case AppCommand.StepLeft: Seek(Math.Max(0, position - 33)); break;
-            case AppCommand.StepRight: Seek(Math.Min(document.DurationMs, position + 33)); break;
+            case AppCommand.StepLeft: Seek(TimelineSurface.FrameStart(position, -1)); break;
+            case AppCommand.StepRight: Seek(Math.Min(document.DurationMs, TimelineSurface.FrameStart(position, 1))); break;
             case AppCommand.TrackUp: SelectAdjacentTrack(-1); break;
             case AppCommand.TrackDown: SelectAdjacentTrack(1); break;
             default: return false;
@@ -1161,6 +1176,14 @@ internal sealed partial class TimelineEditor : IDisposable
             .Concat(document.Tracks.Where(track => track.Kind == MediaKind.Audio)).ToArray();
         if (!surface.Rows.SequenceEqual(rows))
         {
+            foreach (var id in lanes.Keys.Where(id => !rows.Any(t => t.Id == id)).ToArray())
+            {
+                var lane = lanes[id];
+                if (lane.Transport.Surface is { } display) picture.Children.Remove(display);
+                if (lane.Still is { } still) { still.Source = null; picture.Children.Remove(still); }
+                lane.Transport.Dispose();
+                lanes.Remove(id);
+            }
             surface.Rows = rows;
             surface.Height = TimelineSurface.RulerHeight + rows.Length * TimelineSurface.TrackHeight;
             selectedTrack = rows.FirstOrDefault(track => track.Id == selectedTrack?.Id);
@@ -1223,6 +1246,7 @@ internal sealed partial class TimelineEditor : IDisposable
         ToolTip.SetTip(play, EditorStrings.Get(clock.IsRunning ? "Pause" : "Play"));
         RefreshHeadings();
         LocalizeLibrary();
+        UpdateExportTracks();
     }
 
     private void UpdateInspectorLabels(TimelineClip? clip)
@@ -1356,7 +1380,7 @@ internal sealed partial class TimelineEditor : IDisposable
                 : track.Disabled ? EditorIcon.Muted : EditorIcon.Narrate);
             button.Foreground = track.Disabled ? EditorTheme.DangerText : EditorTheme.Text;
             Avalonia.Automation.AutomationProperties.SetName(button, $"{EditorStrings.Get(action)} {name}");
-            button.Click += async (_, _) => await RunTimelineActionAsync(async () =>
+            async Task Toggle() => await RunTimelineActionAsync(async () =>
             {
                 if (workspace is not { } source) return;
                 var cancellation = workspaceLifetime.Token;
@@ -1366,14 +1390,54 @@ internal sealed partial class TimelineEditor : IDisposable
                 cancellation.ThrowIfCancellationRequested();
                 RefreshWorkspace(assetsChanged: false);
             });
+            button.Click += async (_, _) => await Toggle();
             Grid.SetColumn(button, 1);
-            headings.Children.Add(new Grid
+            var header = new Grid
             {
                 Height = TimelineSurface.TrackHeight, ColumnDefinitions = new ColumnDefinitions("*,Auto"),
                 Background = track == selectedTrack ? EditorTheme.Selection : Brushes.Transparent,
                 Children = { label, button }
-            });
+            };
+            var toggle = EditorStrings.Menu(action);
+            toggle.Click += async (_, _) => await Toggle();
+            var delete = EditorStrings.Menu("Delete track");
+            delete.Click += (_, _) => RequestTrackRemoval(header, track, name);
+            header.ContextMenu = new ContextMenu { ItemsSource = new object[] { toggle, new Separator(), delete } };
+            headings.Children.Add(header);
         }
+    }
+
+    private void RequestTrackRemoval(Control anchor, TimelineTrack track, string name)
+    {
+        if (workspace is not { } source) return;
+        var cancel = workspaceLifetime.Token;
+        var count = document.Clips.Count(c => document.TrackFor(c) == track.Id);
+        Task Remove() => RunTimelineActionAsync(async () =>
+        {
+            cancel.ThrowIfCancellationRequested();
+            await source.EditAsync(next =>
+            {
+                if (ConfirmTrackRemoval && next.Clips.Count(c => next.TrackFor(c) == track.Id) != count)
+                    throw new InvalidOperationException(EditorStrings.Get("Track changed. Try again."));
+                return next.RemoveTrack(track.Id);
+            }, cancel, "Deleted track", name);
+            cancel.ThrowIfCancellationRequested();
+            RefreshWorkspace(assetsChanged: false);
+        });
+        if (count == 0 || !ConfirmTrackRemoval) { _ = Remove(); return; }
+        var dismiss = EditorStrings.Button("Cancel");
+        var delete = EditorStrings.Button("Delete track");
+        delete.Foreground = EditorTheme.DangerText;
+        var question = EditorTheme.Title(EditorStrings.Format("Delete {0} and all its clips ({1})?", name, count));
+        question.TextWrapping = TextWrapping.Wrap;
+        var prompt = new Flyout { Content = new StackPanel { MaxWidth = 290, Spacing = 12, Children =
+        {
+            question, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { dismiss, delete } }
+        } } };
+        dismiss.Click += (_, _) => prompt.Hide();
+        delete.Click += async (_, _) => { prompt.Hide(); await Remove(); };
+        FlyoutBase.SetAttachedFlyout(anchor, prompt);
+        Dispatcher.UIThread.Post(() => { if (!cancel.IsCancellationRequested && TopLevel.GetTopLevel(anchor) is not null) prompt.ShowAt(anchor); });
     }
 
     private static void Place(Grid grid, Control content, int column)

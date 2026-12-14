@@ -60,9 +60,11 @@ internal static partial class Scenarios
             var moved = workspace.Snapshot().FindClip(clip.Id)!;
             Harness.Check(moved.StartMs == 2500 && moved.InMs == clip.InMs && moved.LengthMs == clip.LengthMs, "Drag must preserve its pointer anchor and source range.");
 
-            Begin(At(top.Id, 3000)); Move(At(sourceTrack, 5500)); End(At(sourceTrack, 5500));
+            Begin(At(top.Id, 3000)); Move(At(sourceTrack, 5500));
             Harness.Check(workspace.Snapshot().FindClip(clip.Id) == moved && workspace.Snapshot().FindClip(blocker.Id) == blocker,
-                "Overlapping drop must preserve both clips.");
+                "Overlapping preview must preserve both clips.");
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            End(At(sourceTrack, 5500));
             var audioTrack = workspace.Snapshot().Tracks.Single(track => track.Kind == MediaKind.Audio);
             Begin(At(top.Id, 3000)); Move(At(audioTrack.Id, 3000)); End(At(audioTrack.Id, 3000));
             Harness.Check(workspace.Snapshot().FindClip(clip.Id) == moved && workspace.Snapshot().FindClip(blocker.Id) == blocker,

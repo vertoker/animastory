@@ -38,16 +38,18 @@ internal static partial class Scenarios
             var at = cursor.Position;
             Harness.Check(surface.Selection == setup.Result.Id && at > 0, "A body click selects and seeks.");
             window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
-            Harness.Check(cursor.Position == at + 33, "Right steps forward.");
+            Harness.Check(cursor.Position * 30 / 1000 == at * 30 / 1000 + 1, "Right must advance one displayed frame.");
             window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
-            Harness.Check(cursor.Position == at, "Left steps back.");
+            Harness.Check(cursor.Position * 30 / 1000 == at * 30 / 1000, "Left must return to the same displayed frame.");
             window.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, null);
             Harness.Check(surface.Selection == setup.Result.Audio, "Down selects the clip under the playhead.");
             window.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
             Harness.Check(surface.Selection == setup.Result.Id, "Up reselects the video.");
             window.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.Control);
+            var jump = editor.RunAutomationAsync(new EditorCommand("seek", Project: id, TimeMs: 196000), CancellationToken.None);
+            Harness.Wait(jump);
             window.KeyPressQwerty(PhysicalKey.V, RawInputModifiers.Control);
-            WaitUntil(() => cursor.Position == 196000);
+            WaitUntil(() => cursor.Position == 196000 && surface.Document.DurationMs == 208200);
             Harness.RunFor(120);
             var start = cursor.Position * surface.PixelsPerMs - scroll.Offset.X;
             Harness.Check(start >= 0 && start + 12200 * surface.PixelsPerMs <= scroll.Viewport.Width + 1,
@@ -110,6 +112,7 @@ internal static partial class Scenarios
             Harness.Check(duplicate.StartMs * surface.PixelsPerMs >= scroll.Offset.X &&
                 duplicate.StartMs * surface.PixelsPerMs <= scroll.Offset.X + scroll.Viewport.Width * .3,
                 "The start of the duplicate must leave room to see and edit the inserted content.");
+            editor.Seek(240000);
             Harness.Check(editor.PasteSelectedClip(), "Clipboard must survive duplication.");
             WaitUntil(() => workspace.Snapshot().Clips.Count == 3 && editor.Position == 240000 && scroll.Offset.X > 15000);
             Harness.RunFor(120);
@@ -162,8 +165,11 @@ internal static partial class Scenarios
             Harness.Check(editor.PasteSelectedClip(), "Copied clip must paste on its selected track.");
             WaitUntil(() => workspace.Snapshot().Clips.Count == 3);
             var pasted = workspace.Snapshot().Clips.Single(clip => clip.Id != setup.Result && clip.Id != duplicate.Id);
-            Harness.Check(pasted.StartMs == 7000 && pasted.InMs == 1000 && pasted.Visual.Opacity == .5,
-                "Paste must find a non-overlapping interval and preserve the copied clip.");
+            Harness.Check(pasted.StartMs == 2000 && pasted.InMs == 1000 && pasted.Visual.Opacity == .5,
+                "Paste must overwrite at the playhead and preserve the copied range and appearance.");
+            Harness.Check(workspace.Snapshot().FindClip(setup.Result)?.EndMs == 2000 &&
+                workspace.Snapshot().FindClip(duplicate.Id)?.StartMs == 5000 && workspace.Snapshot().FindClip(duplicate.Id)?.InMs == 2000,
+                "Paste must leave the adjacent original source ranges intact.");
         }
         finally { editor.Dispose(); window.Close(); }
     }
