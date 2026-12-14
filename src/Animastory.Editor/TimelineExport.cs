@@ -22,11 +22,10 @@ internal static class TimelineExport
         if (trackId is Guid id && !document.Tracks.Any(t => t.Id == id)) throw new ArgumentException("Unknown track.", nameof(trackId));
         cancellation.ThrowIfCancellationRequested();
         var target = Path.GetFullPath(destination);
-        var paths = document.Clips.Select(c => c.Asset).Distinct().ToDictionary(a => a, a => Path.GetFullPath(resolve(a)));
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (paths.Values.Any(p => string.Equals(p, target, comparison))) throw new IOException("The destination is a source media file.");
+        if (File.Exists(target) || Directory.Exists(target)) throw new IOException("The destination already exists. Choose a new name.");
         var tracks = document.Tracks.Where(t => !t.Disabled && (trackId is null || t.Id == trackId)).ToArray();
         var selected = document.Clips.Where(c => tracks.Any(t => t.Id == document.TrackFor(c))).ToArray();
+        var paths = selected.Select(c => c.Asset).Distinct().ToDictionary(a => a, a => Path.GetFullPath(resolve(a)));
         foreach (var clip in selected)
             if (!File.Exists(paths[clip.Asset])) throw new FileNotFoundException("Media file is missing.", paths[clip.Asset]);
         if (document.DurationMs <= 0) throw new InvalidOperationException("The timeline is empty.");
@@ -41,7 +40,7 @@ internal static class TimelineExport
             else
                 await RenderAsync(document.DurationMs, tracks, selected, paths, temporary, kind, progress, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            File.Move(temporary, target, overwrite: true);
+            File.Move(temporary, target, overwrite: false);
             progress?.Report(1);
         }
         finally { File.Delete(temporary); }
@@ -61,7 +60,7 @@ internal static class TimelineExport
         foreach (var clip in inputs)
         {
             if (clip.Asset.IsStill) Add("-loop", "1", "-framerate", "30");
-            Add("-i", paths[clip.Asset]);
+            Add("-threads", "1", "-i", paths[clip.Asset]);
         }
         var filters = new List<string>();
         if (video)
@@ -140,5 +139,6 @@ internal static class TimelineExport
         await xml.SaveAsync(stream, SaveOptions.None, cancellation);
     }
 }
+
 
 

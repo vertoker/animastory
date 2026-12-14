@@ -77,17 +77,95 @@ public sealed class TimelineExportTests
         finally { Directory.Delete(dir, true); }
     }
 
+    private sealed class InlineProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
+    }
+
+    [Fact]
+    public async Task TrimOffsetsAndUnselectedMediaAreHonored()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "animastory-trim-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var video = Path.Combine(dir, "changes.mp4");
+            var audio = Path.Combine(dir, "changes.wav");
+            await Run("-f", "lavfi", "-i", "color=red:s=320x240:r=30:d=1", "-f", "lavfi", "-i", "color=blue:s=320x240:r=30:d=1", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", video);
+            await Run("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[a]", "-map", "[a]", audio);
+            var doc = new TimelineDocument();
+            var v = new MediaAsset("changes.mp4", "changes", MediaKind.Video, 2000, false);
+            var a = new MediaAsset("changes.wav", "changes", MediaKind.Audio, 2000, true);
+            var vc = doc.Append(v); doc.TrimStart(vc.Id, 1000); doc.Move(vc.Id, 0);
+            var ac = doc.Append(a); doc.TrimStart(ac.Id, 1000); doc.Move(ac.Id, 0);
+            var offlineTrack = doc.AddTrack(MediaKind.Video);
+            var offline = new MediaAsset("offline.mp4", "offline", MediaKind.Video, 1000, false);
+            doc.Insert(offline, offlineTrack.Id, 0);
+            string Resolve(MediaAsset asset) => asset == offline ? throw new IOException("Offline asset must not be resolved") : Path.Combine(dir, asset.FileName);
+            doc.SetDisabled(offlineTrack.Id, true);
+            var target = Path.Combine(dir, "trim.mp4");
+            await TimelineExport.WriteAsync(doc, Resolve, target, ExportKind.Movie, null, null, default);
+            var frame = await Run("-ss", "0.2", "-i", target, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1");
+            var pixel = (360 * 1280 + 640) * 3;
+            Assert.True(frame[pixel + 2] > 150 && frame[pixel] < 15);
+            var samples = await Run("-ss", "0.2", "-i", target, "-t", "0.1", "-f", "s16le", "pipe:1");
+            Assert.Contains(samples, b => b != 0);
+            doc.SetDisabled(offlineTrack.Id, false);
+            var solo = Path.Combine(dir, "solo.wav");
+            await TimelineExport.WriteAsync(doc, Resolve, solo, ExportKind.Audio, TimelineDocument.MainAudio.Id, null, default);
+            Assert.True(File.Exists(solo));
+            var original = await File.ReadAllBytesAsync(video);
+            await Assert.ThrowsAsync<IOException>(() => TimelineExport.WriteAsync(doc, Resolve, video, ExportKind.SilentVideo, TimelineDocument.MainVideo.Id, null, default));
+            Assert.Equal(original, await File.ReadAllBytesAsync(video));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public async Task RunningRenderCanBeCancelledAndCannotReplaceRacingDestination()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "animastory-cancel-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var image = Path.Combine(dir, "still.png");
+            await Run("-f", "lavfi", "-i", "color=red:s=320x240", "-frames:v", "1", "-threads", "1", image);
+            var doc = new TimelineDocument();
+            doc.Append(new MediaAsset("still.png", "still", MediaKind.Video, 120000, false, IsStill: true));
+            string Resolve(MediaAsset asset) => Path.Combine(dir, asset.FileName);
+            var target = Path.Combine(dir, "cancel.mp4");
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var observed = false;
+            var progress = new InlineProgress(value => { if (value > 0) { observed = true; cancel.Cancel(); } });
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => TimelineExport.WriteAsync(doc, Resolve, target, ExportKind.SilentVideo, null, progress, cancel.Token));
+            Assert.True(observed, "FFmpeg did not report progress before cancellation.");
+            Assert.False(File.Exists(target));
+            Assert.Empty(Directory.GetFiles(dir, ".animastory-export-*"));
+            var race = Path.Combine(dir, "race.mp4");
+            var madeRace = false;
+            var raceProgress = new InlineProgress(value => { if (value > 0 && !madeRace) { File.WriteAllText(race, "untouched"); madeRace = true; } });
+            // A short render is sufficient to let the callback create the competing destination.
+            doc.SetStillDuration(doc.Clips[0].Id, 2000);
+            await Assert.ThrowsAsync<IOException>(() => TimelineExport.WriteAsync(doc, Resolve, race, ExportKind.SilentVideo, null, raceProgress, default));
+            Assert.True(madeRace);
+            Assert.Equal("untouched", await File.ReadAllTextAsync(race));
+            Assert.Empty(Directory.GetFiles(dir, ".animastory-export-*"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
     [Fact]
     public async Task ExportLocalLessonWhenRequested()
     {
         if (Environment.GetEnvironmentVariable("ANIMASTORY_TEST_LESSON") != "1") return;
         var editing = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Animastory", "workspaces", "math-quadratics", "editing");
-        var target = @"D:\Projects\video\math-lesson\Animastory-export.mp4";
+        var target = Environment.GetEnvironmentVariable("ANIMASTORY_TEST_LESSON_OUTPUT") ?? @"D:\Projects\video\math-lesson\Animastory-export.mp4";
         Assert.False(File.Exists(target), "Lesson export already exists.");
         var doc = TimelineDocument.Load(Path.Combine(editing, "timeline.json"));
         await TimelineExport.WriteAsync(doc, a => Path.Combine(editing, "media", a.Sha256 ?? a.FileName), target, ExportKind.Movie, null, null, default);
         Assert.True(new FileInfo(target).Length > 0);
     }
 }
+
+
 
 
