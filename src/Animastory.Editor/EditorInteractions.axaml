@@ -63,6 +63,20 @@
   </Style>
   <Style Selector="Button#PART_MinimizeButton">
     <Setter Property="ToolTip.Tip" Value="{DynamicResource EditorCaptionMinimize}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="MinimizeSurface" Background="Transparent">
+          <Border Width="10" Height="1" VerticalAlignment="Center" HorizontalAlignment="Center"
+                  Background="{DynamicResource EditorText}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button#PART_MinimizeButton:pointerover /template/ Border#MinimizeSurface">
+    <Setter Property="Background" Value="{DynamicResource EditorSelection}" />
+  </Style>
+  <Style Selector="Button#PART_MinimizeButton:pressed /template/ Border#MinimizeSurface">
+    <Setter Property="Background" Value="{DynamicResource EditorHover}" />
   </Style>
   <Style Selector="Button#PART_MaximizeButton">
     <Setter Property="ToolTip.Tip" Value="{DynamicResource EditorCaptionMaximize}" />

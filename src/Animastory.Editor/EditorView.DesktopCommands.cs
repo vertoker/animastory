@@ -5,6 +5,7 @@ namespace Animastory;
 public sealed partial class EditorView
 {
     public bool DesktopHasProject => HasOpenProject;
+    public Avalonia.Controls.Button DesktopSettingsButton => toolbar.Settings;
     public bool DesktopCanOpenProject => !IsOpeningProject;
     public bool DesktopCanEditScript => HasOpenProject && workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && section == WorkspaceSection.Script && !script.IsReadOnly;
     private void RestoreWorkspaceFocus()

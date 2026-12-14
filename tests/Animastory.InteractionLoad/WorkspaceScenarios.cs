@@ -20,7 +20,14 @@ internal static partial class Scenarios
         SeedWorkspace(first, "First Ω", 7000);
         SeedWorkspace(second, "Second 世界", 9000);
         var editor = new EditorView(new FakeBackend());
-        var window = Harness.Show(editor, 1280, 800);
+        var host = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        var settings = editor.DesktopSettingsButton;
+        settings.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        settings.MinHeight = 37;
+        host.Children.Add(settings);
+        Grid.SetRow(editor, 1);
+        host.Children.Add(editor);
+        var window = Harness.Show(host, 1280, 800);
         try
         {
             Harness.Wait(editor.OpenFromProjectsAsync(first));
@@ -55,7 +62,7 @@ internal static partial class Scenarios
                 Click(window, script);
                 window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.Control);
                 Harness.Check(script.SelectedText == "First Ω", "Script selection must be present before opening overlays.");
-                Click(window, VisibleButton(editor, "Settings"));
+                Click(window, settings);
                 if (size.Width == 810)
                 {
                     SaveWorkspaceFrame(window, "settings-810x535");

@@ -5,7 +5,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 
@@ -104,8 +103,12 @@ internal static class DesktopFrame
         WindowDecorationProperties.SetElementRole(menu, WindowDecorationsElementRole.User);
         var drag = new Border { Background = Brushes.Transparent };
         WindowDecorationProperties.SetElementRole(drag, WindowDecorationsElementRole.TitleBar);
-        using var iconStream = AssetLoader.Open(new Uri("avares://Animastory/Assets/Animastory.png"));
-        var icon = new Image { Source = new Bitmap(iconStream), Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0) };
+        var settings = editor.DesktopSettingsButton;
+        settings.MinHeight = 0;
+        settings.Height = 33;
+        settings.MinWidth = 42;
+        settings.VerticalAlignment = VerticalAlignment.Center;
+        WindowDecorationProperties.SetElementRole(settings, WindowDecorationsElementRole.User);
         var product = EditorTheme.Title(EditorApp.ProductName, 12);
         var dirty = EditorTheme.Title("*", 14);
         dirty.Foreground = Brush.Parse("#E3BC77");
@@ -116,14 +119,16 @@ internal static class DesktopFrame
             ToolTip.SetTip(dirty, editor.DirtyStatusText);
         };
         var brand = new StackPanel { Margin = new Thickness(12, 0, 7, 0), Spacing = 3,
-            Orientation = Orientation.Horizontal, Children = { icon, product, dirty } };
+            Orientation = Orientation.Horizontal, Children = { product, dirty } };
         var header = new Grid { Height = 37, Background = EditorTheme.Canvas,
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,186") };
-        Grid.SetColumnSpan(drag, 4);
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,186") };
+        Grid.SetColumnSpan(drag, 5);
         header.Children.Add(drag);
         header.Children.Add(brand);
         Grid.SetColumn(menu, 1);
         header.Children.Add(menu);
+        Grid.SetColumn(settings, 3);
+        header.Children.Add(settings);
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Background = EditorTheme.Canvas };
         Grid.SetRow(editor, 1);
         root.Children.Add(header);

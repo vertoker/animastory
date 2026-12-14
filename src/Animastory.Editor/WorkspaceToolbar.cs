@@ -49,17 +49,18 @@ internal sealed class WorkspaceToolbar : Border
         Account = DockButton("Account", avatar);
         Inspector = DockButton("Inspector", EditorIcons.Create(EditorIcon.Inspector), !compact);
         Projects = DockButton("Projects", EditorIcons.Create(EditorIcon.Projects), !compact);
-        Settings = DockButton("Settings", EditorIcons.Create(EditorIcon.Settings), !compact);
+        Settings = DockButton("Settings", EditorIcons.Create(EditorIcon.Settings));
         var right = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right, Children = { Inspector, session, Projects, Settings }
+            HorizontalAlignment = HorizontalAlignment.Right, Children = { Inspector, session, Projects }
         };
         var bar = new Grid { ColumnSpacing = compact ? 3 : 12, ColumnDefinitions = new ColumnDefinitions(compact ? "Auto,*,Auto" : "*,Auto,*"),
             Margin = compact ? new Thickness(5, 5) : new Thickness(12, 6) };
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Account } };
         if (compact)
         {
+            right.Children.Add(Settings);
             var more = DockButton("More workspace actions", EditorIcons.Create(EditorIcon.More));
             more.IsVisible = false;
             more.Flyout = new MenuFlyout { ItemsSource = new[] { MenuAction("Projects", Projects), MenuAction("Settings", Settings) } };
