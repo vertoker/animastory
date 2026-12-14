@@ -152,6 +152,24 @@ internal static partial class Scenarios
             transport.Seek(400);
             Harness.RunFor(1500);
             CheckTarget(400, "Return to first file");
+            var cuts = (IVideoCutTransport)transport;
+            cuts.PrepareCut(otherFile, 0);
+            Harness.RunFor(850);
+            cuts.OpenCut(otherFile, 0, 0, true);
+            var cut = ReadSurface(surface);
+            Harness.Check(cut[center + 2] > 170 && cut[center] < 60,
+                "The first frame of the incoming clip should be present before VLC starts.");
+            var atCut = frames;
+            Until(() => frames > atCut + 2, 4000);
+            cuts.OpenCut(file, 0, 0, true);
+            Harness.Check(ReadSurface(surface)[center + 2] > 170,
+                "An unprepared cut must hold the outgoing frame until a new one arrives.");
+            var afterCut = frames;
+            Until(() => frames > afterCut + 2, 4000);
+            Harness.Check(Difference(ReadSurface(surface), other) > 15, "A cut must release the held picture.");
+            transport.Clear();
+            transport.Open(file, 400, false);
+            Harness.RunFor(900);
             foreach (var target in new[] { 400L, 1400L, 2400L, 2923L, 1400L, 400L })
             {
                 for (var n = 0; n < 24; n++) transport.Seek((n * 1801L + target * 3) % 2900);

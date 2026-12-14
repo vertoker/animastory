@@ -114,7 +114,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         }
     }
 
-    private sealed class Transport : IMediaTransport, IPlaybackProbe
+    private sealed class Transport : IMediaTransport, IPlaybackProbe, IVideoCutTransport
     {
         private readonly VlcMediaBackend owner;
         private VlcVideoSurface.FrameScope? frameScope;
@@ -133,6 +133,61 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         private CancellationTokenSource? stillCancellation;
         private long generation;
         private bool exactMode;
+        private (string Path, long InMs)? cut;
+        private Bitmap? cutFrame;
+        private CancellationTokenSource? cutRequest;
+
+        private void CancelCut()
+        {
+            cutRequest?.Cancel();
+            cutRequest = null;
+            cutFrame?.Dispose();
+            cutFrame = null;
+            cut = null;
+        }
+
+        public void PrepareCut(string path, long inMs)
+        {
+            if (view is null || !owner.SupportsExactStill || cut == (path, inMs)) return;
+            CancelCut();
+            cut = (path, inMs);
+            cutRequest = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            _ = ReadCutAsync(path, inMs, cutRequest);
+        }
+
+        private async Task ReadCutAsync(string path, long inMs, CancellationTokenSource request)
+        {
+            using (request)
+            {
+                Bitmap? frame = null;
+                try
+                {
+                    frame = await Task.Run(async () =>
+                    {
+                        await owner.stillWorker.WaitAsync(request.Token).ConfigureAwait(false);
+                        try { return await owner.ExtractStillAsync(path, inMs, request.Token).ConfigureAwait(false); }
+                        finally { owner.stillWorker.Release(); }
+                    });
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    // Keep the outgoing picture if an early decode is unavailable.
+                }
+                if (cutRequest == request && !request.IsCancellationRequested) cutFrame = frame;
+                else frame?.Dispose();
+                if (cutRequest == request) cutRequest = null;
+            }
+        }
+
+        public void OpenCut(string path, long inMs, long positionMs, bool playing)
+        {
+            if (cut == (path, inMs) && cutFrame is not null && positionMs - inMs is >= 0 and < 120)
+            {
+                view!.SetStill(cutFrame);
+                cutFrame = null;
+            }
+            Open(path, positionMs, playing, preserveFrame: true);
+        }
 
         public Transport(VlcMediaBackend owner, bool video, int maxDimension)
         {
@@ -211,7 +266,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         public void Retry(long requestedGeneration)
         {
             if (generation == requestedGeneration && sourcePath is { } path && player is null)
-                Open(path, position, wantsPlayback, preserveFrame: !wantsPlayback && view is not null);
+                Open(path, position, wantsPlayback, preserveFrame: view is not null);
         }
 
         public void Seek(long positionMs)
@@ -373,6 +428,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         private void Clear(bool preserveFrame)
         {
+            CancelCut();
             CancelExactStill(clearFrame: !preserveFrame);
             pausedSeekTimer.Stop();
             pausedSeekFinalTimer.Stop();

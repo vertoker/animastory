@@ -23,6 +23,13 @@ public interface IMediaBackend
     Task<MediaPreview> AnalyzeAsync(string path, MediaAsset asset, CancellationToken cancellation);
 }
 
+// Optional handoff between adjacent sources. A genuine gap still calls Clear.
+internal interface IVideoCutTransport
+{
+    void PrepareCut(string path, long inMs);
+    void OpenCut(string path, long inMs, long positionMs, bool playing);
+}
+
 public interface IMediaTransport : IDisposable
 {
     Control? Surface { get; }

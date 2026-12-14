@@ -800,6 +800,15 @@ internal sealed partial class TimelineEditor : IDisposable
                 lanes.Add(track.Id, lane = CreateLane(video: composited));
             }
             UpdateTransport(lane, clip, time, seek);
+            if (composited && clock.IsRunning && clip is not null && clip.EndMs - time <= 800 &&
+                lane.Transport is IVideoCutTransport cut && lane.PreparedAfter != clip.Id)
+            {
+                lane.PreparedAfter = clip.Id;
+                var next = document.At(track.Id, clip.EndMs);
+                if (next is { Asset.IsStill: false } && next.Asset != clip.Asset &&
+                    workspace is { } source && source.HasAsset(next.Asset))
+                    cut.PrepareCut(source.AssetPath(next.Asset), next.InMs);
+            }
             if (composited && LayerDisplay(lane) is { } display)
             {
                 display.ZIndex = index + 1;
@@ -960,6 +969,7 @@ internal sealed partial class TimelineEditor : IDisposable
         var sameAvailableSource = current is not null && next is not null && current.Asset == next.Asset &&
             lane.Unavailable is null && workspace?.HasAsset(next.Asset) == true;
         lane.Clip = next;
+        lane.PreparedAfter = null;
         if (sameAvailableSource)
         {
             if (!contiguous && !next!.Asset.IsStill) lane.Transport.Seek(next.SourceTime(time));
@@ -970,6 +980,9 @@ internal sealed partial class TimelineEditor : IDisposable
         if (next is not null && lane.Unavailable is null && workspace is { } source)
         {
             if (next.Asset.IsStill) lane.Transport.Clear();
+            else if (lane.Video && current is not null && lane.Transport is IVideoCutTransport cut &&
+                (current.EndMs == next.StartMs || current.StartMs == next.EndMs))
+                cut.OpenCut(source.AssetPath(next.Asset), next.InMs, next.SourceTime(time), clock.IsRunning);
             else lane.Transport.Open(source.AssetPath(next.Asset), next.SourceTime(time), clock.IsRunning);
             profile?.Transition(!next.Asset.IsStill, started);
         }
@@ -1308,5 +1321,6 @@ internal sealed partial class TimelineEditor : IDisposable
         public Image? Still;
         public TimelineClip? Clip;
         public Guid? Unavailable;
+        public Guid? PreparedAfter;
     }
 }
