@@ -25,6 +25,7 @@ public sealed partial class EditorView
     private Button? scriptModeButton;
     private string? scriptSourceBaseline;
     private bool scriptDraftActive;
+    private bool scriptDraftPersistenceFailed;
 
     private Control BuildScriptPanel()
     {
@@ -192,20 +193,31 @@ public sealed partial class EditorView
 
     private void SaveScriptDraft(string value)
     {
+        var firstSave = !scriptDraftActive;
+        scriptDraftActive = true;
+        RefreshActions();
         try
         {
-            if (!scriptDraftActive && ScriptDraftBasePath is { } baseline && scriptSourceBaseline is { } snapshot)
+            if (firstSave)
+            {
+                if (ScriptDraftBasePath is not { } baseline || scriptSourceBaseline is not { } snapshot)
+                    throw new IOException("Script draft baseline is unavailable.");
                 File.WriteAllText(baseline, snapshot);
-            scriptDraftActive = true;
-            if (ScriptDraftPath is { } path) File.WriteAllText(path, value);
+            }
+            if (ScriptDraftPath is not { } path) throw new IOException("Script draft path is unavailable.");
+            File.WriteAllText(path, value);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        { NotifyAction(EditorStrings.Get("Could not save script source draft"), error: true); }
+        {
+            scriptDraftPersistenceFailed = true;
+            NotifyAction(EditorStrings.Get("Could not save script source draft"), error: true);
+        }
     }
 
     private void DeleteScriptDraft()
     {
         scriptDraftActive = false;
+        scriptDraftPersistenceFailed = false;
         try
         {
             if (ScriptDraftPath is { } path && File.Exists(path)) File.Delete(path);
@@ -237,9 +249,11 @@ public sealed partial class EditorView
             SetScriptMode("Source");
             scriptSourceBaseline = ScriptDraftBasePath is { } baseline && File.Exists(baseline) ? File.ReadAllText(baseline) : null;
             scriptDraftActive = true;
+            scriptDraftPersistenceFailed = scriptSourceBaseline is null;
             rendering = true;
             try { script.Text = draft; }
             finally { rendering = false; }
+            RefreshActions();
             NotifyAction(EditorStrings.Get("Recovered unfinished script source draft"), error: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -275,6 +289,8 @@ public sealed partial class EditorView
 
     private void RefreshActions()
     {
+        if (narrationButton is { } narration) narration.IsEnabled = !narrationInProgress && !scriptDraftActive &&
+            (scriptMode != ScriptMode.Source || ScriptLinksMarkdown.Read(script.Text ?? "").Valid);
         foreach (var tool in scriptTools) tool.IsEnabled = !script.IsReadOnly;
         if (scriptClipButton is not null)
             scriptClipButton.IsEnabled = connection is not null && !switching && script.SelectionLength > 0;

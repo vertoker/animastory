@@ -125,7 +125,10 @@ internal static partial class Scenarios
         }
         finally { Harness.Wait(reopened.CloseProjectAsync()); reopenedWindow.Close(); }
     }
-    public static void ScriptDraftCollaboration()
+    public static void ScriptDraftCollaboration() => CheckScriptDraftCollaboration(failPersistence: false);
+    public static void ScriptDraftPersistenceFailure() => CheckScriptDraftCollaboration(failPersistence: true);
+
+    private static void CheckScriptDraftCollaboration(bool failPersistence)
     {
         var id = "script-draft-" + Guid.NewGuid().ToString("N")[..8];
         var path = Path.Combine(AppData.Root, "workspaces", id);
@@ -150,14 +153,28 @@ internal static partial class Scenarios
             var close = script.Text.IndexOf("<!--/a:", StringComparison.Ordinal);
             var end = script.Text.IndexOf("-->", close, StringComparison.Ordinal) + 3;
             var removed = script.Text[close..end];
+            if (failPersistence) Directory.CreateDirectory(Path.Combine(path, "script-source-draft-base.json"));
             script.Document.Remove(close, end - close); Harness.Pump();
+            var narration = editor.GetLogicalDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Narrate selected text");
+            Harness.Check(!narration.IsEnabled, "Narration must be unavailable during an incomplete source draft.");
+            if (failPersistence)
+            {
+                var original = local.Project.Script;
+                script.Document.Insert(script.Text.IndexOf("paragraph", StringComparison.Ordinal), "local ");
+                script.Document.Insert(close, removed); Harness.Pump();
+                Harness.Check(local.Project.Script == original, "An unpersisted draft must remain a conflict after repair.");
+                script.Document.Remove(close, removed.Length); Harness.Pump();
+            }
             remote.Project.Append(" Remote text.");
             remote.Project.AttachClip(6, 9, Guid.NewGuid(), "remote.mp4");
             local.Shared.Crdt.ApplyUpdate(remote.Shared.Crdt.EncodeStateAsUpdate()); Harness.Pump();
             script.Document.Insert(close, removed); Harness.Pump();
             Harness.Check(local.Project.Script == "First paragraph. Remote text.", "Repairing stale draft must not overwrite remote text.");
             Harness.Check(local.Project.Clips().Count == 2, "Repairing stale draft must not remove remote links.");
-            Harness.Check(File.Exists(Path.Combine(path, "script-source-draft.md")), "Conflicted draft must remain available.");
+            if (!failPersistence)
+                Harness.Check(File.Exists(Path.Combine(path, "script-source-draft.md")), "Conflicted draft must remain available.");
+            else
+                Harness.Check(script.Text.Contains("local paragraph"), "Failed draft persistence must not let a remote refresh overwrite the editor.");
             typeof(EditorView).GetMethod("DiscardScriptDraft", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(editor, null);
             Harness.Pump();
             Harness.Check(script.Text.Contains("Remote text.") && script.Text.Contains("remote.mp4"), "Discard must reload the remote script and links.");

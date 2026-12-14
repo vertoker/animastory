@@ -607,6 +607,7 @@ public sealed partial class EditorView : UserControl
         finally { rendering = false; }
 
         scriptDraftActive = false;
+        scriptDraftPersistenceFailed = false;
         scriptSourceBaseline = null;
         connection = replica;
         saveProgress = new SaveProgress(replica);
@@ -739,7 +740,7 @@ public sealed partial class EditorView : UserControl
         var input = parsed?.Text ?? script.Text ?? "";
         var applied = current.Shared.Crdt.Transact(_ =>
         {
-            if (parsed is not null && scriptSourceBaseline != SourceBaseline()) return false;
+            if (parsed is not null && (scriptDraftPersistenceFailed || scriptSourceBaseline != SourceBaseline())) return false;
             var previousIds = parsed is null ? null : current.Project.Clips().Where(link => link.Start is not null).Select(link => link.Id).ToHashSet();
             binding.ApplyInput(input, ToPlainOffset(script.Text ?? "", script.SelectionStart), ToPlainOffset(script.Text ?? "", script.SelectionStart + script.SelectionLength));
             if (parsed is not null) current.Project.UpdateMarkdownLinks(parsed.Ranges, previousIds);
