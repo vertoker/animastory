@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform;
 
 namespace Animastory;
 
@@ -24,6 +25,13 @@ internal sealed class DesktopApp : EditorApp
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
 
+    private static WindowIcon LoadIcon()
+    {
+        var extension = OperatingSystem.IsWindows() ? "ico" : "png";
+        using var stream = AssetLoader.Open(new Uri($"avares://Animastory/Assets/Animastory.{extension}"));
+        return new WindowIcon(stream);
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -34,6 +42,7 @@ internal sealed class DesktopApp : EditorApp
             var window = new Window
             {
                 Title = EditorApp.ProductName,
+                Icon = LoadIcon(),
                 Width = 1240,
                 Height = 800,
                 MinWidth = 810,
