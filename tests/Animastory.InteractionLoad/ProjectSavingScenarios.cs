@@ -58,8 +58,14 @@ internal static partial class Scenarios
             Harness.Wait(failedClose);
             Harness.Check(!failedClose.Result && editor.HasOpenProject && editor.HasUnsavedChanges,
                 "A failed close must keep the dirty project open for retry.");
-            Directory.Move(missingPath, folderPath);
             var progress = typeof(EditorView).GetField("saveProgress", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
+            var changedField = progress.GetType().GetField("Changed")!;
+            var beforeRetry = (long)changedField.GetValue(progress)!;
+            var openConnection = (ProjectConnection)progress.GetType().GetField("Connection")!.GetValue(progress)!;
+            openConnection.Project.Append("Still observing after failed close");
+            Harness.Check((long)changedField.GetValue(progress)! > beforeRetry,
+                "A failed close must leave the document update observer attached.");
+            Directory.Move(missingPath, folderPath);
             var writer = (SemaphoreSlim)typeof(EditorView).GetField("folderWriter", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
             Harness.Wait(writer.WaitAsync());
             Task<bool> close;

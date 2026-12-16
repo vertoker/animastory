@@ -88,9 +88,22 @@ public sealed partial class EditorView
             while (state.Busy && Environment.TickCount64 < deadline) await Task.Delay(25);
             if (state.Busy || Environment.TickCount64 >= deadline)
                 throw new IOException(EditorStrings.Get("Saving is still in progress"));
+            // The final clean check and observer detachment form the session boundary.
+            // A provider applies remote updates under the same gate, so none can slip
+            // between the check and detachment. Failed checkpoints leave it attached.
+            var linked = folderLink is not null;
+            bool DetachIfClean()
+            {
+                if (ProjectSavePolicy.NeedsCheckpoint(state.Local, Interlocked.Read(ref state.Changed), state.MetadataSaved,
+                    Interlocked.Read(ref state.MetadataChanged), linked, state.Folder, state.MetadataFolder)) return false;
+                state.Connection.Shared.Crdt.Updated -= OnReplicaUpdated;
+                return true;
+            }
+            var clean = state.Connection.Shared.Sync is { } sync
+                ? await sync.InvokeAsync(DetachIfClean, CancellationToken.None)
+                : DetachIfClean();
+            if (clean) return;
             var revision = Interlocked.Read(ref state.Changed);
-            if (!ProjectSavePolicy.NeedsCheckpoint(state.Local, revision, state.MetadataSaved,
-                Interlocked.Read(ref state.MetadataChanged), folderLink is not null, state.Folder, state.MetadataFolder)) return;
             state.Busy = true;
             try { await SaveCheckpointAsync(state, id, revision); }
             finally { state.Busy = false; UpdateProjectSaveStatus(); }
