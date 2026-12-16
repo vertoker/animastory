@@ -58,8 +58,8 @@ internal sealed class DesktopApp : EditorApp
                 args.Cancel = true;
                 if (closing) return;
                 closing = true;
+                if (!await view.TryCloseProjectAsync()) { closing = false; return; }
                 await automation.DisposeAsync();
-                await view.CloseProjectAsync();
                 safeToClose = true;
                 window.Close();
             };

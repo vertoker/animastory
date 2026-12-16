@@ -817,28 +817,62 @@ public sealed partial class EditorView : UserControl
         timeline.StopPlayback();
     }
 
-    public async Task CloseProjectAsync()
+    public async Task CloseProjectAsync() => await TryCloseProjectAsync();
+
+    private bool closingProject;
+    public async Task<bool> TryCloseProjectAsync()
     {
-        if (lifetime.IsCancellationRequested) return;
-        lifetime.Cancel();
-        folderTimer.Stop();
-        saveTimer.Stop();
+        if (lifetime.IsCancellationRequested) return true;
+        if (closingProject) return false;
+        closingProject = true;
         try
         {
+            openingProject?.Cancel();
             if (openingProjectFinished is { } pending) await pending;
+            switching = true;
+            IsEnabled = false;
             await ReleaseReplicaAsync();
+            lifetime.Cancel();
+            folderTimer.Stop();
+            saveTimer.Stop();
+            timeline.Dispose();
+            lifetime.Dispose();
+            return true;
         }
-        finally { timeline.Dispose(); }
-        lifetime.Dispose();
+        catch (Exception error)
+        {
+            NotifyAction(error.Message, error: true);
+            return false;
+        }
+        finally
+        {
+            closingProject = false;
+            switching = false;
+            if (!lifetime.IsCancellationRequested) IsEnabled = true;
+        }
     }
 
     private async Task ReleaseReplicaAsync()
     {
         noticeTimer.Stop();
         actionNotice.IsVisible = false;
-        HideLinkStrip();
         timeline.CancelInspectorGesture();
         await timeline.FlushAppearancesAsync();
+        if (saveProgress is { } pending && currentId is { } saveId)
+        {
+            var deadline = Environment.TickCount64 + 15000;
+            while (pending.Busy && Environment.TickCount64 < deadline) await Task.Delay(25);
+            if (pending.Busy) throw new IOException(EditorStrings.Get("Saving is still in progress"));
+            var revision = Interlocked.Read(ref pending.Changed);
+            if (ProjectSavePolicy.NeedsCheckpoint(pending.Local, revision, pending.MetadataSaved,
+                Interlocked.Read(ref pending.MetadataChanged), folderLink is not null, pending.Folder, pending.MetadataFolder))
+            {
+                pending.Busy = true;
+                try { await SaveCheckpointAsync(pending, saveId, revision); }
+                finally { pending.Busy = false; UpdateProjectSaveStatus(); }
+            }
+        }
+        HideLinkStrip();
         if (binding is not null)
         {
             binding.Changed -= RefreshDocument;
@@ -847,15 +881,6 @@ public sealed partial class EditorView : UserControl
         }
         if (connection is { } closing)
         {
-            if (saveProgress is { } pending && currentId is { } saveId)
-            {
-                while (pending.Busy) await Task.Delay(25);
-                pending.Busy = true;
-                try { await SaveCheckpointAsync(pending, saveId, Interlocked.Read(ref pending.Changed)); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
-                { if (!lifetime.IsCancellationRequested) NotifyAction(error.Message, error: true); }
-                finally { pending.Busy = false; }
-            }
             editHistory?.Dispose();
             editHistory = null;
             connection = null;
@@ -872,7 +897,6 @@ public sealed partial class EditorView : UserControl
                 sync.StatusChanged -= OnStatusChanged;
                 sync.Synced -= OnSynced;
             }
-            if (currentId is { } id) await FlushFolderAsync(closing, id, folderLink, force: true);
             await closing.DisposeAsync();
             folderLink = null;
         }
