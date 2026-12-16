@@ -31,15 +31,17 @@ public sealed partial class EditorView
     private async Task ReplayAsync(bool redo)
     {
         if (switching || connection is not { } current || editHistory is not { } history) return;
-        // An incomplete Markdown marker exists only in the local editor buffer.
-        if (scriptDraftActive)
-        {
-            if (redo) script.Redo(); else script.Undo();
-            return;
-        }
         try
         {
-            timeline.CancelInspectorGesture();
+            // An unfinished drag has no history entry yet. Cancelling it consumes
+            // the command, leaving the previous committed edit and redo stack intact.
+            if (timeline.CancelInspectorGesture()) return;
+            // An incomplete Markdown marker exists only in the local editor buffer.
+            if (scriptDraftActive)
+            {
+                if (redo) script.Redo(); else script.Undo();
+                return;
+            }
             await timeline.FlushAppearancesAsync();
             if (current != connection || switching) return;
             bool Replay()

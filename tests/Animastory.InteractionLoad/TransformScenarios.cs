@@ -214,7 +214,21 @@ internal static partial class Scenarios
             Harness.Check(Clip().Visual == ClipAppearance.Default && Field("Position X").Value == 50, "Undo before debounce restores the preview.");
             Key(PhysicalKey.Y, RawInputModifiers.Control);
             Harness.Check(Clip().Visual is { X: > 0, Y: < 0 }, "Ctrl+Y reapplies move.");
+            var beforeDrag = Clip().Visual;
+            var grip = gizmo.TranslatePoint(new Point(gizmo.Bounds.Width / 2 + 50, gizmo.Bounds.Height / 2 - 30), window)!.Value;
+            using (var touch = window.TouchBegin(grip, RawInputModifiers.None))
+            {
+                window.TouchMove(touch, grip + new Vector(15, 20), RawInputModifiers.None);
+                Harness.Pump();
+                Harness.Check(timeline.HasPendingAppearance, "A second drag should preview a new position.");
+                Undo();
+                window.TouchEnd(touch, grip + new Vector(25, 30), RawInputModifiers.None);
+                Harness.Pump();
+            }
+            Harness.Check(!timeline.HasPendingAppearance && Clip().Visual == beforeDrag && !view.CanRedoEdit,
+                "Undo during a touch must cancel only that gesture and preserve the preceding edit.");
             Undo();
+            Harness.Check(Clip().Visual == ClipAppearance.Default && view.CanRedoEdit, "The next undo must still reach the committed move.");
             Key(PhysicalKey.E);
             Drag(gizmo, new Vector(55, 0), new Vector(-55, 55));
             Harness.Wait(timeline.FlushAppearancesAsync());
@@ -251,6 +265,11 @@ internal static partial class Scenarios
             var p = label.TranslatePoint(new Point(10, label.Bounds.Height / 2), window)!.Value;
             window.MouseMove(p); window.MouseDown(p, MouseButton.Left); window.MouseMove(p + new Vector(40, 0)); Harness.Pump();
             Harness.Check(surface.TimingGhost?.StartMs == 1000 && Clip().StartMs == 0, "Drag should show a ghost without an edit.");
+            view.DesktopUndo();
+            window.MouseUp(p + new Vector(40, 0), MouseButton.Left); Harness.Pump();
+            Harness.Check(surface.TimingGhost is null && Clip().StartMs == 0 && Clip().Visual.Opacity == .3,
+                "Undo during a timing drag should discard the ghost and keep the previous opacity.");
+            window.MouseMove(p); window.MouseDown(p, MouseButton.Left); window.MouseMove(p + new Vector(40, 0)); Harness.Pump();
             window.MouseUp(p + new Vector(40, 0), MouseButton.Left); Harness.Pump();
             Harness.Check(surface.TimingGhost is null && Clip().StartMs == 1000, "Release commits one timing edit.");
             Undo();

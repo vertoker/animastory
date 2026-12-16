@@ -995,12 +995,14 @@ internal sealed partial class TimelineEditor : IDisposable
 
     private ClipAppearance AppearanceFor(TimelineClip clip) => pendingAppearances.GetValueOrDefault(clip.Id, clip.Visual);
 
-    internal void CancelInspectorGesture()
+    internal bool CancelInspectorGesture()
     {
+        var active = appearanceGestureClip.HasValue || surface.TimingGhost is not null;
         handles.Cancel();
         cancelTiming?.Invoke();
         cancelDuration?.Invoke();
         inspectorAppearance.CancelGesture();
+        return active;
     }
 
     private void BeginAppearanceGesture()

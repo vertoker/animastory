@@ -14,8 +14,12 @@ corner is 100%, 100%. Saved files retain their original centre-relative offset f
 
 Scale X and Scale Y can also be edited separately in the inspector. Their axes rotate
 with the layer. The rotation grip shows the angle. Move always uses the screen axes.
-On phones the controls have larger touch targets and turn inward at the picture edge.
-A drag is a single edit. Escape cancels an active drag on desktop.
+On phones the active tool's values appear first in the inspector. The controls have
+larger touch targets and turn inward at the picture edge. On thin layers the
+coloured tips move away from the white corners so you can grab either one.
+Dragging the rotation ring into its centre holds the last angle until you leave the centre.
+A completed drag is a single edit. Undo during a transform or timing preview
+cancels the drag and leaves earlier edits intact. Escape also cancels it on desktop.
 
 ## Timeline and panels
 
