@@ -23,6 +23,17 @@ cancels the drag and leaves earlier edits intact. Escape also cancels it on desk
 
 ## Timeline and panels
 
+- On a phone, tap a clip first. Drag its middle to move it or use either blue
+  grip to trim it. Swipe another clip or empty space to scroll the timeline.
+  Hold near the left or right edge while dragging to move through a longer edit.
+- The white line and timecode indicate an exact snap. When moving a clip between
+  tracks with the magnet on, up to 8 logical pixels of sideways finger movement
+  keep its original start time. Turn the magnet off for smaller adjustments.
+- Red in the drag preview marks the part of a destination clip that will be
+  overwritten. Undo during a drag cancels the preview. After release, Undo
+  restores the entire edit, including trimmed or split neighbours.
+- The ruler scrubs through output frames at 30 fps. A right trim previews the
+  last frame inside the edited clip.
 - Drag a timing label for a non-destructive preview. Releasing commits the edit.
   The magnet snaps to nearby edges on the target track. Its state is remembered.
 - The toolbar has controls for import, track creation, splitting, trimming to the playhead
@@ -55,6 +66,8 @@ The headless interaction suite covers the following scenarios without desktop in
 - `PausedComposite` checks delayed frame delivery, reverse seeks and touch gestures at phone width.
 - `CoherentVideoLayers` checks that two decoders publish the same paused position together.
 - `MobileHistoryBar` checks eight phone widths and undo across workspace tabs.
+- `TouchTimeline` checks both grips, finger snapping, edge panning and normal swipes.
+- `TimelineGestureHistory` checks track selection, overwrites, cancellation and trim history with touch and mouse input.
 - `WorkspaceStress` checks the settings gear from the script and the project picker at two window sizes.
 - `ScrollbarGestures` checks both axes, hit areas, wheel direction and contraction.
 - `ProjectSaving` checks local and linked saves, a write failure and reconnection to a peer.

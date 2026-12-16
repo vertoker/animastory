@@ -114,6 +114,7 @@ internal sealed class TimelineSurface : Control
     public event Action<long, bool>? Scrubbed;
     internal event Action<double>? EdgePan;
     internal bool IsDraggingClip => draggedClip is not null;
+    internal event Action? DragActivityChanged;
     internal bool IsScrubbing => rulerDrag is not null;
     internal bool HasRulerGuide => hoveredTime is not null;
     public event Action<long, TimelineClip, TimelineTrack>? ClipContextRequested;
@@ -364,9 +365,10 @@ internal sealed class TimelineSurface : Control
             var left = Math.Max(0, surface.ViewStart);
             var right = Math.Min(Bounds.Width, left + (surface.ViewWidth > 0 ? surface.ViewWidth : Bounds.Width));
             if (x < left || x > right || !double.IsFinite(x)) return;
-            context.DrawLine(Line, new Point(x, surface.RulerTop), new Point(x, Bounds.Height));
+            var top = surface.RulerTop + (surface.IsDraggingClip ? RulerHeight : 0);
+            context.DrawLine(Line, new Point(x, top), new Point(x, Bounds.Height));
             context.FillRectangle(EditorTheme.Accent,
-                new Rect(Math.Max(0, x - 4), surface.RulerTop, 8, surface.rulerDrag is null ? 5 : 8), 2);
+                new Rect(Math.Max(0, x - 4), top, 8, surface.rulerDrag is null ? 5 : 8), 2);
         }
     }
 
@@ -469,6 +471,7 @@ internal sealed class TimelineSurface : Control
         if (Math.Abs(position.X - pressed.X) < threshold && Math.Abs(position.Y - pressed.Y) < 10) return;
         holdTimer?.Stop();
         draggedClip = pressedClip;
+        if (draggedClip is not null) DragActivityChanged?.Invoke();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -478,7 +481,8 @@ internal sealed class TimelineSurface : Control
         if (e.Pointer == pressedPointer && draggedClip is not null)
         {
             UpdateDrag(position);
-            if (dragValid && ViewWidth > 0) PanAt(new Point(position.X - ViewStart, position.Y), ViewWidth);
+            if (dragValid && ViewWidth > 0 && Math.Abs(position.X - pressed.X) > 8)
+                PanAt(new Point(position.X - ViewStart, position.Y), ViewWidth);
             else StopEdgePan();
         }
         if (e.Pointer.Type == PointerType.Mouse) UpdateHover(position);
@@ -536,6 +540,7 @@ internal sealed class TimelineSurface : Control
 
     private void CancelClipDrag(IPointer? pointer)
     {
+        var wasDragging = IsDraggingClip;
         if (pressedPointer is not null) StopEdgePan();
         pressedPointer = null;
         pressedClip = null;
@@ -547,6 +552,7 @@ internal sealed class TimelineSurface : Control
         SnapGuide = null;
         holdTimer?.Stop();
         pointer?.Capture(null);
+        if (wasDragging) DragActivityChanged?.Invoke();
         InvalidateVisual();
     }
 
@@ -588,8 +594,17 @@ internal sealed class TimelineSurface : Control
         }
         if (dragTrack is { } lane && lane.Kind == clip.Asset.Kind)
         {
-            dragStart = SnapToEdge(lane.Id, dragStart, clip.LengthMs, clip.Id, touch, out var aligned);
-            SnapGuide = aligned;
+            if (Snapping && touch && lane.Id != Document.TrackFor(clip) && Math.Abs(point.X - pressed.X) <= 8)
+            {
+                // Small sideways drift during a vertical move should not desync the shot.
+                dragStart = clip.StartMs;
+                SnapGuide = dragStart;
+            }
+            else
+            {
+                dragStart = SnapToEdge(lane.Id, dragStart, clip.LengthMs, clip.Id, touch, out var aligned);
+                SnapGuide = aligned;
+            }
         }
         dragValid = dragTrack is { } target && Document.CanPlace(clip.Id, dragStart, target.Id);
         InvalidateVisual();
@@ -607,7 +622,8 @@ internal sealed class TimelineSurface : Control
 
     private void Scrub(double x, bool finished)
     {
-        scrubPosition = TimeAt(x);
+        var time = TimeAt(x);
+        scrubPosition = time == Document.DurationMs ? time : FrameStart(time, 0);
         Scrubbed?.Invoke(scrubPosition, finished);
     }
 

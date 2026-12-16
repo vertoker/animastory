@@ -102,6 +102,11 @@ internal sealed partial class TimelineEditor : IDisposable
         surface = new TimelineSurface { Previews = previews, TouchEditing = compact };
         Avalonia.Automation.AutomationProperties.SetName(surface, "Timeline ruler and media tracks");
         playhead = new TimelineSurface.PlayheadOverlay(surface) { IsHitTestVisible = false };
+        surface.DragActivityChanged += () =>
+        {
+            if (surface.IsDraggingClip && clock.IsRunning) Pause();
+            playhead.InvalidateVisual();
+        };
         var timelineContent = new Grid { Children = { surface, playhead } };
         scroll = new ScrollViewer { Content = timelineContent, HorizontalScrollBarVisibility = compact ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -188,7 +193,9 @@ internal sealed partial class TimelineEditor : IDisposable
             if (changed && source.Snapshot().FindClip(clip.Id) is { } updated)
             {
                 ShowClip(updated);
-                if (!left) Seek(updated.EndMs - 1);
+                // End is exclusive. A layer beginning between the last frame and
+                // the cut must not appear over the outgoing video.
+                if (!left) Seek(Math.Max(updated.StartMs, TimelineSurface.FrameStart(updated.EndMs - 1, 0)));
             }
         });
         scrubPreview.Tick += (_, _) => DecodeScrubPosition();
@@ -1005,6 +1012,13 @@ internal sealed partial class TimelineEditor : IDisposable
         return active;
     }
 
+    internal bool CancelEditingGesture()
+    {
+        var dragging = surface.IsDraggingClip;
+        surface.CancelPendingDrag();
+        return CancelInspectorGesture() || dragging;
+    }
+
     private void BeginAppearanceGesture()
     {
         if (inspectedClip is not { } clip) return;
@@ -1235,6 +1249,8 @@ internal sealed partial class TimelineEditor : IDisposable
         surface.Document = document;
         var rows = document.Tracks.Where(track => track.Kind == MediaKind.Video).Reverse()
             .Concat(document.Tracks.Where(track => track.Kind == MediaKind.Audio)).ToArray();
+        var selectedLane = selected is Guid selectedId && document.FindClip(selectedId) is { } current
+            ? document.TrackFor(current) : selectedTrack?.Id;
         if (!surface.Rows.SequenceEqual(rows))
         {
             foreach (var id in lanes.Keys.Where(id => !rows.Any(t => t.Id == id)).ToArray())
@@ -1247,7 +1263,12 @@ internal sealed partial class TimelineEditor : IDisposable
             }
             surface.Rows = rows;
             surface.Height = TimelineSurface.RulerHeight + rows.Length * TimelineSurface.TrackHeight;
-            selectedTrack = rows.FirstOrDefault(track => track.Id == selectedTrack?.Id);
+            selectedTrack = rows.FirstOrDefault(track => track.Id == selectedLane);
+            RefreshHeadings();
+        }
+        else if (selectedTrack?.Id != selectedLane)
+        {
+            selectedTrack = rows.FirstOrDefault(track => track.Id == selectedLane);
             RefreshHeadings();
         }
         ResizeTimeline();

@@ -35,7 +35,7 @@ public sealed partial class EditorView
         {
             // An unfinished drag has no history entry yet. Cancelling it consumes
             // the command, leaving the previous committed edit and redo stack intact.
-            if (timeline.CancelInspectorGesture()) return;
+            if (timeline.CancelEditingGesture()) return;
             // An incomplete Markdown marker exists only in the local editor buffer.
             if (scriptDraftActive)
             {

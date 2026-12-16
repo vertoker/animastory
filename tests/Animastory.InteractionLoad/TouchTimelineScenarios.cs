@@ -4,9 +4,96 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using System.Reflection;
 
 internal static partial class Scenarios
 {
+    public static void TimelineGestureHistory()
+    {
+        foreach (var mobile in new[] { true, false })
+        {
+            var editor = new EditorView(new FakeBackend(), compact: mobile);
+            var window = Harness.Show(editor, mobile ? 410 : 1100, 850);
+            try
+            {
+                Harness.Wait(editor.OpenFromProjectsAsync(mobile ? "touch-history" : "mouse-history"));
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var timeline = (TimelineEditor)typeof(EditorView).GetField("timeline", flags)!.GetValue(editor)!;
+                var project = (ProjectConnection)typeof(EditorView).GetField("connection", flags)!.GetValue(editor)!;
+                var model = project.Timeline!;
+                var main = model.Snapshot().Tracks.First(t => t.Kind == MediaKind.Video).Id;
+                var top = timeline.AddTrackAsync(MediaKind.Video);
+                Harness.Wait(top);
+                var upper = top.Result.Id;
+                var bed = timeline.PlaceAssetAsync(new MediaAsset("long.mp4", "Long", MediaKind.Video, 4000, false), main, 0);
+                Harness.Wait(bed);
+                var insert = timeline.PlaceAssetAsync(new MediaAsset("short.mp4", "Short", MediaKind.Video, 2000, false), upper, 500);
+                Harness.Wait(insert);
+                editor.DesktopShowSection("Video");
+                Harness.RunFor(180);
+                var surface = editor.GetVisualDescendants().OfType<TimelineSurface>().Single();
+                var bar = editor.GetVisualDescendants().OfType<WorkspaceToolbar>().Single();
+                TimelineClip? Current() => model.Snapshot().FindClip(insert.Result.Id);
+                Guid? ActiveTrack() => (typeof(TimelineEditor).GetField("selectedTrack", flags)!.GetValue(timeline) as TimelineTrack)?.Id;
+                Point At(Guid track, long ms)
+                {
+                    var row = surface.Rows.ToList().FindIndex(t => t.Id == track);
+                    return surface.TranslatePoint(new Point(ms * surface.PixelsPerMs,
+                        TimelineSurface.RulerHeight + (row + .5) * TimelineSurface.TrackHeight), window)!.Value;
+                }
+                void Drag(Point from, Point to, bool cancel = false)
+                {
+                    if (mobile)
+                    {
+                        using var pointer = window.TouchBegin(from, RawInputModifiers.None);
+                        window.TouchMove(pointer, to, RawInputModifiers.None);
+                        if (cancel) editor.DesktopUndo();
+                        window.TouchEnd(pointer, to, RawInputModifiers.None);
+                    }
+                    else
+                    {
+                        window.MouseMove(from); window.MouseDown(from, MouseButton.Left);
+                        window.MouseMove(to, RawInputModifiers.LeftMouseButton);
+                        if (cancel) window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+                        window.MouseUp(to, MouseButton.Left);
+                    }
+                    Harness.Pump();
+                }
+
+                if (mobile)
+                {
+                    timeline.SnapEnabled = true;
+                    Drag(At(upper, 1000), At(main, 1075));
+                    Harness.Check(Current()?.TrackId == main && Current()?.StartMs == 500,
+                        "A small amount of finger drift during a vertical move should preserve sync.");
+                    Click(window, bar.Undo);
+                    timeline.SnapEnabled = false;
+                    Drag(At(upper, 1000), At(main, 1075));
+                    Harness.Check(Current()?.StartMs == 575, "With snap off the same vertical gesture must keep the actual offset.");
+                    Click(window, bar.Undo);
+                    timeline.SnapEnabled = true;
+                }
+                Drag(At(upper, 1500), At(main, 2000));
+                Harness.Check(Current()?.TrackId == main && model.Snapshot().Clips.Count == 3, $"Overwrite by {(mobile ? "touch" : "mouse")} splits the bed.");
+                Click(window, bar.Undo);
+                Harness.Check(Current() == insert.Result && model.Snapshot().FindClip(bed.Result.Id) == bed.Result &&
+                    model.Snapshot().Clips.Count == 2, "Undo restores both affected clips and removes the split.");
+                Harness.Check(ActiveTrack() == upper, "The active lane must follow the selected clip back after undo.");
+                Click(window, bar.Redo);
+                Harness.Check(ActiveTrack() == main && Current()?.StartMs == 1000, "Redo reselects the destination lane.");
+                Drag(At(main, 2000), At(upper, 1000), cancel: true);
+                Harness.Check(Current()?.TrackId == main && !editor.CanRedoEdit, "Undo while dragging cancels just the preview.");
+                Drag(At(main, 2950), At(main, 2450));
+                Harness.Check(Current()?.EndMs == 2500 && timeline.Position == 2467, "Trim preview must land on the last rendered frame.");
+                Click(window, bar.Undo);
+                Harness.Check(Current()?.EndMs == 3000, "Undo restores the trimmed end.");
+                Click(window, bar.Redo);
+                Harness.Check(Current()?.EndMs == 2500, "Redo reapplies only the trim.");
+            }
+            finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+        }
+    }
+
     public static void TouchTimeline()
     {
         var open = ProjectConnection.OpenLocalAsync("touch-timeline", Path.Combine(Harness.Directory, "touch-timeline"));
