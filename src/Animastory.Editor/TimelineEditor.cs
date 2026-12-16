@@ -166,7 +166,7 @@ internal sealed partial class TimelineEditor : IDisposable
         };
         surface.EdgePan += delta =>
         {
-            if (!scrubbing) return;
+            if (!scrubbing && !surface.IsDraggingClip) return;
             MoveViewport(scroll.Offset.X + delta);
         };
         scroll.SizeChanged += (_, _) => ResizeTimeline();
