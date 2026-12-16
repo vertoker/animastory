@@ -859,19 +859,7 @@ public sealed partial class EditorView : UserControl
         timeline.CancelInspectorGesture();
         await timeline.FlushAppearancesAsync();
         if (saveProgress is { } pending && currentId is { } saveId)
-        {
-            var deadline = Environment.TickCount64 + 15000;
-            while (pending.Busy && Environment.TickCount64 < deadline) await Task.Delay(25);
-            if (pending.Busy) throw new IOException(EditorStrings.Get("Saving is still in progress"));
-            var revision = Interlocked.Read(ref pending.Changed);
-            if (ProjectSavePolicy.NeedsCheckpoint(pending.Local, revision, pending.MetadataSaved,
-                Interlocked.Read(ref pending.MetadataChanged), folderLink is not null, pending.Folder, pending.MetadataFolder))
-            {
-                pending.Busy = true;
-                try { await SaveCheckpointAsync(pending, saveId, revision); }
-                finally { pending.Busy = false; UpdateProjectSaveStatus(); }
-            }
-        }
+            await SaveBeforeReleaseAsync(pending, saveId);
         HideLinkStrip();
         if (binding is not null)
         {
