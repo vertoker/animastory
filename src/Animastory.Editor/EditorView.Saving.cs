@@ -82,32 +82,42 @@ public sealed partial class EditorView
 
     private async Task SaveBeforeReleaseAsync(SaveProgress state, string id)
     {
-        var deadline = Environment.TickCount64 + 15000;
-        while (true)
+        var shared = state.Connection.Shared;
+        var sync = shared.Sync;
+        // Stop the receive loop before the final checkpoint. InvokeAsync drains work
+        // already applying through the provider before we inspect the revisions.
+        try
         {
-            while (state.Busy && Environment.TickCount64 < deadline) await Task.Delay(25);
-            if (state.Busy || Environment.TickCount64 >= deadline)
-                throw new IOException(EditorStrings.Get("Saving is still in progress"));
-            // The final clean check and observer detachment form the session boundary.
-            // A provider applies remote updates under the same gate, so none can slip
-            // between the check and detachment. Failed checkpoints leave it attached.
-            var linked = folderLink is not null;
-            bool DetachIfClean()
+            if (sync is not null)
             {
-                if (ProjectSavePolicy.NeedsCheckpoint(state.Local, Interlocked.Read(ref state.Changed), state.MetadataSaved,
-                    Interlocked.Read(ref state.MetadataChanged), linked, state.Folder, state.MetadataFolder)) return false;
-                state.Connection.Shared.Crdt.Updated -= OnReplicaUpdated;
-                return true;
+                await shared.DisconnectAsync(CancellationToken.None);
+                await sync.InvokeAsync(() => { }, CancellationToken.None);
             }
-            var clean = state.Connection.Shared.Sync is { } sync
-                ? await sync.InvokeAsync(DetachIfClean, CancellationToken.None)
-                : DetachIfClean();
-            if (clean) return;
-            var revision = Interlocked.Read(ref state.Changed);
-            state.Busy = true;
-            try { await SaveCheckpointAsync(state, id, revision); }
-            finally { state.Busy = false; UpdateProjectSaveStatus(); }
-            // Changes can arrive while a folder provider is writing: check again before release.
+            var deadline = Environment.TickCount64 + 15000;
+            while (true)
+            {
+                while (state.Busy && Environment.TickCount64 < deadline) await Task.Delay(25);
+                if (state.Busy || Environment.TickCount64 >= deadline)
+                    throw new IOException(EditorStrings.Get("Saving is still in progress"));
+                var linked = folderLink is not null;
+                if (!ProjectSavePolicy.NeedsCheckpoint(state.Local, Interlocked.Read(ref state.Changed), state.MetadataSaved,
+                    Interlocked.Read(ref state.MetadataChanged), linked, state.Folder, state.MetadataFolder))
+                {
+                    shared.Crdt.Updated -= OnReplicaUpdated;
+                    return;
+                }
+                var revision = Interlocked.Read(ref state.Changed);
+                state.Busy = true;
+                try { await SaveCheckpointAsync(state, id, revision); }
+                finally { state.Busy = false; UpdateProjectSaveStatus(); }
+                // Local changes can arrive while a folder provider is writing.
+            }
+        }
+        catch
+        {
+            // A failed close leaves the project open and able to sync and retry.
+            if (sync is not null) await shared.ConnectAsync(CancellationToken.None);
+            throw;
         }
     }
 

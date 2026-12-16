@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using Animastory;
+using Bit.Bcrdt;
 
 internal static partial class Scenarios
 {
@@ -14,8 +15,14 @@ internal static partial class Scenarios
         var settings = AppSettings.Load(Path.Combine(Harness.Directory, "saving-settings.json"));
         settings.AutosaveMode = "Manual";
         settings.BackupsEnabled = false;
-        var editor = new EditorView(new FakeBackend(), settings);
+        var network = new BcrdtInMemoryNetwork();
+        var factory = new SavingTransportFactory(network);
+        var openReplica = typeof(ProjectConnection).GetMethod("OpenReplicaAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Task<ProjectConnection> OpenSynced(string projectId, string path, CancellationToken cancellation) =>
+            (Task<ProjectConnection>)openReplica.Invoke(null, [projectId, factory, path, cancellation, null, null, null])!;
+        var editor = new EditorView(new FakeBackend(), settings, openLocalProject: OpenSynced);
         var window = Harness.Show(editor);
+        ProjectConnection? networkPeer = null;
         try
         {
             var getFolder = window.StorageProvider.TryGetFolderFromPathAsync(new Uri(folderPath));
@@ -25,6 +32,11 @@ internal static partial class Scenarios
             Harness.Wait(locate);
             WorkspaceFolders.Remember(cache, locate.Result);
             Harness.Wait(editor.OpenFromProjectsAsync(id));
+            WaitFor(() => network.MemberCount(id) == 1, "Editor did not connect to the sync network.");
+            var peerTask = OpenSynced(id, Path.Combine(Harness.Directory, "network-peer"), CancellationToken.None);
+            Harness.Wait(peerTask);
+            networkPeer = peerTask.Result;
+            WaitFor(() => network.MemberCount(id) == 2, "Peer did not connect to the sync network.");
 
             Harness.Wait(editor.SetProjectDetailsAsync(id, "Manual name", false));
             Harness.Pump();
@@ -58,6 +70,11 @@ internal static partial class Scenarios
             Harness.Wait(failedClose);
             Harness.Check(!failedClose.Result && editor.HasOpenProject && editor.HasUnsavedChanges,
                 "A failed close must keep the dirty project open for retry.");
+            WaitFor(() => network.MemberCount(id) == 2, "Failed close must restore synchronization.");
+            networkPeer.Project.Append("Remote after failed close");
+            WaitFor(() => editor.HasUnsavedChanges &&
+                ((ProjectConnection)typeof(EditorView).GetField("connection", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!).Shared.Text("script").ToString()!.Contains("Remote after failed close"),
+                "Restored synchronization must receive peer changes.");
             var progress = typeof(EditorView).GetField("saveProgress", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
             var changedField = progress.GetType().GetField("Changed")!;
             var beforeRetry = (long)changedField.GetValue(progress)!;
@@ -74,6 +91,11 @@ internal static partial class Scenarios
                 close = editor.TryCloseProjectAsync();
                 var busy = progress.GetType().GetField("Busy")!;
                 WaitFor(() => (bool)busy.GetValue(progress)!, "Close did not start its checkpoint.");
+                Harness.Check(network.MemberCount(id) == 1, "Close must stop receiving before folder export.");
+                networkPeer.Project.Append("Remote after disconnect");
+                Harness.RunFor(200);
+                Harness.Check(!openConnection.Shared.Text("script").ToString()!.Contains("Remote after disconnect"),
+                    "A disconnected closing replica must not apply later peer updates.");
                 Harness.Wait(editor.SetProjectDetailsAsync(id, "On close", false));
                 var connection = (ProjectConnection)progress.GetType().GetField("Connection")!.GetValue(progress)!;
                 var peerOpen = ProjectConnection.OpenLocalAsync(id, Path.Combine(Harness.Directory, "peer"));
@@ -99,11 +121,15 @@ internal static partial class Scenarios
             Harness.Check(File.ReadAllText(Path.Combine(folderPath, "script.md")).Contains("Remote update during export"),
                 "The linked folder must contain the remote update received during close.");
             CheckName("On close");
+            var exported = File.ReadAllText(Path.Combine(folderPath, "script.md"));
+            Harness.Check(exported.Contains("Remote after failed close") && !exported.Contains("Remote after disconnect"),
+                "The final export must include received peer changes and exclude changes after disconnect.");
         }
         finally
         {
             if (Directory.Exists(missingPath) && !Directory.Exists(folderPath)) Directory.Move(missingPath, folderPath);
             Harness.Wait(editor.CloseProjectAsync());
+            if (networkPeer is not null) Harness.Wait(networkPeer.DisposeAsync().AsTask());
             window.Close();
         }
         return;
@@ -125,3 +151,8 @@ internal static partial class Scenarios
     }
 }
 
+
+internal sealed class SavingTransportFactory(BcrdtInMemoryNetwork network) : IBcrdtTransportFactory
+{
+    public IBcrdtTransport Create(string documentId) => network.CreateTransport(documentId);
+}
