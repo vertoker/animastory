@@ -80,6 +80,24 @@ public sealed partial class EditorView
             () => { state.Previous = next; state.Local = Math.Max(state.Local, changed); state.MetadataSaved = Math.Max(state.MetadataSaved, metadataRevision); state.LastSave = DateTimeOffset.UtcNow; });
     }
 
+    private async Task SaveBeforeReleaseAsync(SaveProgress state, string id)
+    {
+        var deadline = Environment.TickCount64 + 15000;
+        while (true)
+        {
+            while (state.Busy && Environment.TickCount64 < deadline) await Task.Delay(25);
+            if (state.Busy || Environment.TickCount64 >= deadline)
+                throw new IOException(EditorStrings.Get("Saving is still in progress"));
+            var revision = Interlocked.Read(ref state.Changed);
+            if (!ProjectSavePolicy.NeedsCheckpoint(state.Local, revision, state.MetadataSaved,
+                Interlocked.Read(ref state.MetadataChanged), folderLink is not null, state.Folder, state.MetadataFolder)) return;
+            state.Busy = true;
+            try { await SaveCheckpointAsync(state, id, revision); }
+            finally { state.Busy = false; UpdateProjectSaveStatus(); }
+            // Changes can arrive while a folder provider is writing: check again before release.
+        }
+    }
+
     private async Task SaveProjectFromShortcutAsync()
     {
         try
