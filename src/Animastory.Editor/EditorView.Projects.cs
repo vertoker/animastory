@@ -273,6 +273,6 @@ public sealed partial class EditorView
     private async void OnFolderTimer(object? sender, EventArgs args)
     {
         if (switching || folderWriter.CurrentCount == 0 || connection is not { } current || currentId is not { } id) return;
-        await FlushFolderAsync(current, id, folderLink, force: false);
+        await SavePendingChangesAsync();
     }
 }

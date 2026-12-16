@@ -17,6 +17,8 @@ public sealed partial class EditorView
         public long Confirmed;
         public bool Busy;
         public DateTimeOffset RetryServerAfter;
+        public DateTimeOffset LastSave = DateTimeOffset.UtcNow;
+        public ProjectBackup? Previous;
     }
 
     private void MarkProjectChange()
@@ -48,6 +50,23 @@ public sealed partial class EditorView
 
     private async void OnSaveTimer(object? sender, EventArgs args) => await SavePendingChangesAsync();
 
+    private async Task SaveCheckpointAsync(SaveProgress state, string id, long changed)
+    {
+        var directory = Path.Combine(WorkspaceRoot, id);
+        var next = await ProjectBackups.CaptureAsync(state.Connection, id, directory);
+        if (settings.BackupsEnabled && state.Previous is { } previous && state.Local < changed)
+        {
+            try { ProjectBackups.SavePrevious(directory, previous, settings.BackupLimit, DateTimeOffset.UtcNow); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { NotifyAction(EditorStrings.Format("Could not create project backup: {0}", error.Message), error: true); }
+        }
+        await state.Connection.Shared.FlushAsync();
+        if (folderLink is not null) await FlushFolderAsync(state.Connection, id, folderLink, force: false);
+        state.Previous = next;
+        state.Local = Math.Max(state.Local, changed);
+        state.LastSave = DateTimeOffset.UtcNow;
+    }
+
     private async Task SaveProjectFromShortcutAsync()
     {
         try
@@ -61,8 +80,8 @@ public sealed partial class EditorView
             try
             {
                 var changed = Interlocked.Read(ref state.Changed);
-                await state.Connection.Shared.FlushAsync();
-                state.Local = Math.Max(state.Local, changed);
+                if (currentId is not { } id) return;
+                await SaveCheckpointAsync(state, id, changed);
                 if (saveProgress == state) NotifyAction(EditorStrings.Get("Saved locally"));
             }
             finally { state.Busy = false; UpdateProjectSaveStatus(); }
@@ -78,7 +97,10 @@ public sealed partial class EditorView
         if (switching || lifetime.IsCancellationRequested || saveProgress is not { Busy: false } state ||
             currentId is not { } id) return;
         var changed = Interlocked.Read(ref state.Changed);
-        if (state.Local >= changed && (state.Confirmed >= changed ||
+        var due = settings.AutosaveMode == "After each action" || settings.AutosaveMode == "Timed" &&
+            DateTimeOffset.UtcNow - state.LastSave >= TimeSpan.FromMinutes(settings.AutosaveMinutes);
+        var needsLocalSave = state.Local < changed || folderLink is not null && state.Folder < changed;
+        if ((!due || !needsLocalSave) && (state.Confirmed >= changed ||
             !state.Connection.CanConfirmServerSave || DateTimeOffset.UtcNow < state.RetryServerAfter ||
             !state.Connection.Shared.IsSynced))
             return;
@@ -86,11 +108,8 @@ public sealed partial class EditorView
         state.Busy = true;
         try
         {
-            if (state.Local < changed)
-            {
-                await state.Connection.Shared.FlushAsync();
-                state.Local = changed;
-            }
+            if (due && needsLocalSave)
+                await SaveCheckpointAsync(state, id, changed);
             if (state.Connection.CanConfirmServerSave && state.Connection.Shared.IsSynced &&
                 state.Confirmed < changed && DateTimeOffset.UtcNow >= state.RetryServerAfter)
             {
@@ -100,7 +119,7 @@ public sealed partial class EditorView
             }
         }
         catch (Exception error) when (error is IOException or HttpRequestException or
-            TimeoutException or OperationCanceledException or InvalidOperationException or FormatException or ArgumentException)
+            TimeoutException or OperationCanceledException or InvalidOperationException or FormatException or ArgumentException or UnauthorizedAccessException)
         {
             // An unconfirmed revision stays dirty and is retried while the project remains open.
         }

@@ -16,6 +16,10 @@ internal sealed class AppSettings
 {
     private static readonly string DefaultFilePath = Path.Combine(AppData.Root, "settings.json");
     private string filePath = DefaultFilePath;
+    public string AutosaveMode { get; set; } = "Timed";
+    public int AutosaveMinutes { get; set; } = 1;
+    public bool BackupsEnabled { get; set; } = true;
+    public int BackupLimit { get; set; } = 5;
     public int ScriptZoom { get; set; } = 100;
     public bool WordWrap { get; set; } = true;
     public bool FollowTimeline { get; set; } = true;
@@ -33,6 +37,9 @@ internal sealed class AppSettings
             if (value is not null)
             {
                 value.filePath = path;
+                if (value.AutosaveMode is not ("Timed" or "Manual" or "After each action")) value.AutosaveMode = "Timed";
+                value.AutosaveMinutes = Math.Clamp(value.AutosaveMinutes, 1, 1440);
+                value.BackupLimit = Math.Clamp(value.BackupLimit, 0, 1000);
                 value.ScriptZoom = Math.Clamp(value.ScriptZoom, 60, 180);
                 value.Shortcuts ??= [];
                 if (!KeyboardProfiles.Names.Contains(value.KeyboardLayout)) value.KeyboardLayout = KeyboardProfiles.Auto;
@@ -193,7 +200,7 @@ public sealed partial class EditorView
         string L(string value) => EditorStrings.Get(value);
         settingsLanguage = EditorStrings.Language;
         var detail = new ContentControl();
-        var categories = compact ? new[] { "Interface", "Script" } : new[] { "Interface", "Script", "Controls", "Input devices" };
+        var categories = compact ? new[] { "Interface", "Script", "Saving" } : new[] { "Interface", "Script", "Saving", "Controls", "Input devices" };
         if (!categories.Contains(settingsCategory)) settingsCategory = "Interface";
         var navigation = new StackPanel { Orientation = compact ? Orientation.Horizontal : Orientation.Vertical, Spacing = 2 };
         var navButtons = new Dictionary<string, Button>();
@@ -290,6 +297,22 @@ public sealed partial class EditorView
             new Separator { Margin = new Thickness(0, 8) }, resetScript
         } });
 
+        string[] saveModes = ["Timed", "Manual", "After each action"];
+        var saveMode = new ComboBox { ItemsSource = saveModes.Select(L).ToArray(), SelectedIndex = Array.IndexOf(saveModes, settings.AutosaveMode), HorizontalAlignment = HorizontalAlignment.Stretch };
+        saveMode.SelectionChanged += (_, _) => { if (saveMode.SelectedIndex >= 0) { settings.AutosaveMode = saveModes[saveMode.SelectedIndex]; settings.Save(); } };
+        var saveMinutes = new NumericUpDown { Minimum = 1, Maximum = 1440, Value = settings.AutosaveMinutes, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+        saveMinutes.ValueChanged += (_, e) => { if (e.NewValue is decimal value) { settings.AutosaveMinutes = (int)value; settings.Save(); } };
+        var backups = new CheckBox { IsChecked = settings.BackupsEnabled };
+        backups.IsCheckedChanged += (_, _) => { settings.BackupsEnabled = backups.IsChecked == true; settings.Save(); };
+        var backupLimit = new NumericUpDown { Minimum = 0, Maximum = 1000, Value = settings.BackupLimit, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+        backupLimit.ValueChanged += (_, e) => { if (e.NewValue is decimal value) { settings.BackupLimit = (int)value; settings.Save(); } };
+        var savingPage = Page(new StackPanel { Spacing = 8, Children = {
+            Row("Autosave", saveMode, "Choose when to save project changes."),
+            Row("Autosave interval (minutes)", saveMinutes, "Save timed changes at this interval."),
+            Row("Project backups", backups, "Keep earlier project states for recovery."),
+            Row("Maximum backups", backupLimit, "Maximum saved backups per project. Zero keeps all backups.")
+        } });
+
         Control? controlsPage = null;
         Control? devicesPage = null;
         Control BuildDevices()
@@ -348,6 +371,7 @@ public sealed partial class EditorView
             detail.Content = category switch
             {
                 "Script" => scriptPage,
+                "Saving" => savingPage,
                 "Controls" => controlsPage ??= Page(BuildControlsPage()),
                 "Input devices" => devicesPage ??= BuildDevices(),
                 _ => interfacePage
