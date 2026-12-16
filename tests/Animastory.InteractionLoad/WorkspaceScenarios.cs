@@ -9,6 +9,47 @@ using AvaloniaEdit;
 
 internal static partial class Scenarios
 {
+    public static void MobileHistoryBar()
+    {
+        var editor = new EditorView(new FakeBackend(), compact: true);
+        var window = Harness.Show(editor, 390, 844);
+        try
+        {
+            Harness.Wait(editor.OpenFromProjectsAsync("mobile-history"));
+            var bar = editor.GetVisualDescendants().OfType<WorkspaceToolbar>().Single();
+            foreach (var width in new[] { 320, 360, 375, 390, 412, 430, 480, 720 })
+            {
+                window.Width = width;
+                window.UpdateLayout();
+                Harness.Pump();
+                var buttons = bar.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                Harness.Check(buttons.Contains(bar.Undo) && buttons.Contains(bar.Redo) && buttons.Contains(bar.Inspector),
+                    $"Core editing controls must remain visible at {width}.");
+                var areas = buttons.Select(b => new Rect(b.TranslatePoint(default, bar)!.Value, b.Bounds.Size)).OrderBy(a => a.X).ToArray();
+                Harness.Check(areas.All(r => r.Left >= 0 && r.Right <= bar.Bounds.Width + .5 && r.Height >= 40 && r.Width >= 40),
+                    $"Buttons must fit the touch bar at {width}. {string.Join(" | ", areas)}");
+                Harness.Check(areas.Zip(areas.Skip(1)).All(pair => pair.First.Right <= pair.Second.Left + .5 &&
+                    Math.Abs(pair.First.Center.Y - pair.Second.Center.Y) < 3), "Buttons should stay in a single non-overlapping row.");
+            }
+            window.Width = 390;
+            window.UpdateLayout();
+            editor.DesktopShowSection("Script");
+            Harness.Pump();
+            var script = editor.GetVisualDescendants().OfType<TextEditor>().Single();
+            script.TextArea.Focus();
+            window.KeyTextInput("A");
+            Harness.Pump();
+            Harness.Check(bar.Undo.IsEnabled && !bar.Redo.IsEnabled, "Script edits must enable the global undo action.");
+            Click(window, VisibleButton(editor, "Video"));
+            Click(window, bar.Undo);
+            Harness.Check(script.Text == "" && bar.Redo.IsEnabled, "Undo must reach the script from Video.");
+            Click(window, VisibleButton(editor, "Media"));
+            Click(window, bar.Redo);
+            Harness.Check(script.Text == "A", "Redo must restore the script from Media.");
+        }
+        finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+    }
+
     public static void WorkspaceStress()
     {
         var first = "workspace-a-" + Guid.NewGuid().ToString("N")[..8];

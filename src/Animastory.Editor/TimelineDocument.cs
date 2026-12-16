@@ -13,10 +13,15 @@ public sealed record TimelineTrack(Guid Id, MediaKind Kind, int Order,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Disabled = false);
 
 public readonly record struct ClipAppearance(double Scale, double X, double Y, double Opacity,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Rotation = 0)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Rotation = 0,
+    [property: JsonPropertyName("scaleY"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? VerticalScale = null)
 {
     public static ClipAppearance Default => new(1, 0, 0, 1);
-    internal bool IsValid => Scale is >= .1 and <= 4 && X is >= -1 and <= 1 && Y is >= -1 and <= 1 &&
+    // Older projects only store "scale". Keep that representation for uniform scaling.
+    [JsonIgnore] public double ScaleX => Scale;
+    [JsonIgnore] public double ScaleY => VerticalScale ?? Scale;
+    internal ClipAppearance WithScale(double x, double y) => this with { Scale = x, VerticalScale = x == y ? null : y };
+    internal bool IsValid => ScaleX is >= .1 and <= 4 && ScaleY is >= .1 and <= 4 && X is >= -1 and <= 1 && Y is >= -1 and <= 1 &&
         Opacity is >= 0 and <= 1 && Rotation is >= -180 and <= 180;
 }
 

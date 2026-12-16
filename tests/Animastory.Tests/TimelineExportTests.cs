@@ -52,13 +52,13 @@ public sealed class TimelineExportTests
             var samples = await Run("-ss", "0.8", "-i", wav, "-t", "0.1", "-f", "s16le", "pipe:1");
             Assert.Contains(samples, b => b != 0);
             var solo = Path.Combine(dir, "solo.mp4");
-            doc.SetAppearance(sc.Id, new ClipAppearance(.5, 0, 0, .5, 90));
+            doc.SetAppearance(sc.Id, new ClipAppearance(.5, 0, 0, .5, 90, .25));
             await TimelineExport.WriteAsync(doc, Resolve, solo, ExportKind.SilentVideo, upper.Id, null, default);
             var soloFrame = await Run("-ss", "1.2", "-i", solo, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1");
             Assert.True(soloFrame[pixel + 2] > 70 && soloFrame[pixel] < 15);
-            // A centred 480 × 360 image at a quarter turn now covers 360 × 480.
+            // A centred 480 × 180 image at a quarter turn now covers 180 × 480.
             Assert.True(soloFrame[(150 * 1280 + 640) * 3 + 2] > 70);
-            Assert.True(soloFrame[(360 * 1280 + 850) * 3 + 2] < 15);
+            Assert.True(soloFrame[(360 * 1280 + 760) * 3 + 2] < 15);
             doc.SetDisabled(upper.Id, true);
             var disabled = Path.Combine(dir, "disabled.mp4");
             await TimelineExport.WriteAsync(doc, Resolve, disabled, ExportKind.SilentVideo, null, null, default);

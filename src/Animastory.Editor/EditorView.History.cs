@@ -53,6 +53,6 @@ public sealed partial class EditorView
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested || current != connection) { }
         catch (Exception error) { NotifyAction(error.Message, error: true); }
-        finally { timeline.UpdateHistory(CanUndoEdit, CanRedoEdit); }
+        finally { toolbar.UpdateHistory(CanUndoEdit, CanRedoEdit); }
     }
 }

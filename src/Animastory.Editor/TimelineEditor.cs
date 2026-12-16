@@ -978,9 +978,9 @@ internal sealed partial class TimelineEditor : IDisposable
         var appearance = AppearanceFor(clip);
         display.Opacity = appearance.Opacity;
         var angle = appearance.Rotation * Math.PI / 180;
-        var c = Math.Cos(angle) * appearance.Scale;
-        var s = Math.Sin(angle) * appearance.Scale;
-        var matrix = new Matrix(c, s, -s, c,
+        var (s, c) = Math.SinCos(angle);
+        var matrix = new Matrix(c * appearance.ScaleX, s * appearance.ScaleX,
+            -s * appearance.ScaleY, c * appearance.ScaleY,
             appearance.X * picture.Bounds.Width, appearance.Y * picture.Bounds.Height);
         if (display.RenderTransform is MatrixTransform existing)
         {

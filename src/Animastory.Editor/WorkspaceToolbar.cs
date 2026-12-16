@@ -52,6 +52,8 @@ internal sealed class WorkspaceToolbar : Border
         Inspector = DockButton("Inspector", EditorIcons.Create(EditorIcon.Inspector), !compact);
         Projects = DockButton("Projects", EditorIcons.Create(EditorIcon.Projects), !compact);
         Settings = DockButton("Settings", EditorIcons.Create(EditorIcon.Settings));
+        Undo.Focusable = Redo.Focusable = false;
+        UpdateHistory(false, false);
         var right = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center,
@@ -59,20 +61,27 @@ internal sealed class WorkspaceToolbar : Border
         };
         var bar = new Grid { ColumnSpacing = compact ? 3 : 12, ColumnDefinitions = new ColumnDefinitions(compact ? "Auto,*,Auto" : "*,Auto,*"),
             Margin = compact ? new Thickness(5, 5) : new Thickness(12, 6) };
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Account } };
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = compact ? 0 : 2, Children = { Account } };
         if (compact)
         {
             right.Children.Add(Settings);
             var more = DockButton("More workspace actions", EditorIcons.Create(EditorIcon.More));
             more.IsVisible = false;
-            more.Flyout = new MenuFlyout { ItemsSource = new[] { MenuAction("Projects", Projects), MenuAction("Settings", Settings) } };
+            var profile = MenuAction("Account", Account);
+            var people = MenuAction("Session", session);
+            more.Flyout = new MenuFlyout { ItemsSource = new[] { profile, people, MenuAction("Projects", Projects), MenuAction("Settings", Settings) } };
             right.Children.Add(more);
             SizeChanged += (_, args) =>
             {
-                var narrow = args.NewSize.Width < 375;
-                Projects.IsVisible = Settings.IsVisible = !narrow;
-                more.IsVisible = narrow;
-                bar.ColumnSpacing = tabs.ColumnSpacing = right.Spacing = narrow ? 0 : 3;
+                var width = args.NewSize.Width;
+                // Keep all editing controls reachable in one row. Move only
+                // secondary destinations to the overflow menu on narrow phones.
+                profile.IsVisible = !(Account.IsVisible = width >= 365);
+                people.IsVisible = !(session.IsVisible = width >= 414);
+                Projects.IsVisible = Settings.IsVisible = width >= 465;
+                more.IsVisible = !Projects.IsVisible;
+                bar.ColumnSpacing = tabs.ColumnSpacing = right.Spacing = width < 380 ? 0 : 2;
+                Undo.MinWidth = Redo.MinWidth = width < 318 ? 38 : 44;
             };
         }
         if (!compact)
@@ -80,7 +89,10 @@ internal sealed class WorkspaceToolbar : Border
             project.MaxWidth = 160;
             project.TextTrimming = TextTrimming.CharacterEllipsis;
             left.Children.Add(project);
+            SizeChanged += (_, e) => project.MaxWidth = Math.Clamp((e.NewSize.Width - 314) / 2 - 146, 0, 160);
         }
+        left.Children.Add(Undo);
+        left.Children.Add(Redo);
         Grid.SetColumn(tabs, 1);
         Grid.SetColumn(right, 2);
         bar.Children.Add(left);
@@ -97,6 +109,13 @@ internal sealed class WorkspaceToolbar : Border
     public Button Inspector { get; }
     public Button Projects { get; }
     public Button Settings { get; }
+    public Button Undo { get; } = DockButton("Undo", EditorIcons.Create(EditorIcon.Undo));
+    public Button Redo { get; } = DockButton("Redo", EditorIcons.Create(EditorIcon.Redo));
+    public void UpdateHistory(bool canUndo, bool canRedo)
+    {
+        Undo.IsEnabled = canUndo;
+        Redo.IsEnabled = canRedo;
+    }
     public event Action<WorkspaceSection>? Selected;
 
     private static MenuItem MenuAction(string title, Button button)

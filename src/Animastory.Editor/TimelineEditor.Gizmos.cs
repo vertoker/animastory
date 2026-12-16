@@ -24,18 +24,7 @@ internal sealed partial class TimelineEditor
         handles = new TransformHandles(this, compact) { ZIndex = int.MaxValue, IsVisible = false, Focusable = true };
         Avalonia.Automation.AutomationProperties.SetName(handles, "Preview transform");
         picture.Children.Add(handles);
-        var tools = new Grid { ColumnDefinitions = new(compact ? "*,*,*,48,48" : "*,*,*"), ColumnSpacing = 3 };
-        if (compact)
-        {
-            // The timeline toolbar is covered by the inspector in portrait mode.
-            foreach (var redo in new[] { false, true })
-            {
-                var button = HistoryTool(redo);
-                button.MinHeight = 46;
-                Grid.SetColumn(button, redo ? 4 : 3);
-                tools.Children.Add(button);
-            }
-        }
+        var tools = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 3 };
         foreach (var (mode, icon, name) in new[]
         {
             (GizmoMode.Move, EditorIcon.Move, "Move (W)"), (GizmoMode.Rotate, EditorIcon.Rotate, "Rotate (E)"),
@@ -71,7 +60,8 @@ internal sealed partial class TimelineEditor
         private static readonly Pen Rim = new(Brush.Parse("#E0101D2D"), 2);
         private static readonly Pen Ring = new(EditorTheme.Accent, 4);
         private IPointer? pointer;
-        private Point origin, pivot;
+        private Point origin, pivot, screenOrigin;
+        private Vector axisX, axisY;
         private ClipAppearance initial;
         private Guid active;
         private int axis;
@@ -82,9 +72,21 @@ internal sealed partial class TimelineEditor
         private double HitRadius => compact ? 23 : 9;
         private double CenterRadius => compact ? 24 : 10;
 
-        // Keep the full touch target inside the preview when a layer reaches an edge.
-        private int DirectionX(Point center) => compact && center.X + Radius + HitRadius > Bounds.Width ? -1 : 1;
-        private int DirectionY(Point center) => compact && center.Y < Radius + HitRadius ? 1 : -1;
+        // Scale follows the layer's axes. Move follows screen axes. Pick an inward
+        // direction at an edge, then keep it stable until the gesture is over.
+        private (Vector X, Vector Y) Directions(Point center, double rotation)
+        {
+            var (sin, cos) = Math.SinCos(Mode == GizmoMode.Scale ? rotation * Math.PI / 180 : 0);
+            Vector Inward(Vector unit)
+            {
+                if (!compact) return unit;
+                var area = new Rect(Bounds.Size).Deflate(HitRadius);
+                var offset = unit * Radius;
+                if (area.Contains(center + offset)) return unit;
+                return Vector.Dot((Vector)(area.Center - center), unit) < 0 ? -unit : unit;
+            }
+            return (Inward(new Vector(cos, sin)), Inward(new Vector(sin, -cos)));
+        }
 
         private IEnumerable<(TimelineTrack Track, TimelineClip Clip, Rect Box)> VisibleLayers()
         {
@@ -98,10 +100,11 @@ internal sealed partial class TimelineEditor
                 if (size.Width <= 0 || size.Height <= 0) size = Bounds.Size;
                 if (size.Width <= 0 || size.Height <= 0) continue;
                 var a = owner.AppearanceFor(clip);
-                var factor = Math.Min(Bounds.Width / size.Width, Bounds.Height / size.Height) * a.Scale;
+                var factor = Math.Min(Bounds.Width / size.Width, Bounds.Height / size.Height);
+                var width = size.Width * factor * a.ScaleX;
+                var height = size.Height * factor * a.ScaleY;
                 var center = new Point((.5 + a.X) * Bounds.Width, (.5 + a.Y) * Bounds.Height);
-                yield return (t, clip, new Rect(center.X - size.Width * factor / 2, center.Y - size.Height * factor / 2,
-                    size.Width * factor, size.Height * factor));
+                yield return (t, clip, new Rect(center.X - width / 2, center.Y - height / 2, width, height));
             }
         }
 
@@ -120,7 +123,8 @@ internal sealed partial class TimelineEditor
             {
                 if (clip.Id != id) continue;
                 var center = box.Center;
-                Point Corner(Point p) => Rotate(p, center, owner.AppearanceFor(clip).Rotation);
+                var rotation = owner.AppearanceFor(clip).Rotation;
+                Point Corner(Point p) => Rotate(p, center, rotation);
                 var pts = new[] { Corner(box.TopLeft), Corner(box.TopRight), Corner(box.BottomRight), Corner(box.BottomLeft) };
                 void Square(Point p, IBrush color)
                 {
@@ -133,15 +137,17 @@ internal sealed partial class TimelineEditor
                     if (Mode == GizmoMode.Scale) Square(pts[i], Brushes.White);
                 }
                 var r = Radius;
-                var dx = DirectionX(center);
-                var dy = DirectionY(center);
-                var x = center + new Vector(dx * r, 0);
-                var y = center + new Vector(0, dy * r);
+                var (dirX, dirY) = pointer is not null ? (axisX, axisY) : Directions(center, rotation);
+                var x = center + dirX * r;
+                var y = center + dirY * r;
                 if (Mode == GizmoMode.Rotate)
                 {
                     if (compact) dc.DrawEllipse(null, Halo, center, r, r);
                     dc.DrawEllipse(null, compact ? Ring : Outline, center, r, r);
-                    if (compact) dc.DrawEllipse(Brushes.White, Rim, x, 10, 10);
+                    var grip = Rotate(center + new Vector(r, 0), center, rotation);
+                    dc.DrawLine(Outline, center, grip);
+                    var handleSize = compact ? 10 : 5;
+                    dc.DrawEllipse(Brushes.White, Rim, grip, handleSize, handleSize);
                 }
                 else
                 {
@@ -154,21 +160,16 @@ internal sealed partial class TimelineEditor
                         var width = compact ? 10 : 5;
                         foreach (var sign in new[] { -1, 1 })
                         {
-                            dc.DrawLine(h, x, x + new Vector(-dx * length, width * sign));
-                            dc.DrawLine(v, y, y + new Vector(width * sign, -dy * length));
+                            dc.DrawLine(h, x, x + new Vector(-dirX.X * length, width * sign));
+                            dc.DrawLine(v, y, y + new Vector(width * sign, -dirY.Y * length));
                         }
                     }
                     if (compact) Axes(Halo, Halo);
                     Axes(horizontal, vertical);
-                    if (Mode == GizmoMode.Scale && compact)
+                    if (Mode == GizmoMode.Scale)
                     {
                         Square(x, horizontal.Brush!);
                         Square(y, vertical.Brush!);
-                    }
-                    else if (Mode == GizmoMode.Scale)
-                    {
-                        dc.DrawEllipse(Brushes.White, Outline, x, 4, 4);
-                        dc.DrawEllipse(Brushes.White, Outline, y, 4, 4);
                     }
                 }
                 if (compact)
@@ -186,10 +187,12 @@ internal sealed partial class TimelineEditor
             if (pointer is not null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
             Focus();
             origin = e.GetPosition(this);
+            screenOrigin = e.GetPosition(TopLevel.GetTopLevel(this));
             var layers = VisibleLayers().ToArray();
             // The selected layer's handles remain grabbable over another layer.
             var target = layers.FirstOrDefault(l => l.Clip.Id == owner.selected &&
                 IsHandle(origin, l.Box, owner.AppearanceFor(l.Clip).Rotation));
+            var grabbed = target.Clip is not null;
             if (target.Clip is null)
                 target = layers.FirstOrDefault(l =>
                 {
@@ -204,21 +207,30 @@ internal sealed partial class TimelineEditor
             pivot = target.Box.Center;
             var v = (Vector)(origin - pivot);
             dragged = false;
-            axis = Mode != GizmoMode.Move || v.Length < CenterRadius ? 0 :
-                Along(DirectionX(pivot) * v.X, v.Y) ? 1 : Along(DirectionY(pivot) * v.Y, v.X) ? 2 : 0;
+            (axisX, axisY) = Directions(pivot, initial.Rotation);
+            axis = grabbed ? AxisAt(v, axisX, axisY) : 0;
             pointer = e.Pointer;
             pointer.Capture(this);
             owner.BeginAppearanceGesture();
             e.Handled = true;
         }
 
-        private bool Along(double x, double y) => x >= 0 && x < Radius + HitRadius && Math.Abs(y) < HitRadius;
+        private int AxisAt(Vector v, Vector x, Vector y)
+        {
+            if (Mode == GizmoMode.Rotate || v.Length < CenterRadius) return 0;
+            var u = Vector.Dot(v, x);
+            var w = Vector.Dot(v, y);
+            bool Along(double along, double across) => along > 0 && along < Radius + HitRadius &&
+                Math.Abs(across) < HitRadius && Math.Abs(across) < along;
+            return Along(u, w) ? 1 : Along(w, u) ? 2 : 0;
+        }
         private bool IsHandle(Point p, Rect box, double degrees)
         {
             var v = (Vector)(p - box.Center);
             if (v.Length < CenterRadius) return true;
             if (Mode == GizmoMode.Rotate) return Math.Abs(v.Length - Radius) < HitRadius;
-            if (Along(DirectionX(box.Center) * v.X, v.Y) || Along(DirectionY(box.Center) * v.Y, v.X)) return true;
+            var (x, y) = Directions(box.Center, degrees);
+            if (AxisAt(v, x, y) != 0) return true;
             if (Mode != GizmoMode.Scale) return false;
             var local = Rotate(p, box.Center, -degrees) - box.Center;
             return Math.Abs(Math.Abs(local.X) - box.Width / 2) <= HitRadius &&
@@ -230,18 +242,33 @@ internal sealed partial class TimelineEditor
         private void ApplyDrag(PointerEventArgs e)
         {
             if (e.Pointer != pointer || owner.selected != active || Bounds.Width <= 0 || Bounds.Height <= 0) return;
-            var p = e.GetPosition(this);
-            var delta = p - origin;
+            // Selecting a layer can resize the preview under the finger.
+            var delta = (Vector)(e.GetPosition(TopLevel.GetTopLevel(this)) - screenOrigin);
+            var p = origin + delta;
             var from = (Vector)(origin - pivot);
             var to = (Vector)(p - pivot);
-            if (!dragged && (compact ? ((Vector)delta).Length < 3 : delta == default)) return;
+            if (!dragged && (compact ? delta.Length < 3 : delta == default)) return;
             dragged = true;
-            var ratio = from.Length > CenterRadius ? to.Length / from.Length : Math.Exp((delta.X - delta.Y) / 120);
+            ClipAppearance Resize()
+            {
+                // A perpendicular movement must not change the dimension being dragged.
+                if (axis != 0)
+                {
+                    var direction = axis == 1 ? axisX : axisY;
+                    var factor = Vector.Dot(to, direction) / Vector.Dot(from, direction);
+                    double Stretch(double value) => Math.Clamp(Math.Round(value * factor, 2), .1, 4);
+                    return axis == 1 ? initial.WithScale(Stretch(initial.ScaleX), initial.ScaleY)
+                        : initial.WithScale(initial.ScaleX, Stretch(initial.ScaleY));
+                }
+                var ratio = from.Length > CenterRadius ? to.Length / from.Length : Math.Exp((delta.X - delta.Y) / 120);
+                ratio = Math.Clamp(ratio, .1 / Math.Min(initial.ScaleX, initial.ScaleY), 4 / Math.Max(initial.ScaleX, initial.ScaleY));
+                return initial.WithScale(Math.Round(initial.ScaleX * ratio, 4), Math.Round(initial.ScaleY * ratio, 4));
+            }
             var degrees = from.Length > CenterRadius ? (Math.Atan2(to.Y, to.X) - Math.Atan2(from.Y, from.X)) * 180 / Math.PI : delta.X;
             var next = Mode switch
             {
                 GizmoMode.Rotate => initial with { Rotation = Math.Round(Math.IEEERemainder(initial.Rotation + degrees, 360), 2) },
-                GizmoMode.Scale => initial with { Scale = Math.Clamp(Math.Round(initial.Scale * ratio, 2), .1, 4) },
+                GizmoMode.Scale => Resize(),
                 _ => initial with
                 {
                     X = axis == 2 ? initial.X : Math.Clamp(initial.X + delta.X / Bounds.Width, -.5, .5),

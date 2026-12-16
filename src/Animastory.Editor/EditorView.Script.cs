@@ -290,7 +290,7 @@ public sealed partial class EditorView
 
     private void RefreshActions()
     {
-        timeline.UpdateHistory(CanUndoEdit, CanRedoEdit);
+        toolbar.UpdateHistory(CanUndoEdit, CanRedoEdit);
         if (narrationButton is { } narration) narration.IsEnabled = !narrationInProgress && !scriptDraftActive &&
             (scriptMode != ScriptMode.Source || ScriptLinksMarkdown.Read(script.Text ?? "").Valid);
         foreach (var tool in scriptTools) tool.IsEnabled = !script.IsReadOnly;

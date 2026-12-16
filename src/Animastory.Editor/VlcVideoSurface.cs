@@ -197,6 +197,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     internal void PublishStill()
     {
+        if (!pendingClear && stagedStill is null) return;
         if (pendingClear)
         {
             pendingClear = false;

@@ -85,12 +85,13 @@ public sealed partial class EditorView : UserControl
         timeline = new TimelineEditor(mediaBackend, compact) { AutoFollow = settings.FollowTimeline };
         timeline.SnapEnabled = settings.SnapEnabled;
         timeline.SnapChanged += value => { settings.SnapEnabled = value; settings.Save(); };
-        timeline.HistoryRequested += redo => _ = ReplayAsync(redo);
         EditorStrings.Bind(address, TextBox.PlaceholderTextProperty, "Server address");
         EditorStrings.Bind(projectId, TextBox.PlaceholderTextProperty, "Project ID");
         EditorStrings.Bind(token, TextBox.PlaceholderTextProperty, "Access token");
         sessionPanel = new SessionPanel(compact);
         toolbar = new WorkspaceToolbar(compact, sessionPanel.Button);
+        toolbar.Undo.Click += (_, _) => DesktopUndo();
+        toolbar.Redo.Click += (_, _) => DesktopRedo();
         pane = new WorkspacePane(compact);
         projects = new ProjectsView(this, compact);
         Background = EditorTheme.Canvas;

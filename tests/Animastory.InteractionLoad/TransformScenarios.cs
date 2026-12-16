@@ -98,8 +98,13 @@ internal static partial class Scenarios
             Finger(new Vector(100 - 70, -82), new Vector(70, 70));
             Harness.Check(Math.Abs(Visual().Rotation + 90) < 1, "Touch must rotate through a quarter turn.");
             timeline.SetGizmo(TimelineEditor.GizmoMode.Scale);
-            Finger(new Vector(100 - 70, -82), new Vector(35, 0));
-            Harness.Check(Math.Abs(Visual().Scale - .5) < .02, "The scale grip should work after rotation.");
+            // After a -90° turn the horizontal handle resizes the local Y axis.
+            Finger(new Vector(100 - 70, -82), new Vector(35, 14));
+            Harness.Check(Visual().ScaleX == 1 && Math.Abs(Visual().ScaleY - .5) < .02, "The rotated Y handle must leave X unchanged.");
+            Finger(new Vector(100, -82 + 70), new Vector(-9, -21));
+            Harness.Check(Math.Abs(Visual().ScaleX - .7) < .02 && Math.Abs(Visual().ScaleY - .5) < .02, "The rotated X handle must leave Y unchanged.");
+            var transform = ((Avalonia.Media.MatrixTransform)backend.Video.RenderTransform!).Matrix;
+            Harness.Check(Math.Abs(transform.M12 + .7) < .02 && Math.Abs(transform.M21 - .5) < .02, "Stretch each local axis before rotating the preview.");
         }
         finally { window.Close(); timeline.Dispose(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
     }
@@ -204,10 +209,27 @@ internal static partial class Scenarios
             Harness.Check(Math.Abs(Clip().Visual.Rotation - 90) < 1, "E rotates the object by a quarter turn.");
             Undo();
             Key(PhysicalKey.R);
-            Drag(gizmo, new Vector(55, 0), new Vector(-25, 0));
+            Drag(gizmo, new Vector(55, 0), new Vector(-25, 19));
             Harness.Wait(timeline.FlushAppearancesAsync());
-            Harness.Check(Clip().Visual.Scale is > .5 and < .6, "R scales around the pivot.");
+            Harness.Check(Clip().Visual.ScaleX is > .5 and < .6 && Clip().Visual.ScaleY == 1, "The red handle must only scale X.");
+            Drag(gizmo, new Vector(0, -55), new Vector(20, 33));
+            Harness.Wait(timeline.FlushAppearancesAsync());
+            Harness.Check(Clip().Visual.ScaleX is > .5 and < .6 && Clip().Visual.ScaleY == .4, "The green handle must only scale Y.");
+            Click(window, VisibleButton(view, "Undo"));
+            Harness.Check(Clip().Visual.ScaleX is > .5 and < .6 && Clip().Visual.ScaleY == 1, "Global undo should only revert the second grip.");
+            Click(window, VisibleButton(view, "Redo"));
+            Harness.Check(Clip().Visual.ScaleY == .4, "Global redo should restore the stretch.");
             Undo();
+            Undo();
+            Harness.Check(Clip().Visual == ClipAppearance.Default, "A second undo restores both dimensions.");
+            Field("Scale X percent").Value = 80;
+            Field("Scale Y percent").Value = 40;
+            Harness.Wait(timeline.FlushAppearancesAsync());
+            Harness.Check(Clip().Visual.ScaleX == .8 && Clip().Visual.ScaleY == .4, "Separate numeric scale fields must reach the model.");
+            Drag(gizmo, new Vector(0, 0), new Vector(30, 0));
+            Harness.Wait(timeline.FlushAppearancesAsync());
+            Harness.Check(Math.Abs(Clip().Visual.ScaleX / Clip().Visual.ScaleY - 2) < .001, "The centre grip must preserve the new proportions.");
+            Undo(); Undo();
             Field("Opacity percent").Value = 30;
             Undo();
             Harness.Check(Clip().Visual.Opacity == 1, "Opacity should be undoable.");

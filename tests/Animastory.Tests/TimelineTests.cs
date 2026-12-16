@@ -110,7 +110,13 @@ public sealed class TimelineTests
             var timeline = new TimelineDocument();
             var original = timeline.Append(new MediaAsset("picture.mp4", "Picture", MediaKind.Video, 4000, false));
             var voice = timeline.Append(new MediaAsset("voice.wav", "Voice", MediaKind.Audio, 4000, true));
-            var appearance = new ClipAppearance(.65, .25, -.1, .4);
+            var uniform = new ClipAppearance(.65, .25, -.1, .4);
+            Assert.True(timeline.SetAppearance(original.Id, uniform));
+            timeline.Save(path);
+            Assert.DoesNotContain("scaleY", File.ReadAllText(path));
+            Assert.Equal(.65, TimelineDocument.Load(path).FindClip(original.Id)!.Visual.ScaleY);
+            var appearance = uniform.WithScale(.65, .35);
+            Assert.False(timeline.SetAppearance(original.Id, uniform.WithScale(.65, 5)));
             Assert.Equal(ClipAppearance.Default, original.Visual);
             Assert.False(timeline.SetAppearance(voice.Id, appearance));
             Assert.False(timeline.SetAppearance(original.Id, appearance with { Opacity = 1.5 }));

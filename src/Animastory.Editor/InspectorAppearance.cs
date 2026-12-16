@@ -11,7 +11,8 @@ namespace Animastory;
 
 internal sealed class InspectorAppearance : StackPanel
 {
-    private readonly Slider scale = MakeSlider("Scale", 10, 400, 100);
+    private readonly Slider scaleX = MakeSlider("Scale X", 10, 400, 100);
+    private readonly Slider scaleY = MakeSlider("Scale Y", 10, 400, 100);
     private readonly NumericUpDown x = Number("Position X", 0, 100, 50);
     private readonly NumericUpDown y = Number("Position Y", 0, 100, 50);
     private readonly NumericUpDown angle = Number("Rotation", -180, 180, 0);
@@ -36,7 +37,8 @@ internal sealed class InspectorAppearance : StackPanel
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { title, reset } };
         Grid.SetColumn(reset, 1);
         Children.Add(header);
-        Children.Add(Field("Scale", scale));
+        Children.Add(Field("Scale X", scaleX));
+        Children.Add(Field("Scale Y", scaleY));
         Children.Add(EditorStrings.Label("Position", 11));
         var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 7 };
         var horizontal = Axis("X", x);
@@ -73,7 +75,8 @@ internal sealed class InspectorAppearance : StackPanel
     public void Set(ClipAppearance appearance)
     {
         syncing = true;
-        scale.Value = appearance.Scale * 100;
+        scaleX.Value = appearance.ScaleX * 100;
+        scaleY.Value = appearance.ScaleY * 100;
         displayed = appearance;
         x.Value = Math.Clamp(50m + (decimal)appearance.X * 100, 0, 100);
         y.Value = Math.Clamp(50m - (decimal)appearance.Y * 100, 0, 100);
@@ -228,9 +231,10 @@ internal sealed class InspectorAppearance : StackPanel
         // Legacy projects may use off-canvas centres. Editing opacity must not move them.
         var dx = (double)((horizontal - 50) / 100);
         var dy = (double)((50 - vertical) / 100);
-        displayed = new ClipAppearance(scale.Value / 100,
+        displayed = new ClipAppearance(scaleX.Value / 100,
             Math.Clamp(displayed.X, -.5, .5) == dx ? displayed.X : dx,
-            Math.Clamp(displayed.Y, -.5, .5) == dy ? displayed.Y : dy, opacity.Value / 100, (double)degrees);
+            Math.Clamp(displayed.Y, -.5, .5) == dy ? displayed.Y : dy, opacity.Value / 100, (double)degrees,
+            scaleX.Value == scaleY.Value ? null : scaleY.Value / 100);
         Changed?.Invoke(displayed);
     }
 

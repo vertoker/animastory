@@ -10,20 +10,23 @@ corner is 100%, 100%. Saved files retain their original centre-relative offset f
 | --- | --- | --- |
 | Move | W | Drag the centre freely, or use one arrow for a single axis. |
 | Rotate | E | Drag around the ring. Drag sideways from its centre for finer control. |
-| Scale | R | Drag a corner or a coloured grip towards or away from the centre. |
+| Scale | R | Red changes width, green changes height. Drag a corner or the centre to keep the current proportions. |
 
-On phones the controls have larger touch targets. Arrows turn inward at the edge of
-the picture. Undo and redo are also available beside the tools when the inspector
-covers the timeline. A drag is a single edit. Escape cancels an active drag on desktop.
+Scale X and Scale Y can also be edited separately in the inspector. Their axes rotate
+with the layer. The rotation grip shows the angle. Move always uses the screen axes.
+On phones the controls have larger touch targets and turn inward at the picture edge.
+A drag is a single edit. Escape cancels an active drag on desktop.
 
 ## Timeline and panels
 
 - Drag a timing label for a non-destructive preview. Releasing commits the edit.
   The magnet snaps to nearby edges on the target track. Its state is remembered.
 - The toolbar has controls for import, track creation, splitting, trimming to the playhead
-  and removal. Use Ctrl+Z to undo and Ctrl+Shift+Z or Ctrl+Y to redo by default.
+  and removal. Undo and redo live on the bottom workspace bar. Use Ctrl+Z to undo
+  and Ctrl+Shift+Z or Ctrl+Y to redo by default.
   The history holds up to 500 local changes during the editing session.
-- Paused seeks hold back the image overlay change until the requested video frame is ready.
+- Paused seeks publish decoded video frames and image overlays together. When exact
+  extraction fails the editor falls back to the live decoder.
 - Expand Script or Media to work with the entire editor area. Restore with the same button,
   Escape or Android Back. On desktop click the settings gear again to return to the
   previous screen. The version is in Settings → Interface.
@@ -46,6 +49,8 @@ The headless interaction suite covers the following scenarios without desktop in
 
 - `TransformHistory` checks transforms, undo and redo, the timing preview, split, snap and panel expansion.
 - `PausedComposite` checks delayed frame delivery, reverse seeks and touch gestures at phone width.
+- `CoherentVideoLayers` checks that two decoders publish the same paused position together.
+- `MobileHistoryBar` checks eight phone widths and undo across workspace tabs.
 - `WorkspaceStress` checks the settings gear from the script and the project picker at two window sizes.
 - `ScrollbarGestures` checks both axes, hit areas, wheel direction and contraction.
 - `ProjectSaving` checks local and linked saves, a write failure and reconnection to a peer.

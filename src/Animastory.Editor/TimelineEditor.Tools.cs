@@ -14,27 +14,6 @@ internal sealed partial class TimelineEditor
     private readonly Button head = Tool(EditorIcon.TrimLeft, "Trim start to playhead");
     private readonly Button tail = Tool(EditorIcon.TrimRight, "Trim end to playhead");
     private readonly Button trash = Tool(EditorIcon.Delete, "Remove clip");
-    internal event Action<bool>? HistoryRequested;
-    private readonly List<(Button Button, bool Redo)> historyButtons = [];
-
-    private Button HistoryTool(bool redo)
-    {
-        var button = redo ? Tool(EditorIcon.Redo, "Redo") : Tool(EditorIcon.Undo, "Undo");
-        button.IsEnabled = false;
-        historyButtons.Add((button, redo));
-        button.Click += (_, _) =>
-        {
-            if (surface.IsEffectivelyVisible) surface.Focus();
-            HistoryRequested?.Invoke(redo);
-        };
-        return button;
-    }
-
-    internal void UpdateHistory(bool canUndo, bool canRedo)
-    {
-        foreach (var (button, redo) in historyButtons) button.IsEnabled = redo ? canRedo : canUndo;
-    }
-
     internal event Action<bool>? SnapChanged;
     private Action? cancelTiming;
     internal readonly Button ExpandLibrary = Tool(EditorIcon.Expand, "Expand panel");
@@ -59,8 +38,6 @@ internal sealed partial class TimelineEditor
 
     private Control BuildTools(bool compact)
     {
-        var undo = HistoryTool(false);
-        var redo = HistoryTool(true);
         SnapEnabled = true;
         magnet.Click += (_, _) => { SnapEnabled = !SnapEnabled; SnapChanged?.Invoke(SnapEnabled); };
         void Edit(AppCommand command)
@@ -75,7 +52,7 @@ internal sealed partial class TimelineEditor
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2,
-            Children = { add, tracksMenu, magnet, blade, undo, redo, head, tail, trash }
+            Children = { add, tracksMenu, magnet, blade, head, tail, trash }
         };
         if (compact)
             foreach (var b in row.Children) b.MinHeight = b.MinWidth = 42;

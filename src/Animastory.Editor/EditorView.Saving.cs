@@ -40,7 +40,7 @@ public sealed partial class EditorView
 
     private void UpdateProjectSaveStatus()
     {
-        timeline.UpdateHistory(CanUndoEdit, CanRedoEdit);
+        toolbar.UpdateHistory(CanUndoEdit, CanRedoEdit);
         var state = saveProgress;
         var changed = state is null ? 0 : Interlocked.Read(ref state.Changed);
         var metadataChanged = state is null ? 0 : Interlocked.Read(ref state.MetadataChanged);
