@@ -95,6 +95,10 @@ internal static partial class Scenarios
             Finger(new Vector(152 - 68, -82 + 17), new Vector(-52, 30));
             Harness.Check(Visual().X < edge.X && Visual().Y == edge.Y, "The inward handle at the right edge must still lock Y.");
             timeline.SetGizmo(TimelineEditor.GizmoMode.Rotate);
+            Finger(new Vector(100 - 70, -82), new Vector(73, 0));
+            Harness.Check(Math.Abs(Visual().Rotation) < .1, "Releasing over the pivot must not reverse the layer.");
+            Finger(new Vector(100 - 70, -82), new Vector(106, 0));
+            Harness.Check(Math.Abs(Visual().Rotation) < .1, "Leaving the pivot on the far side must resume without a half turn.");
             Finger(new Vector(100 - 70, -82), new Vector(70, 70));
             Harness.Check(Math.Abs(Visual().Rotation + 90) < 1, "Touch must rotate through a quarter turn.");
             timeline.SetGizmo(TimelineEditor.GizmoMode.Scale);

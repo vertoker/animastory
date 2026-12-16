@@ -20,6 +20,9 @@ internal sealed class InspectorAppearance : StackPanel
     private readonly Slider opacity = MakeSlider("Opacity", 0, 100, 100);
     private bool syncing;
     private readonly List<Action> cancelGestures = [];
+    private readonly StackPanel sizes = new() { Spacing = 6 };
+    private readonly StackPanel position = new() { Spacing = 6 };
+    private readonly Grid rotationField;
 
     public InspectorAppearance()
     {
@@ -37,22 +40,24 @@ internal sealed class InspectorAppearance : StackPanel
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { title, reset } };
         Grid.SetColumn(reset, 1);
         Children.Add(header);
-        Children.Add(Field("Scale X", scaleX));
-        Children.Add(Field("Scale Y", scaleY));
-        Children.Add(EditorStrings.Label("Position", 11));
+        sizes.Children.Add(Field("Scale X", scaleX));
+        sizes.Children.Add(Field("Scale Y", scaleY));
+        position.Children.Add(EditorStrings.Label("Position", 11));
         var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 7 };
         var horizontal = Axis("X", x);
         var vertical = Axis("Y", y);
         Grid.SetColumn(vertical, 1);
         fields.Children.Add(horizontal);
         fields.Children.Add(vertical);
-        Children.Add(fields);
+        position.Children.Add(fields);
         var rotation = NumericScrub.Label(EditorStrings.Label("Rotation", 12), angle, 1,
             started: () => GestureStarted?.Invoke(), completed: ok => GestureCompleted?.Invoke(ok), registerCancel: cancelGestures.Add);
         var degrees = EditorTheme.Label("°", 12);
         Grid.SetColumn(angle, 1);
         Grid.SetColumn(degrees, 2);
-        Children.Add(new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 5, Children = { rotation, angle, degrees } });
+        rotationField = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 5, Children = { rotation, angle, degrees } };
+        Children.Add(new Grid { RowDefinitions = new("Auto,Auto,Auto"), RowSpacing = 6, Children = { sizes, position, rotationField } });
+        Prioritize(TimelineEditor.GizmoMode.Scale);
         angle.ValueChanged += (_, _) => Report();
         x.FormatString = y.FormatString = angle.FormatString = "0.##";
         var rule = new Separator { Margin = new Thickness(0, 6, 0, 3) };
@@ -66,6 +71,14 @@ internal sealed class InspectorAppearance : StackPanel
     public event Action<ClipAppearance>? Changed;
     public event Action? GestureStarted;
     public event Action<bool>? GestureCompleted;
+
+    // Keep the active tool's values above the fold without recreating focused inputs.
+    public void Prioritize(TimelineEditor.GizmoMode mode)
+    {
+        Grid.SetRow(sizes, mode == TimelineEditor.GizmoMode.Scale ? 0 : 1);
+        Grid.SetRow(position, mode == TimelineEditor.GizmoMode.Move ? 0 : mode == TimelineEditor.GizmoMode.Rotate ? 2 : 1);
+        Grid.SetRow(rotationField, mode == TimelineEditor.GizmoMode.Rotate ? 0 : 2);
+    }
 
     public void CancelGesture()
     {

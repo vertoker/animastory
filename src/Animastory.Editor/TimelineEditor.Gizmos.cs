@@ -47,6 +47,7 @@ internal sealed partial class TimelineEditor
     {
         handles.Cancel();
         handles.Mode = mode;
+        if (handles.Compact) inspectorAppearance.Prioritize(mode);
         foreach (var (key, button) in modes) WorkspaceToolbar.SetActive(button, key == mode);
         handles.InvalidateVisual();
     }
@@ -62,10 +63,13 @@ internal sealed partial class TimelineEditor
         private IPointer? pointer;
         private Point origin, pivot, screenOrigin;
         private Vector axisX, axisY;
+        private Vector? lastRadial;
+        private double rotationDelta;
         private ClipAppearance initial;
         private Guid active;
         private int axis;
         public GizmoMode Mode;
+        public bool Compact => compact;
         private bool dragged;
         private double Radius => compact ? Math.Clamp(Math.Min(Bounds.Width, Bounds.Height) * .31, 42, 78)
             : Math.Clamp(Math.Min(Bounds.Width, Bounds.Height) * .20, 20, 58);
@@ -207,6 +211,8 @@ internal sealed partial class TimelineEditor
             pivot = target.Box.Center;
             var v = (Vector)(origin - pivot);
             dragged = false;
+            lastRadial = v;
+            rotationDelta = 0;
             (axisX, axisY) = Directions(pivot, initial.Rotation);
             axis = grabbed ? AxisAt(v, axisX, axisY) : 0;
             pointer = e.Pointer;
@@ -264,10 +270,9 @@ internal sealed partial class TimelineEditor
                 ratio = Math.Clamp(ratio, .1 / Math.Min(initial.ScaleX, initial.ScaleY), 4 / Math.Max(initial.ScaleX, initial.ScaleY));
                 return initial.WithScale(Math.Round(initial.ScaleX * ratio, 4), Math.Round(initial.ScaleY * ratio, 4));
             }
-            var degrees = from.Length > CenterRadius ? (Math.Atan2(to.Y, to.X) - Math.Atan2(from.Y, from.X)) * 180 / Math.PI : delta.X;
             var next = Mode switch
             {
-                GizmoMode.Rotate => initial with { Rotation = Math.Round(Math.IEEERemainder(initial.Rotation + degrees, 360), 2) },
+                GizmoMode.Rotate => initial with { Rotation = RotationAt(from, to, delta) },
                 GizmoMode.Scale => Resize(),
                 _ => initial with
                 {
@@ -278,6 +283,24 @@ internal sealed partial class TimelineEditor
             owner.inspectorAppearance.Set(next);
             owner.OnAppearanceChanged(next);
             e.Handled = true;
+        }
+
+        private double RotationAt(Vector from, Vector to, Vector delta)
+        {
+            if (from.Length <= CenterRadius) rotationDelta = delta.X;
+            // Inside the pivot a few pixels of touch noise can turn into a half turn.
+            // Keep the last angle there and reacquire a direction on exit.
+            else if (to.Length <= CenterRadius) lastRadial = null;
+            else
+            {
+                if (lastRadial is { } previous)
+                {
+                    var cross = previous.X * to.Y - previous.Y * to.X;
+                    rotationDelta += Math.Atan2(cross, Vector.Dot(previous, to)) * 180 / Math.PI;
+                }
+                lastRadial = to;
+            }
+            return Math.Round(Math.IEEERemainder(initial.Rotation + rotationDelta, 360), 2);
         }
 
         protected override void OnPointerReleased(PointerReleasedEventArgs e)
