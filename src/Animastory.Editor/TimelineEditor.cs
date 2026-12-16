@@ -99,7 +99,7 @@ internal sealed partial class TimelineEditor : IDisposable
     public TimelineEditor(IMediaBackend backend, bool compact)
     {
         this.backend = backend;
-        surface = new TimelineSurface { Previews = previews };
+        surface = new TimelineSurface { Previews = previews, TouchEditing = compact };
         Avalonia.Automation.AutomationProperties.SetName(surface, "Timeline ruler and media tracks");
         playhead = new TimelineSurface.PlayheadOverlay(surface) { IsHitTestVisible = false };
         var timelineContent = new Grid { Children = { surface, playhead } };

@@ -49,6 +49,7 @@ internal sealed class TimelineSurface : Control
     }
 
     internal bool Snapping { get; set; } = true;
+    internal bool TouchEditing { get; init; }
     internal void ShowDrop(IReadOnlyList<TimelineClip> clips)
     {
         DropPreview = clips;
@@ -179,7 +180,7 @@ internal sealed class TimelineSurface : Control
         for (var row = firstRow; row < lastRow; row++)
         foreach (var clip in Document.TrackRange(Rows[row].Id, visibleStart, visibleEnd))
         {
-            using var shade = context.PushOpacity(clip.Id == TimingGhost?.Id ? .25 : 1);
+            using var shade = context.PushOpacity(clip.Id == TimingGhost?.Id || clip.Id == draggedClip?.Id ? .25 : 1);
             var x = clip.StartMs * PixelsPerMs;
             var width = Math.Max(1, clip.LengthMs * PixelsPerMs - 1);
             if (x + width < left || x > right) continue;
@@ -228,7 +229,14 @@ internal sealed class TimelineSurface : Control
                 if (x + width - Math.Max(left, x) > 24)
                 {
                     var labelX = Math.Max(left, x) + 5;
-                    var labelWidth = Math.Min(x + width, right) - labelX - 2;
+                    var labelEnd = Math.Min(x + width, right) - 2;
+                    if (TouchEditing && clip.Id == Selection && draggedClip is null)
+                    {
+                        var grips = TouchGrips(clip);
+                        labelX = Math.Max(labelX, grips.Start + 8);
+                        labelEnd = Math.Min(labelEnd, grips.End - 8);
+                    }
+                    var labelWidth = labelEnd - labelX;
                     if (labelWidth > 0)
                     {
                         using var labelClip = context.PushClip(new Rect(labelX, top + 2, labelWidth, 17));
@@ -243,6 +251,26 @@ internal sealed class TimelineSurface : Control
             else if (clip.Id == hoveredClip) context.DrawRectangle(null, Hovered, rect.Deflate(0.5), 6, 6);
             if (clip.Id == hoveredClip && hoverLeft is bool handle && pressedPointer is null)
                 context.FillRectangle(EditorTheme.Accent, new Rect(handle ? rect.X : rect.Right - 4, rect.Y + 2, 4, rect.Height - 4), 2);
+        }
+
+        if (TouchEditing && Selection is Guid id && draggedClip is null && Document.FindClip(id) is { } selected)
+        {
+            var track = Document.TrackFor(selected);
+            for (var row = firstRow; row < lastRow; row++)
+            {
+                if (Rows[row].Id != track) continue;
+                var (start, end) = TouchGrips(selected);
+                var y = RulerHeight + (row + .5) * TrackHeight;
+                void DrawGrip(double center)
+                {
+                    if (center < left || center > right) return;
+                    context.FillRectangle(EditorTheme.Accent, new Rect(center - 6, y - 19, 12, 38), 4);
+                    context.FillRectangle(EditorTheme.Lane, new Rect(center - 1.5, y - 8, 3, 16), 1.5f);
+                }
+                DrawGrip(start);
+                DrawGrip(end);
+                break;
+            }
         }
 
         foreach (var drop in DropPreview)
@@ -352,13 +380,31 @@ internal sealed class TimelineSurface : Control
         contextOpened = false;
         pressedClip = null;
         trimLeft = null;
-        if (e.Pointer.Type == PointerType.Mouse && TrackAt(pressed.Y) is { } track)
+        if (TrackAt(pressed.Y) is { } track)
         {
-            pressedClip = Document.At(track.Id, TimeAt(pressed.X));
+            if (e.Pointer.Type == PointerType.Mouse)
+            {
+                pressedClip = Document.At(track.Id, TimeAt(pressed.X));
+                if (pressedClip is not null) trimLeft = Handle(pressedClip, pressed.X);
+            }
+            else if (TouchEditing && Selection is Guid id && Document.FindClip(id) is { } selected &&
+                     Document.TrackFor(selected) == track.Id)
+            {
+                // Swiping anywhere else still belongs to the two timeline scroll viewers.
+                var (start, end) = TouchGrips(selected);
+                var zone = Math.Min(16, (end - start) / 3);
+                if (start >= ViewStart && Math.Abs(pressed.X - start) <= zone) trimLeft = true;
+                else if (end <= ViewStart + ViewWidth && Math.Abs(pressed.X - end) <= zone) trimLeft = false;
+                if (trimLeft.HasValue || Document.At(track.Id, TimeAt(pressed.X))?.Id == id)
+                {
+                    pressedClip = selected;
+                    e.PreventGestureRecognition();
+                    e.Handled = true;
+                }
+            }
             if (pressedClip is not null)
             {
                 dragAnchorMs = pressed.X / PixelsPerMs - pressedClip.StartMs;
-                trimLeft = Handle(pressedClip, pressed.X);
                 e.Pointer.Capture(this);
             }
         }
@@ -379,7 +425,9 @@ internal sealed class TimelineSurface : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         var position = e.GetPosition(this);
-        if (e.Pointer == pressedPointer && (Math.Abs(position.X - pressed.X) >= (trimLeft is null ? 10 : 3) || Math.Abs(position.Y - pressed.Y) >= 10))
+        var threshold = trimLeft is null ? 10 : e.Pointer.Type == PointerType.Touch ? 6 : 3;
+        if (!contextOpened && e.Pointer == pressedPointer &&
+            (Math.Abs(position.X - pressed.X) >= threshold || Math.Abs(position.Y - pressed.Y) >= 10))
         {
             holdTimer?.Stop();
             if (pressedClip is not null) draggedClip ??= pressedClip;
@@ -392,9 +440,9 @@ internal sealed class TimelineSurface : Control
     {
         if (e.Pointer.Type == PointerType.Mouse && e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonReleased) return;
         var point = e.GetPosition(this);
-        holdTimer?.Stop();
         if (e.Pointer == pressedPointer)
         {
+            holdTimer?.Stop();
             if (draggedClip is not null)
             {
                 UpdateDrag(point);
@@ -503,6 +551,15 @@ internal sealed class TimelineSurface : Control
     {
         scrubPosition = TimeAt(x);
         Scrubbed?.Invoke(scrubPosition, finished);
+    }
+
+    private (double Start, double End) TouchGrips(TimelineClip clip)
+    {
+        var from = clip.StartMs * PixelsPerMs;
+        var to = clip.EndMs * PixelsPerMs;
+        // Move the grips outwards as the clip gets shorter. Leave its centre for moving.
+        var inset = Math.Clamp((to - from - 60) / 2, -17, 8);
+        return (Math.Max(6, from + inset), Math.Min(Bounds.Width - 6, to - inset));
     }
 
     private bool? Handle(TimelineClip clip, double x)
