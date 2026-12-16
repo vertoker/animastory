@@ -199,4 +199,3 @@ internal static partial class Scenarios
         finally { editor.Dispose(); window.Close(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
     }
 }
-

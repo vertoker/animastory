@@ -250,5 +250,3 @@ public sealed class TimelineExportTests
         Assert.True(new FileInfo(target).Length > 0);
     }
 }
-
-

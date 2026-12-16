@@ -117,4 +117,3 @@ internal sealed partial class TimelineEditor
         }
     }
 }
-
