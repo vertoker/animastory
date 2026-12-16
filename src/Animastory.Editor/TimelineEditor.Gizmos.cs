@@ -62,12 +62,13 @@ internal sealed partial class TimelineEditor
         private static readonly Pen Ring = new(EditorTheme.Accent, 4);
         private IPointer? pointer;
         private Point origin, pivot, screenOrigin;
-        private Vector axisX, axisY;
+        private Vector gripX, gripY;
         private Vector? lastRadial;
         private double rotationDelta;
         private ClipAppearance initial;
         private Guid active;
-        private int axis;
+        private enum Grip { None, Center, X, Y, Corner, Ring }
+        private Grip grabbed;
         public GizmoMode Mode;
         public bool Compact => compact;
         private bool dragged;
@@ -78,18 +79,26 @@ internal sealed partial class TimelineEditor
 
         // Scale follows the layer's axes. Move follows screen axes. Pick an inward
         // direction at an edge, then keep it stable until the gesture is over.
-        private (Vector X, Vector Y) Directions(Point center, double rotation)
+        private (Vector X, Vector Y) Grips(Rect box, double rotation)
         {
+            var center = box.Center;
             var (sin, cos) = Math.SinCos(Mode == GizmoMode.Scale ? rotation * Math.PI / 180 : 0);
-            Vector Inward(Vector unit)
+            Vector Offset(Vector unit, double along, double across)
             {
-                if (!compact) return unit;
                 var area = new Rect(Bounds.Size).Deflate(HitRadius);
-                var offset = unit * Radius;
-                if (area.Contains(center + offset)) return unit;
-                return Vector.Dot((Vector)(area.Center - center), unit) < 0 ? -unit : unit;
+                if (compact && !area.Contains(center + unit * Radius) && Vector.Dot((Vector)(area.Center - center), unit) < 0)
+                    unit = -unit;
+                // Leave room between the axis tip and the two white corners on thin layers.
+                var gap = compact ? 29 : 12;
+                if (Mode == GizmoMode.Scale && across < gap && Math.Abs(along - Radius) < gap)
+                {
+                    if (area.Contains(center + unit * (along + gap))) return unit * (along + gap);
+                    if (along - gap >= CenterRadius * 1.65) return unit * (along - gap);
+                }
+                return unit * Radius;
             }
-            return (Inward(new Vector(cos, sin)), Inward(new Vector(sin, -cos)));
+            return (Offset(new Vector(cos, sin), box.Width / 2, box.Height / 2),
+                Offset(new Vector(sin, -cos), box.Height / 2, box.Width / 2));
         }
 
         private IEnumerable<(TimelineTrack Track, TimelineClip Clip, Rect Box)> VisibleLayers()
@@ -141,9 +150,9 @@ internal sealed partial class TimelineEditor
                     if (Mode == GizmoMode.Scale) Square(pts[i], Brushes.White);
                 }
                 var r = Radius;
-                var (dirX, dirY) = pointer is not null ? (axisX, axisY) : Directions(center, rotation);
-                var x = center + dirX * r;
-                var y = center + dirY * r;
+                var (dx, dy) = pointer is not null ? (gripX, gripY) : Grips(box, rotation);
+                var x = center + dx;
+                var y = center + dy;
                 if (Mode == GizmoMode.Rotate)
                 {
                     if (compact) dc.DrawEllipse(null, Halo, center, r, r);
@@ -164,8 +173,8 @@ internal sealed partial class TimelineEditor
                         var width = compact ? 10 : 5;
                         foreach (var sign in new[] { -1, 1 })
                         {
-                            dc.DrawLine(h, x, x + new Vector(-dirX.X * length, width * sign));
-                            dc.DrawLine(v, y, y + new Vector(width * sign, -dirY.Y * length));
+                            dc.DrawLine(h, x, x + new Vector(-Math.Sign(dx.X) * length, width * sign));
+                            dc.DrawLine(v, y, y + new Vector(width * sign, -Math.Sign(dy.Y) * length));
                         }
                     }
                     if (compact) Axes(Halo, Halo);
@@ -194,10 +203,9 @@ internal sealed partial class TimelineEditor
             screenOrigin = e.GetPosition(TopLevel.GetTopLevel(this));
             var layers = VisibleLayers().ToArray();
             // The selected layer's handles remain grabbable over another layer.
-            var target = layers.FirstOrDefault(l => l.Clip.Id == owner.selected &&
-                IsHandle(origin, l.Box, owner.AppearanceFor(l.Clip).Rotation));
-            var grabbed = target.Clip is not null;
-            if (target.Clip is null)
+            var target = layers.FirstOrDefault(l => l.Clip.Id == owner.selected);
+            grabbed = target.Clip is null ? Grip.None : HitTestGrip(origin, target.Box, owner.AppearanceFor(target.Clip).Rotation);
+            if (grabbed == Grip.None)
                 target = layers.FirstOrDefault(l =>
                 {
                     var a = owner.AppearanceFor(l.Clip);
@@ -213,34 +221,32 @@ internal sealed partial class TimelineEditor
             dragged = false;
             lastRadial = v;
             rotationDelta = 0;
-            (axisX, axisY) = Directions(pivot, initial.Rotation);
-            axis = grabbed ? AxisAt(v, axisX, axisY) : 0;
+            (gripX, gripY) = Grips(target.Box, initial.Rotation);
             pointer = e.Pointer;
             pointer.Capture(this);
             owner.BeginAppearanceGesture();
             e.Handled = true;
         }
 
-        private int AxisAt(Vector v, Vector x, Vector y)
-        {
-            if (Mode == GizmoMode.Rotate || v.Length < CenterRadius) return 0;
-            var u = Vector.Dot(v, x);
-            var w = Vector.Dot(v, y);
-            bool Along(double along, double across) => along > 0 && along < Radius + HitRadius &&
-                Math.Abs(across) < HitRadius && Math.Abs(across) < along;
-            return Along(u, w) ? 1 : Along(w, u) ? 2 : 0;
-        }
-        private bool IsHandle(Point p, Rect box, double degrees)
+        private Grip HitTestGrip(Point p, Rect box, double degrees)
         {
             var v = (Vector)(p - box.Center);
-            if (v.Length < CenterRadius) return true;
-            if (Mode == GizmoMode.Rotate) return Math.Abs(v.Length - Radius) < HitRadius;
-            var (x, y) = Directions(box.Center, degrees);
-            if (AxisAt(v, x, y) != 0) return true;
-            if (Mode != GizmoMode.Scale) return false;
-            var local = Rotate(p, box.Center, -degrees) - box.Center;
-            return Math.Abs(Math.Abs(local.X) - box.Width / 2) <= HitRadius &&
-                Math.Abs(Math.Abs(local.Y) - box.Height / 2) <= HitRadius;
+            if (Mode == GizmoMode.Rotate)
+                return v.Length < CenterRadius ? Grip.Center : Math.Abs(v.Length - Radius) < HitRadius ? Grip.Ring : Grip.None;
+            var (x, y) = Grips(box, degrees);
+            var u = Vector.Dot(v, x) / x.Length;
+            var w = Vector.Dot(v, y) / y.Length;
+            if (Mode == GizmoMode.Scale)
+            {
+                // Prefer the nearest drawn grip over a shaft's larger invisible touch area.
+                var corner = new Vector(Math.Abs(u) - box.Width / 2, Math.Abs(w) - box.Height / 2);
+                if (corner.Length <= HitRadius && corner.Length < v.Length &&
+                    corner.Length < (v - x).Length && corner.Length < (v - y).Length) return Grip.Corner;
+            }
+            if (v.Length < CenterRadius) return Grip.Center;
+            bool Along(double along, double across, double length) => along > 0 && along < length + HitRadius &&
+                Math.Abs(across) < HitRadius && Math.Abs(across) < along;
+            return Along(u, w, x.Length) ? Grip.X : Along(w, u, y.Length) ? Grip.Y : Grip.None;
         }
 
         protected override void OnPointerMoved(PointerEventArgs e) => ApplyDrag(e);
@@ -258,15 +264,16 @@ internal sealed partial class TimelineEditor
             ClipAppearance Resize()
             {
                 // A perpendicular movement must not change the dimension being dragged.
-                if (axis != 0)
+                if (grabbed is Grip.X or Grip.Y)
                 {
-                    var direction = axis == 1 ? axisX : axisY;
+                    var direction = grabbed == Grip.X ? gripX : gripY;
                     var factor = Vector.Dot(to, direction) / Vector.Dot(from, direction);
                     double Stretch(double value) => Math.Clamp(Math.Round(value * factor, 2), .1, 4);
-                    return axis == 1 ? initial.WithScale(Stretch(initial.ScaleX), initial.ScaleY)
+                    return grabbed == Grip.X ? initial.WithScale(Stretch(initial.ScaleX), initial.ScaleY)
                         : initial.WithScale(initial.ScaleX, Stretch(initial.ScaleY));
                 }
-                var ratio = from.Length > CenterRadius ? to.Length / from.Length : Math.Exp((delta.X - delta.Y) / 120);
+                var ratio = grabbed == Grip.Corner || from.Length > CenterRadius
+                    ? to.Length / from.Length : Math.Exp((delta.X - delta.Y) / 120);
                 ratio = Math.Clamp(ratio, .1 / Math.Min(initial.ScaleX, initial.ScaleY), 4 / Math.Max(initial.ScaleX, initial.ScaleY));
                 return initial.WithScale(Math.Round(initial.ScaleX * ratio, 4), Math.Round(initial.ScaleY * ratio, 4));
             }
@@ -276,8 +283,8 @@ internal sealed partial class TimelineEditor
                 GizmoMode.Scale => Resize(),
                 _ => initial with
                 {
-                    X = axis == 2 ? initial.X : Math.Clamp(initial.X + delta.X / Bounds.Width, -.5, .5),
-                    Y = axis == 1 ? initial.Y : Math.Clamp(initial.Y + delta.Y / Bounds.Height, -.5, .5)
+                    X = grabbed == Grip.Y ? initial.X : Math.Clamp(initial.X + delta.X / Bounds.Width, -.5, .5),
+                    Y = grabbed == Grip.X ? initial.Y : Math.Clamp(initial.Y + delta.Y / Bounds.Height, -.5, .5)
                 }
             };
             owner.inspectorAppearance.Set(next);

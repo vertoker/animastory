@@ -109,6 +109,14 @@ internal static partial class Scenarios
             Harness.Check(Math.Abs(Visual().ScaleX - .7) < .02 && Math.Abs(Visual().ScaleY - .5) < .02, "The rotated X handle must leave Y unchanged.");
             var transform = ((Avalonia.Media.MatrixTransform)backend.Video.RenderTransform!).Matrix;
             Harness.Check(Math.Abs(transform.M12 + .7) < .02 && Math.Abs(transform.M21 - .5) < .02, "Stretch each local axis before rotating the preview.");
+            // A thin rotated clip puts its white corner inside the coloured shaft's hit area.
+            Finger(new Vector(100 - 70, -82), new Vector(56, 0));
+            Finger(new Vector(100, -82 + 70), new Vector(0, -42));
+            Harness.Check(Visual().ScaleX == .28 && Visual().ScaleY == .1, "Prepare a narrow rotated layer.");
+            var corner = new Vector(-gizmo.Bounds.Height * .05, gizmo.Bounds.Width * .14);
+            Finger(new Vector(100, -82) + corner, corner);
+            Harness.Check(Math.Abs(Visual().ScaleX - .56) < .01 && Math.Abs(Visual().ScaleY - .2) < .01,
+                "The white corner must stretch both dimensions even beside an axis.");
         }
         finally { window.Close(); timeline.Dispose(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
     }
