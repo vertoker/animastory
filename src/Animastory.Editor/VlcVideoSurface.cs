@@ -16,6 +16,9 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     private volatile FrameScope? currentScope;
     private WriteableBitmap? bitmap;
     private Bitmap? exactStill;
+    private Bitmap? stagedStill;
+    private bool coordinated;
+    private bool pendingClear;
     private bool freezeFrames;
     private bool releaseStillOnFrame;
     private double? displayAspect;
@@ -154,35 +157,98 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
         waiting = false;
         freezeFrames = false;
         releaseStillOnFrame = false;
-        ClearStill();
+        if (coordinated)
+        {
+            stagedStill?.Dispose();
+            stagedStill = null;
+            pendingClear = true;
+        }
+        else ClearStill();
         currentScope?.Retire();
         currentScope = null;
-        bitmap?.Dispose();
-        bitmap = null;
-        displayAspect = null;
+        if (!coordinated)
+        {
+            bitmap?.Dispose();
+            bitmap = null;
+            displayAspect = null;
+        }
         InvalidateVisual();
     }
 
-    internal void FreezeFrames() { waiting = true; freezeFrames = true; releaseStillOnFrame = false; }
-    internal void ResumeFrames() { freezeFrames = false; releaseStillOnFrame = true; }
+    internal void CoordinateStillFrames() => coordinated = true;
+    internal void FreezeFrames()
+    {
+        stagedStill?.Dispose();
+        stagedStill = null;
+        pendingClear = false;
+        waiting = true;
+        freezeFrames = true;
+        releaseStillOnFrame = false;
+    }
+    internal void ResumeFrames()
+    {
+        stagedStill?.Dispose();
+        stagedStill = null;
+        waiting = false;
+        pendingClear = false;
+        freezeFrames = false;
+        releaseStillOnFrame = true;
+    }
+
+    internal void PublishStill()
+    {
+        if (pendingClear)
+        {
+            pendingClear = false;
+            exactStill?.Dispose();
+            exactStill = null;
+            bitmap?.Dispose();
+            bitmap = null;
+            displayAspect = null;
+        }
+        if (stagedStill is not null)
+        {
+            exactStill?.Dispose();
+            exactStill = stagedStill;
+            stagedStill = null;
+        }
+        InvalidateVisual();
+    }
+
+    internal void DisposeFrames()
+    {
+        coordinated = false;
+        stagedStill?.Dispose();
+        stagedStill = null;
+        Clear();
+    }
 
     internal void SetStill(Bitmap frame, bool current = true)
     {
+        if (coordinated && freezeFrames)
+        {
+            if (!current) { frame.Dispose(); return; }
+            stagedStill?.Dispose();
+            stagedStill = frame;
+            FinishSeek();
+            return;
+        }
         exactStill?.Dispose();
         exactStill = frame;
         if (current) FinishSeek();
         InvalidateVisual();
     }
 
-    internal void FinishSeek()
+    internal void FinishSeek(bool force = false)
     {
-        if (!waiting) return;
+        if (!waiting && !force) return;
         waiting = false;
         SeekCompleted?.Invoke();
     }
 
     internal void ClearStill()
     {
+        if (coordinated && freezeFrames) return;
         exactStill?.Dispose();
         exactStill = null;
         InvalidateVisual();

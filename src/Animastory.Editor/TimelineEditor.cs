@@ -91,6 +91,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private long manualScrollUntil;
     private bool positioningView;
     private bool visible = true;
+    private bool updatingPlayback;
     private bool loading;
     private bool clipChangeInFlight;
     private LibraryItem[] displayedAssets = [];
@@ -846,6 +847,7 @@ internal sealed partial class TimelineEditor : IDisposable
     {
         if (!visible) return;
         var time = position == document.DurationMs ? Math.Max(0, position - 1) : position;
+        updatingPlayback = true;
         topVideo = null;
         var hasVideo = false;
         if (nativeVideo is not null)
@@ -878,6 +880,7 @@ internal sealed partial class TimelineEditor : IDisposable
                     cut.PrepareCut(source.AssetPath(next.Asset), next.InMs);
             }
         }
+        updatingPlayback = false;
         if (nativeVideo is null) PresentLayers();
         else
         {
@@ -890,9 +893,11 @@ internal sealed partial class TimelineEditor : IDisposable
     // Called on the UI thread in the same pass that installs the decoded bitmap.
     private void PresentLayers()
     {
-        if (!visible || nativeVideo is not null) return;
+        if (!visible || nativeVideo is not null || updatingPlayback) return;
         if (!clock.IsRunning && lanes.Values.Any(lane => lane.Clip is { Asset.IsStill: false } &&
             lane.Transport.Surface is VlcVideoSurface { PendingSeek: true })) return;
+        foreach (var lane in lanes.Values)
+            if (lane.Transport.Surface is VlcVideoSurface surface) surface.PublishStill();
         topVideo = null;
         var hasVideo = false;
         for (var index = 0; index < document.Tracks.Count; index++)
@@ -932,7 +937,11 @@ internal sealed partial class TimelineEditor : IDisposable
             lane.Still = new Image { IsVisible = false, Stretch = Stretch.Uniform };
             picture.Children.Add(lane.Still);
         }
-        if (transport.Surface is VlcVideoSurface decoder) decoder.SeekCompleted += PresentLayers;
+        if (transport.Surface is VlcVideoSurface decoder && backend.SupportsVideoComposition)
+        {
+            decoder.CoordinateStillFrames();
+            decoder.SeekCompleted += PresentLayers;
+        }
         if (profile is not null && transport.Surface is VlcVideoSurface surface)
             surface.NewFrameRendered += () => { if (clock.IsRunning && topVideo == lane) profile.Frame(); };
         return lane;

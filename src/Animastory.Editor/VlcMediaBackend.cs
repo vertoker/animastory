@@ -369,10 +369,10 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                     else
                     {
                         Open(path, position, playing: false, preserveFrame: true, allowExact: false);
-                        view?.FinishSeek();
+                        view?.FinishSeek(force: true);
                     }
                     // Finish the running extraction before requesting the latest position.
-                    // Intermediate frames remain visible while a long scrub continues.
+                    // Intermediate frames are discarded by coordinated composition surfaces.
                     if (position != target && exactMode && sourcePath == path)
                         StartExactStill(path, position);
                 });
@@ -457,6 +457,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         public void Dispose()
         {
             Clear();
+            view?.DisposeFrames();
             lock (owner.gate) owner.transports.Remove(this);
         }
     }
