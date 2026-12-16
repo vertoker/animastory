@@ -467,8 +467,8 @@ public sealed partial class EditorView
                 return false;
             switch (command)
             {
-                case AppCommand.Undo: script.Undo(); break;
-                case AppCommand.Redo: script.Redo(); break;
+                case AppCommand.Undo: DesktopUndo(); break;
+                case AppCommand.Redo: DesktopRedo(); break;
                 case AppCommand.SelectAll: script.SelectAll(); break;
                 case AppCommand.Cut: script.Cut(); break;
                 case AppCommand.Copy: script.Copy(); break;

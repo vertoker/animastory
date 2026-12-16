@@ -610,7 +610,8 @@ public sealed partial class EditorView : UserControl
         scriptDraftPersistenceFailed = false;
         scriptSourceBaseline = null;
         connection = replica;
-        saveProgress = new SaveProgress(replica);
+        editHistory = CreateHistory(replica.Shared);
+        saveProgress = new SaveProgress(replica) { Previous = await ProjectBackups.CaptureAsync(replica, id, Path.Combine(WorkspaceRoot, id)) };
         ObserveTransfers(replica.Timeline);
         folderLink = WorkspaceFolders.ReadLink(Path.Combine(WorkspaceRoot, id));
         storageNotice.Text = folderLink?.Label ?? EditorStrings.Get("Stored on this device");
@@ -666,7 +667,7 @@ public sealed partial class EditorView : UserControl
 
     private void OnReplicaUpdated(BcrdtUpdateEventArgs update)
     {
-        if (update.Transaction.Local) MarkProjectChange();
+        MarkProjectChange();
         WorkspaceChanged();
         Dispatcher.UIThread.Post(RefreshDocument);
     }
@@ -814,8 +815,6 @@ public sealed partial class EditorView : UserControl
     public void PauseMedia()
     {
         timeline.StopPlayback();
-        if (connection is { } source && currentId is { } id && folderWriter.CurrentCount != 0)
-            _ = FlushFolderAsync(source, id, folderLink, force: false);
     }
 
     public async Task CloseProjectAsync()
@@ -848,6 +847,17 @@ public sealed partial class EditorView : UserControl
         }
         if (connection is { } closing)
         {
+            if (saveProgress is { } pending && currentId is { } saveId)
+            {
+                while (pending.Busy) await Task.Delay(25);
+                pending.Busy = true;
+                try { await SaveCheckpointAsync(pending, saveId, Interlocked.Read(ref pending.Changed)); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+                { if (!lifetime.IsCancellationRequested) NotifyAction(error.Message, error: true); }
+                finally { pending.Busy = false; }
+            }
+            editHistory?.Dispose();
+            editHistory = null;
             connection = null;
             saveProgress = null;
             projectDisplayName = null;

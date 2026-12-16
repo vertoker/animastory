@@ -26,8 +26,8 @@ public sealed partial class EditorView
         catch (OperationCanceledException) { }
         catch (Exception error) { projects.Refresh(error.Message); }
     }
-    public void DesktopUndo() { if (DesktopCanEditScript) { script.Undo(); script.TextArea.Focus(); } }
-    public void DesktopRedo() { if (DesktopCanEditScript) { script.Redo(); script.TextArea.Focus(); } }
+    public void DesktopUndo() => _ = ReplayAsync(false);
+    public void DesktopRedo() => _ = ReplayAsync(true);
     public void DesktopSelectAll() { if (DesktopCanEditScript) { script.SelectAll(); script.TextArea.Focus(); } }
     public void DesktopShowSection(string name)
     {

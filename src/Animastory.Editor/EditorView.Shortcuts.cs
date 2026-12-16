@@ -27,6 +27,11 @@ public sealed partial class EditorView
             if (args.Source is not Control origin) return;
             var inScript = origin == script.TextArea || origin.GetVisualAncestors().Contains(script.TextArea);
             var otherTextInput = origin is TextBox || origin.FindAncestorOfType<TextBox>() is not null;
+            if ((!otherTextInput || origin.GetVisualAncestors().Contains(timeline.Inspector)) && HistoryShortcut(AppSettings.Gesture(args)))
+            {
+                args.Handled = true;
+                return;
+            }
             if (inScript || otherTextInput)
             {
                 if (settings.ShortcutMatches(AppCommand.SaveProject, args) && HasOpenProject)
@@ -85,6 +90,7 @@ public sealed partial class EditorView
     private bool TryRunWorkspaceShortcut(string gesture, bool allowScript, bool timelineFocused = false)
     {
         if (settingsScreen?.IsVisible == true || switching || lifetime.IsCancellationRequested) return false;
+        if (HistoryShortcut(gesture)) return true;
         if (timelineFocused && HasOpenProject && workspaceRoot.IsVisible)
         {
             if (settings.ShortcutMatches(AppCommand.Copy, gesture)) return timeline.CopySelectedClip();

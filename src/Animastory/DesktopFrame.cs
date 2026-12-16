@@ -73,7 +73,11 @@ internal static class DesktopFrame
         edit.Items.Add(redo);
         edit.Items.Add(new Separator());
         edit.Items.Add(selectAll);
-        edit.SubmenuOpened += (_, _) => undo.IsEnabled = redo.IsEnabled = selectAll.IsEnabled = editor.DesktopCanEditScript;
+        edit.SubmenuOpened += (_, _) =>
+        {
+            undo.IsEnabled = redo.IsEnabled = editor.DesktopHasProject;
+            selectAll.IsEnabled = editor.DesktopCanEditScript;
+        };
 
         var view = EditorStrings.Menu("View");
         foreach (var section in new[] { "Media", "Script", "Video", "Export" })
