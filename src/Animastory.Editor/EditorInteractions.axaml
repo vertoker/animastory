@@ -1,5 +1,54 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- The track keeps a constant hit area. Only the thumb's inset animates. -->
+  <Style Selector="ScrollBar">
+    <Setter Property="ShowDelay" Value="0:0:0"/>
+    <Setter Property="HideDelay" Value="0:0:0"/>
+    <Setter Property="Transitions">
+      <Transitions>
+        <ThicknessTransition Property="Padding" Duration="{DynamicResource EditorActionDuration}" />
+      </Transitions>
+    </Setter>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Track Name="PART_Track" Orientation="{TemplateBinding Orientation}"
+               Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+               Value="{TemplateBinding Value, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}">
+          <Track.DecreaseButton>
+            <RepeatButton Name="PART_PageUpButton" Background="Transparent" Opacity="0" Focusable="False" />
+          </Track.DecreaseButton>
+          <Track.IncreaseButton>
+            <RepeatButton Name="PART_PageDownButton" Background="Transparent" Opacity="0" Focusable="False" />
+          </Track.IncreaseButton>
+          <Track.Thumb>
+            <Thumb Name="PART_Thumb" Padding="{TemplateBinding Padding}" MinWidth="10" MinHeight="10">
+              <Thumb.Template>
+                <ControlTemplate>
+                  <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                    <Border Background="{DynamicResource EditorMuted}" CornerRadius="4" />
+                  </Border>
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Track.Thumb>
+        </Track>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ScrollBar:horizontal">
+    <Setter Property="Height" Value="12" />
+    <Setter Property="Padding" Value="1,8,1,1" />
+  </Style>
+  <Style Selector="ScrollBar:vertical">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Padding" Value="8,1,1,1" />
+  </Style>
+  <Style Selector="ScrollBar:vertical /template/ Track">
+    <Setter Property="IsDirectionReversed" Value="True" />
+  </Style>
+  <Style Selector="ScrollBar.near, ScrollBar:pointerover">
+    <Setter Property="Padding" Value="1" />
+  </Style>
   <Style Selector="ListBox.assets ListBoxItem">
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Padding" Value="0" />

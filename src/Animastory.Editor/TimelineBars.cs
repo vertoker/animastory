@@ -73,8 +73,16 @@ internal sealed class TimelineBars
     {
         var w = host.Bounds.Width;
         var h = host.Bounds.Height;
-        x.IsVisible = x.Maximum > 0 && (dragging == x || pointer is { } p && p.X >= inset && p.X <= w && p.Y >= h - Proximity && p.Y <= h);
-        y.IsVisible = y.Maximum > 0 && (dragging == y || pointer is { } q && q.Y >= TimelineSurface.RulerHeight && q.Y <= h && q.X >= w - Proximity && q.X <= w);
+        x.IsVisible = x.Maximum > 0;
+        y.IsVisible = y.Maximum > 0;
+        SetNear(x, dragging == x || pointer is { } p && p.X >= inset && p.X <= w && p.Y >= h - Proximity && p.Y <= h);
+        SetNear(y, dragging == y || pointer is { } q && q.Y >= TimelineSurface.RulerHeight && q.Y <= h && q.X >= w - Proximity && q.X <= w);
+    }
+
+    private static void SetNear(ScrollBar bar, bool near)
+    {
+        bar.Classes.Set("near", near);
+        bar.IsHitTestVisible = near;
     }
 
     public bool ScrollWheel(PointerWheelEventArgs e)

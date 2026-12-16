@@ -24,6 +24,8 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     private readonly Task worker;
     private volatile string? transferStatus;
     private volatile TimelineState state;
+    private readonly object projectionGate = new();
+    private volatile bool editorCheckpoints;
     private volatile MediaTransferActivity? activeTransfer;
 
     private WorkspaceTimeline(BcrdtCollaborativeDocument shared, string directory, MediaTransfer? transport, ProjectSession session)
@@ -50,6 +52,15 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     public event Action? TransferActivityChanged;
     public TimelineDocument Snapshot() => state.Timeline.Copy();
     public IReadOnlyList<MediaAsset> Assets() => state.Assets;
+
+    // The editor controls when the full JSON projection is written. Other hosts
+    // keep the original background projection, and all hosts keep syncing edits.
+    internal void UseEditorCheckpoints() => editorCheckpoints = true;
+
+    internal Task SaveProjectionAsync() => Task.Run(() =>
+    {
+        lock (projectionGate) state.Timeline.Save(Path.Combine(directory, "timeline.json"));
+    });
 
     private TimelineState ReadState()
     {
@@ -258,9 +269,10 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             {
                 var current = state;
                 var snapshot = current.Timeline;
-                if (last is null || !last.Clips.SequenceEqual(snapshot.Clips) || !last.Tracks.SequenceEqual(snapshot.Tracks))
+                if (!editorCheckpoints && (last is null || !last.Clips.SequenceEqual(snapshot.Clips) || !last.Tracks.SequenceEqual(snapshot.Tracks)))
                 {
-                    snapshot.Save(Path.Combine(directory, "timeline.json"));
+                    lock (projectionGate)
+                        if (!editorCheckpoints) snapshot.Save(Path.Combine(directory, "timeline.json"));
                     last = snapshot;
                 }
 

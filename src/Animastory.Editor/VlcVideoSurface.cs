@@ -20,6 +20,10 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     private bool releaseStillOnFrame;
     private double? displayAspect;
     public event Action? FramePresented;
+    internal bool PendingSeek => freezeFrames && waiting;
+    private bool waiting;
+    internal event Action? SeekCompleted;
+    internal Size FrameSize => (exactStill ?? (Bitmap?)bitmap)?.Size ?? default;
     internal event Action? NewFrameRendered;
     private long frameVersion;
     private long renderedVersion;
@@ -147,6 +151,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
 
     public void Clear()
     {
+        waiting = false;
         freezeFrames = false;
         releaseStillOnFrame = false;
         ClearStill();
@@ -158,14 +163,22 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
         InvalidateVisual();
     }
 
-    internal void FreezeFrames() { freezeFrames = true; releaseStillOnFrame = false; }
+    internal void FreezeFrames() { waiting = true; freezeFrames = true; releaseStillOnFrame = false; }
     internal void ResumeFrames() { freezeFrames = false; releaseStillOnFrame = true; }
 
-    internal void SetStill(Bitmap frame)
+    internal void SetStill(Bitmap frame, bool current = true)
     {
         exactStill?.Dispose();
         exactStill = frame;
+        if (current) FinishSeek();
         InvalidateVisual();
+    }
+
+    internal void FinishSeek()
+    {
+        if (!waiting) return;
+        waiting = false;
+        SeekCompleted?.Invoke();
     }
 
     internal void ClearStill()

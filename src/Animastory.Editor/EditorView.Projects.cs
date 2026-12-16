@@ -1,11 +1,9 @@
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 
 namespace Animastory;
 
 public sealed partial class EditorView
 {
-    private readonly DispatcherTimer folderTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly SemaphoreSlim folderWriter = new(1, 1);
     private WorkspaceFolderLink? folderLink;
     private string? projectDisplayName;
@@ -274,11 +272,5 @@ public sealed partial class EditorView
             throw;
         }
         finally { folderWriter.Release(); }
-    }
-
-    private async void OnFolderTimer(object? sender, EventArgs args)
-    {
-        if (switching || folderWriter.CurrentCount == 0 || connection is not { } current || currentId is not { } id) return;
-        await SavePendingChangesAsync();
     }
 }

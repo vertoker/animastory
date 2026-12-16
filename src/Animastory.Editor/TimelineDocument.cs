@@ -12,10 +12,12 @@ public sealed record MediaAsset(string FileName, string Name, MediaKind Kind, lo
 public sealed record TimelineTrack(Guid Id, MediaKind Kind, int Order,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Disabled = false);
 
-public readonly record struct ClipAppearance(double Scale, double X, double Y, double Opacity)
+public readonly record struct ClipAppearance(double Scale, double X, double Y, double Opacity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Rotation = 0)
 {
     public static ClipAppearance Default => new(1, 0, 0, 1);
-    internal bool IsValid => Scale is >= .1 and <= 4 && X is >= -1 and <= 1 && Y is >= -1 and <= 1 && Opacity is >= 0 and <= 1;
+    internal bool IsValid => Scale is >= .1 and <= 4 && X is >= -1 and <= 1 && Y is >= -1 and <= 1 &&
+        Opacity is >= 0 and <= 1 && Rotation is >= -180 and <= 180;
 }
 
 public sealed record TimelineClip(Guid Id, MediaAsset Asset, long StartMs, long InMs, long LengthMs, Guid TrackId = default,

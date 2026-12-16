@@ -83,6 +83,9 @@ public sealed partial class EditorView : UserControl
         this.compact = compact;
         if (compact) address.Text = "https://animastory.vertoker.net";
         timeline = new TimelineEditor(mediaBackend, compact) { AutoFollow = settings.FollowTimeline };
+        timeline.SnapEnabled = settings.SnapEnabled;
+        timeline.SnapChanged += value => { settings.SnapEnabled = value; settings.Save(); };
+        timeline.HistoryRequested += redo => _ = ReplayAsync(redo);
         EditorStrings.Bind(address, TextBox.PlaceholderTextProperty, "Server address");
         EditorStrings.Bind(projectId, TextBox.PlaceholderTextProperty, "Project ID");
         EditorStrings.Bind(token, TextBox.PlaceholderTextProperty, "Access token");
@@ -126,6 +129,8 @@ public sealed partial class EditorView : UserControl
         Avalonia.Automation.AutomationProperties.SetName(displayName, "Display name");
 
         scriptPanel = BuildScriptPanel();
+        expandScript.Click += (_, _) => SetPanelExpanded(!panelExpanded);
+        timeline.ExpandLibrary.Click += (_, _) => SetPanelExpanded(!panelExpanded);
 
         mediaPanel = timeline.Library;
         Control body;
@@ -194,7 +199,11 @@ public sealed partial class EditorView : UserControl
         sessionPanel.Button.Click += (_, _) => TogglePane(sessionPanel.Button, "Session", sessionPanel.Content);
         toolbar.Inspector.Click += (_, _) => TogglePane(toolbar.Inspector, "Inspector", timeline.Inspector);
         toolbar.Projects.Click += async (_, _) => await ShowProjectsAsync();
-        toolbar.Settings.Click += (_, _) => ShowSettings();
+        toolbar.Settings.Click += (_, _) =>
+        {
+            if (!compact && settingsScreen?.IsVisible == true) CloseSettings();
+            else ShowSettings();
+        };
         pane.Closed += ClosePane;
         RegisterWorkspaceShortcuts();
         KeyDown += (_, args) =>
@@ -202,6 +211,7 @@ public sealed partial class EditorView : UserControl
             if (args.Key != Key.Escape) return;
             if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
             if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
+            if (panelExpanded) { args.Handled = true; SetPanelExpanded(false); return; }
             if (panelButton is null) return;
             args.Handled = true;
             ClosePane();
@@ -213,7 +223,6 @@ public sealed partial class EditorView : UserControl
             catch (OperationCanceledException) { }
         };
         saveFolder.Click += async (_, _) => await SaveToFolderAsync();
-        folderTimer.Tick += OnFolderTimer;
         saveTimer.Tick += OnSaveTimer;
         disconnect.Click += async (_, _) =>
         {
@@ -242,7 +251,6 @@ public sealed partial class EditorView : UserControl
         {
             host = TopLevel.GetTopLevel(this);
             if (compact && host is not null) host.BackRequested += OnBackRequested;
-            folderTimer.Start();
             saveTimer.Start();
             EditorStrings.Changed += OnLanguageChanged;
             var configured = Environment.GetEnvironmentVariable("ANIMASTORY_PROJECT");
@@ -288,8 +296,38 @@ public sealed partial class EditorView : UserControl
         UpdateProjectSaveStatus();
     }
 
+    private readonly Button expandScript = WorkspaceToolbar.DockButton("Expand panel", EditorIcons.Create(EditorIcon.Expand));
+    private bool panelExpanded;
+    private GridLength previousPanelWidth;
+
+    private void SetPanelExpanded(bool expand)
+    {
+        if (expand == panelExpanded || section is not (WorkspaceSection.Media or WorkspaceSection.Script)) return;
+        if (expand) ClosePane(restoreFocus: false);
+        panelExpanded = expand;
+        toolbar.IsVisible = !expand;
+        if (desktop is not null && workspaceDivider is not null)
+        {
+            if (expand) previousPanelWidth = desktop.ColumnDefinitions[0].Width;
+            desktop.ColumnDefinitions[0].Width = expand ? GridLength.Star : previousPanelWidth;
+            desktop.ColumnDefinitions[1].Width = new GridLength(expand ? 0 : 4);
+            desktop.ColumnDefinitions[2].Width = expand ? new GridLength(0) : GridLength.Star;
+            workspaceDivider.IsVisible = timeline.Preview.IsVisible = timeline.Tracks.IsVisible = !expand;
+        }
+        foreach (var b in new[] { expandScript, timeline.ExpandLibrary })
+        {
+            b.Content = EditorIcons.Create(expand ? EditorIcon.Restore : EditorIcon.Expand);
+            var title = expand ? "Restore workspace" : "Expand panel";
+            Avalonia.Automation.AutomationProperties.SetName(b, title);
+            ToolTip.SetTip(b, EditorStrings.Get(title));
+        }
+        UpdatePreviewVisibility();
+        if (section == WorkspaceSection.Script && !script.IsReadOnly) script.TextArea.Focus();
+    }
+
     private void SelectWorkspace(WorkspaceSection next)
     {
+        SetPanelExpanded(false);
         if (compact && next == WorkspaceSection.Export) return;
         if (compactInspector?.IsOpen == true && next != WorkspaceSection.Video) ClosePane(restoreFocus: false);
         if (section == WorkspaceSection.Media && desktop is not null)
@@ -326,6 +364,7 @@ public sealed partial class EditorView : UserControl
 
     private void TogglePane(Button origin, string title, Control content)
     {
+        SetPanelExpanded(false);
         if (panelButton == origin)
         {
             ClosePane();
@@ -333,6 +372,7 @@ public sealed partial class EditorView : UserControl
         }
         if (panelButton is { } previous) WorkspaceToolbar.SetActive(previous, false);
         panelButton = origin;
+        timeline.ShowGizmos(origin == toolbar.Inspector);
         WorkspaceToolbar.SetActive(origin, true);
         if (compactInspector is not null && origin == toolbar.Inspector)
         {
@@ -371,12 +411,13 @@ public sealed partial class EditorView : UserControl
         var button = panelButton;
         WorkspaceToolbar.SetActive(button, false);
         panelButton = null;
+        timeline.ShowGizmos(false);
         if (restoreFocus) button.Focus();
         UpdatePreviewVisibility();
     }
 
     private void UpdatePreviewVisibility() =>
-        timeline.SetVisible(workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && (!compact || section == WorkspaceSection.Video));
+        timeline.SetVisible(!panelExpanded && workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && (!compact || section == WorkspaceSection.Video));
 
     private async void OnBackRequested(object? sender, RoutedEventArgs args)
     {
@@ -391,7 +432,8 @@ public sealed partial class EditorView : UserControl
         if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
         if (!workspaceRoot.IsVisible) return;
         args.Handled = true;
-        if (panelButton is not null) ClosePane();
+        if (panelExpanded) SetPanelExpanded(false);
+        else if (panelButton is not null) ClosePane();
         else await ShowProjectsAsync();
     }
 
@@ -610,6 +652,7 @@ public sealed partial class EditorView : UserControl
         scriptDraftPersistenceFailed = false;
         scriptSourceBaseline = null;
         connection = replica;
+        replica.Timeline?.UseEditorCheckpoints();
         editHistory = CreateHistory(replica.Shared);
         saveProgress = new SaveProgress(replica) { Previous = await ProjectBackups.CaptureAsync(replica, id, Path.Combine(WorkspaceRoot, id)) };
         ObserveTransfers(replica.Timeline);
@@ -833,7 +876,6 @@ public sealed partial class EditorView : UserControl
             IsEnabled = false;
             await ReleaseReplicaAsync();
             lifetime.Cancel();
-            folderTimer.Stop();
             saveTimer.Stop();
             timeline.Dispose();
             lifetime.Dispose();

@@ -40,6 +40,7 @@ public sealed partial class EditorView
 
     private void UpdateProjectSaveStatus()
     {
+        timeline.UpdateHistory(CanUndoEdit, CanRedoEdit);
         var state = saveProgress;
         var changed = state is null ? 0 : Interlocked.Read(ref state.Changed);
         var metadataChanged = state is null ? 0 : Interlocked.Read(ref state.MetadataChanged);
@@ -75,7 +76,11 @@ public sealed partial class EditorView
             { NotifyAction(EditorStrings.Format("Could not create project backup: {0}", error.Message), error: true); }
         }
         await ProjectSavePolicy.CheckpointAsync(
-            () => state.Connection.Shared.FlushAsync(),
+            async () =>
+            {
+                await state.Connection.Shared.FlushAsync();
+                if (state.Connection.Timeline is { } timeline) await timeline.SaveProjectionAsync();
+            },
             () => folderLink is not null ? FlushFolderAsync(state.Connection, id, folderLink, force: false) : Task.CompletedTask,
             () => { state.Previous = next; state.Local = Math.Max(state.Local, changed); state.MetadataSaved = Math.Max(state.MetadataSaved, metadataRevision); state.LastSave = DateTimeOffset.UtcNow; });
     }

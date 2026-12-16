@@ -12,8 +12,10 @@ namespace Animastory;
 internal sealed class InspectorAppearance : StackPanel
 {
     private readonly Slider scale = MakeSlider("Scale", 10, 400, 100);
-    private readonly NumericUpDown x = Number("Position X", -100, 100, 0);
-    private readonly NumericUpDown y = Number("Position Y", -100, 100, 0);
+    private readonly NumericUpDown x = Number("Position X", 0, 100, 50);
+    private readonly NumericUpDown y = Number("Position Y", 0, 100, 50);
+    private readonly NumericUpDown angle = Number("Rotation", -180, 180, 0);
+    private ClipAppearance displayed = ClipAppearance.Default;
     private readonly Slider opacity = MakeSlider("Opacity", 0, 100, 100);
     private bool syncing;
     private readonly List<Action> cancelGestures = [];
@@ -43,6 +45,14 @@ internal sealed class InspectorAppearance : StackPanel
         fields.Children.Add(horizontal);
         fields.Children.Add(vertical);
         Children.Add(fields);
+        var rotation = NumericScrub.Label(EditorStrings.Label("Rotation", 12), angle, 1,
+            started: () => GestureStarted?.Invoke(), completed: ok => GestureCompleted?.Invoke(ok), registerCancel: cancelGestures.Add);
+        var degrees = EditorTheme.Label("°", 12);
+        Grid.SetColumn(angle, 1);
+        Grid.SetColumn(degrees, 2);
+        Children.Add(new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 5, Children = { rotation, angle, degrees } });
+        angle.ValueChanged += (_, _) => Report();
+        x.FormatString = y.FormatString = angle.FormatString = "0.##";
         var rule = new Separator { Margin = new Thickness(0, 6, 0, 3) };
         Children.Add(rule);
         Children.Add(EditorStrings.Title("Compositing", 13));
@@ -64,8 +74,10 @@ internal sealed class InspectorAppearance : StackPanel
     {
         syncing = true;
         scale.Value = appearance.Scale * 100;
-        x.Value = (decimal)(appearance.X * 100);
-        y.Value = (decimal)(appearance.Y * 100);
+        displayed = appearance;
+        x.Value = Math.Clamp(50m + (decimal)appearance.X * 100, 0, 100);
+        y.Value = Math.Clamp(50m - (decimal)appearance.Y * 100, 0, 100);
+        angle.Value = (decimal)appearance.Rotation;
         opacity.Value = appearance.Opacity * 100;
         syncing = false;
     }
@@ -212,8 +224,14 @@ internal sealed class InspectorAppearance : StackPanel
 
     private void Report()
     {
-        if (!syncing && x.Value is decimal horizontal && y.Value is decimal vertical)
-            Changed?.Invoke(new ClipAppearance(scale.Value / 100, (double)horizontal / 100, (double)vertical / 100, opacity.Value / 100));
+        if (syncing || x.Value is not decimal horizontal || y.Value is not decimal vertical || angle.Value is not decimal degrees) return;
+        // Legacy projects may use off-canvas centres. Editing opacity must not move them.
+        var dx = (double)((horizontal - 50) / 100);
+        var dy = (double)((50 - vertical) / 100);
+        displayed = new ClipAppearance(scale.Value / 100,
+            Math.Clamp(displayed.X, -.5, .5) == dx ? displayed.X : dx,
+            Math.Clamp(displayed.Y, -.5, .5) == dy ? displayed.Y : dy, opacity.Value / 100, (double)degrees);
+        Changed?.Invoke(displayed);
     }
 
     private static Slider MakeSlider(string label, double min, double max, double value)

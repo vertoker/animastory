@@ -23,6 +23,7 @@ internal sealed class AppSettings
     public int ScriptZoom { get; set; } = 100;
     public bool WordWrap { get; set; } = true;
     public bool FollowTimeline { get; set; } = true;
+    public bool SnapEnabled { get; set; } = true;
     public bool ConfirmTrackRemoval { get; set; } = true;
     public bool SpeechCursor { get; set; } = true;
     public string DefaultScriptMode { get; set; } = "Live Preview";
@@ -171,6 +172,7 @@ public sealed partial class EditorView
         { editorLayers.Children.Remove(settingsScreen); settingsScreen = null; }
         settingsScreen ??= BuildSettings();
         settingsScreen.IsVisible = true;
+        WorkspaceToolbar.SetActive(toolbar.Settings, true);
         settingsScreen.Focusable = true;
         settingsScreen.Focus();
         UpdatePreviewVisibility();
@@ -180,6 +182,7 @@ public sealed partial class EditorView
     {
         if (settingsScreen?.IsVisible != true) return;
         settingsScreen.IsVisible = false;
+        WorkspaceToolbar.SetActive(toolbar.Settings, false);
         UpdatePreviewVisibility();
         if (projects.IsVisible) { projects.Focusable = true; projects.Focus(); }
         else RestoreWorkspaceFocus();
@@ -268,7 +271,9 @@ public sealed partial class EditorView
         var interfacePage = Page(new StackPanel { Spacing = 8, Children = {
             Row("Language", language, "Choose the application language."),
             Row("Confirm track deletion", confirm, "Ask before removing a track that contains clips."),
-            Row("Follow the playhead", follow, "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds.")
+            Row("Follow the playhead", follow, "Follow playback when the playhead leaves the timeline view. Manual scrolling suspends following for three seconds."),
+            new Separator { Margin = new Thickness(0, 8) },
+            EditorTheme.Label($"Animastory  v{typeof(EditorView).Assembly.GetName().Version!.ToString(3)}", 13)
         } });
 
         string[] modeValues = ["Live Preview", "Source", "Reading"];
@@ -299,12 +304,24 @@ public sealed partial class EditorView
 
         string[] saveModes = ["Timed", "Manual", "After each action"];
         var saveMode = new ComboBox { ItemsSource = saveModes.Select(L).ToArray(), SelectedIndex = Array.IndexOf(saveModes, settings.AutosaveMode), HorizontalAlignment = HorizontalAlignment.Stretch };
-        saveMode.SelectionChanged += (_, _) => { if (saveMode.SelectedIndex >= 0) { settings.AutosaveMode = saveModes[saveMode.SelectedIndex]; settings.Save(); } };
         var saveMinutes = new NumericUpDown { Minimum = 1, Maximum = 1440, Value = settings.AutosaveMinutes, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+        saveMinutes.IsEnabled = settings.AutosaveMode == "Timed";
+        saveMode.SelectionChanged += (_, _) =>
+        {
+            if (saveMode.SelectedIndex < 0) return;
+            settings.AutosaveMode = saveModes[saveMode.SelectedIndex];
+            saveMinutes.IsEnabled = settings.AutosaveMode == "Timed";
+            settings.Save();
+        };
         saveMinutes.ValueChanged += (_, e) => { if (e.NewValue is decimal value) { settings.AutosaveMinutes = (int)value; settings.Save(); } };
         var backups = new CheckBox { IsChecked = settings.BackupsEnabled };
-        backups.IsCheckedChanged += (_, _) => { settings.BackupsEnabled = backups.IsChecked == true; settings.Save(); };
         var backupLimit = new NumericUpDown { Minimum = 0, Maximum = 1000, Value = settings.BackupLimit, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+        backupLimit.IsEnabled = settings.BackupsEnabled;
+        backups.IsCheckedChanged += (_, _) =>
+        {
+            backupLimit.IsEnabled = settings.BackupsEnabled = backups.IsChecked == true;
+            settings.Save();
+        };
         backupLimit.ValueChanged += (_, e) => { if (e.NewValue is decimal value) { settings.BackupLimit = (int)value; settings.Save(); } };
         var savingPage = Page(new StackPanel { Spacing = 8, Children = {
             Row("Autosave", saveMode, "Choose when to save project changes."),

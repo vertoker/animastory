@@ -5,6 +5,8 @@ namespace Animastory;
 public sealed partial class EditorView
 {
     private BcrdtUndoManager? editHistory;
+    public bool CanUndoEdit => scriptDraftActive ? script.CanUndo : timeline.HasPendingAppearance || editHistory?.CanUndo == true;
+    public bool CanRedoEdit => scriptDraftActive ? script.CanRedo : !timeline.HasPendingAppearance && editHistory?.CanRedo == true;
 
     // The presence roster and the activity log are intentionally outside the undo scope.
     internal static BcrdtUndoManager CreateHistory(BcrdtCollaborativeDocument shared)
@@ -51,5 +53,6 @@ public sealed partial class EditorView
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested || current != connection) { }
         catch (Exception error) { NotifyAction(error.Message, error: true); }
+        finally { timeline.UpdateHistory(CanUndoEdit, CanRedoEdit); }
     }
 }

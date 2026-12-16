@@ -47,7 +47,8 @@ internal sealed partial class TimelineEditor
         libraryMessage.IsVisible = false;
         libraryEmpty.HorizontalAlignment = HorizontalAlignment.Center;
         libraryEmpty.VerticalAlignment = VerticalAlignment.Center;
-        var filters = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 4, Margin = new Thickness(4) };
+        var filters = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 4, Margin = new Thickness(4) };
+        Place(filters, ExpandLibrary, 3);
         Place(filters, librarySearch, 0);
         Place(filters, librarySort, 1);
         Place(filters, libraryImport, 2);
@@ -55,8 +56,8 @@ internal sealed partial class TimelineEditor
         libraryImport.Padding = new Thickness(9, 0);
         filters.SizeChanged += (_, e) =>
         {
-            librarySort.IsVisible = e.NewSize.Width >= 300;
-            libraryImport.IsVisible = e.NewSize.Width >= 165;
+            librarySort.IsVisible = e.NewSize.Width >= 370;
+            libraryImport.IsVisible = e.NewSize.Width >= 190;
         };
         var body = new Grid { Children = { libraryList, libraryEmpty } };
         EnableLibraryGestures(body, compact);

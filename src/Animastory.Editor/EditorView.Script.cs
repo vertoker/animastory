@@ -107,7 +107,8 @@ public sealed partial class EditorView
         var zoomControls = BuildScriptZoom();
         zoomControls.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(zoomControls, 1);
-        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { scrollTools, zoomControls } };
+        Grid.SetColumn(expandScript, 2);
+        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Children = { scrollTools, zoomControls, expandScript } };
         edge.Child = toolLayout;
         var scriptBody = BuildLinkedScriptBody();
         var linkArea = linkStrip;
@@ -289,6 +290,7 @@ public sealed partial class EditorView
 
     private void RefreshActions()
     {
+        timeline.UpdateHistory(CanUndoEdit, CanRedoEdit);
         if (narrationButton is { } narration) narration.IsEnabled = !narrationInProgress && !scriptDraftActive &&
             (scriptMode != ScriptMode.Source || ScriptLinksMarkdown.Read(script.Text ?? "").Valid);
         foreach (var tool in scriptTools) tool.IsEnabled = !script.IsReadOnly;

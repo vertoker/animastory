@@ -181,7 +181,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
 
         public void OpenCut(string path, long inMs, long positionMs, bool playing)
         {
-            if (cut == (path, inMs) && cutFrame is not null && positionMs - inMs is >= 0 and < 120)
+            if (playing && cut == (path, inMs) && cutFrame is not null && positionMs - inMs is >= 0 and < 120)
             {
                 view!.SetStill(cutFrame);
                 cutFrame = null;
@@ -365,8 +365,12 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                     pausedSeekPending = false;
                     if (token.IsCancellationRequested) { frame?.Dispose(); frame = null; }
                     request.Dispose();
-                    if (frame is not null) view!.SetStill(frame);
-                    else Open(path, position, playing: false, preserveFrame: true, allowExact: false);
+                    if (frame is not null) view!.SetStill(frame, current: position == target);
+                    else
+                    {
+                        Open(path, position, playing: false, preserveFrame: true, allowExact: false);
+                        view?.FinishSeek();
+                    }
                     // Finish the running extraction before requesting the latest position.
                     // Intermediate frames remain visible while a long scrub continues.
                     if (position != target && exactMode && sourcePath == path)

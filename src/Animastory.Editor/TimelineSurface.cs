@@ -41,6 +41,14 @@ internal sealed class TimelineSurface : Control
     private bool? hoverLeft, trimLeft;
     private TimelineClip? resized;
     internal IReadOnlyList<TimelineClip> DropPreview { get; private set; } = [];
+    internal TimelineClip? TimingGhost { get; private set; }
+    internal void PreviewTiming(TimelineClip? clip)
+    {
+        TimingGhost = clip;
+        ShowDrop(clip is null ? [] : [clip]);
+    }
+
+    internal bool Snapping { get; set; } = true;
     internal void ShowDrop(IReadOnlyList<TimelineClip> clips)
     {
         DropPreview = clips;
@@ -52,14 +60,35 @@ internal sealed class TimelineSurface : Control
         if (p.X < ViewStart || p.X >= ViewStart + ViewWidth || p.Y >= RulerTop + ViewHeight ||
             TrackAt(p.Y) is not { } track || PixelsPerMs <= 0) return null;
         var time = (long)Math.Round(p.X / PixelsPerMs);
-        var tolerance = Math.Min(500, (long)Math.Ceiling(5 / PixelsPerMs));
-        var snap = time;
-        foreach (var clip in Document.TrackRange(track.Id, Math.Max(0, time - tolerance - 1), time + tolerance + 1))
+        return (track, Snap(track.Id, time, 0));
+    }
+
+    // One screen-space threshold for media, Inspector, trim and clip drags.
+    internal long Snap(Guid track, long start, long length, Guid? exclude = null)
+    {
+        if (!Snapping || PixelsPerMs <= 0) return start;
+        var tolerance = Math.Min(500, (long)Math.Ceiling(7 / PixelsPerMs));
+        var best = tolerance + 1;
+        var result = start;
+        Consider(start);
+        if (length > 0) Consider(start + length);
+        return result;
+
+        void Consider(long edge)
         {
-            if (Math.Abs(clip.StartMs - time) <= tolerance) snap = clip.StartMs;
-            if (Math.Abs(clip.EndMs - time) <= tolerance) snap = clip.EndMs;
+            foreach (var other in Document.TrackRange(track, Math.Max(0, edge - tolerance - 1), edge + tolerance + 1))
+            {
+                if (other.Id == exclude) continue;
+                Candidate(other.StartMs - edge);
+                Candidate(other.EndMs - edge);
+            }
         }
-        return (track, snap);
+        void Candidate(long delta)
+        {
+            if (Math.Abs(delta) >= best || start + delta < 0 || start + delta > TimelineDocument.MaxTimeMs - length) return;
+            best = Math.Abs(delta);
+            result = start + delta;
+        }
     }
     public TimelineDocument Document { get; set; } = new();
     public IReadOnlyList<TimelineTrack> Rows { get; set; } = [];
@@ -150,6 +179,7 @@ internal sealed class TimelineSurface : Control
         for (var row = firstRow; row < lastRow; row++)
         foreach (var clip in Document.TrackRange(Rows[row].Id, visibleStart, visibleEnd))
         {
+            using var shade = context.PushOpacity(clip.Id == TimingGhost?.Id ? .25 : 1);
             var x = clip.StartMs * PixelsPerMs;
             var width = Math.Max(1, clip.LengthMs * PixelsPerMs - 1);
             if (x + width < left || x > right) continue;
@@ -436,7 +466,8 @@ internal sealed class TimelineSurface : Control
             if (dragValid)
             {
                 var delta = (long)Math.Round((point.X - pressed.X) / PixelsPerMs);
-                resized = Document.ResizeEdge(clip, trimming, (trimming ? clip.StartMs : clip.EndMs) + delta);
+                var requested = (trimming ? clip.StartMs : clip.EndMs) + delta;
+                resized = Document.ResizeEdge(clip, trimming, Snap(Document.TrackFor(clip), Math.Max(0, requested), 0, clip.Id));
                 dragStart = resized.StartMs;
             }
             InvalidateVisual();
@@ -453,30 +484,7 @@ internal sealed class TimelineSurface : Control
             return;
         }
         if (dragTrack is { } lane && lane.Kind == clip.Asset.Kind)
-        {
-            var tolerance = Math.Max(1L, (long)Math.Ceiling(6 / PixelsPerMs));
-            var best = tolerance + 1;
-            var snapped = dragStart;
-            foreach (var other in Document.TrackRange(lane.Id, Math.Max(0, dragStart - tolerance),
-                         Math.Min(maxTime, dragStart + tolerance + 1)))
-            {
-                if (other.Id == clip.Id) continue;
-                Consider(other.EndMs);
-            }
-            var end = dragStart + clip.LengthMs;
-            foreach (var other in Document.TrackRange(lane.Id, Math.Max(0, end - tolerance),
-                         Math.Min(maxTime, end + tolerance + 1)))
-            {
-                if (other.Id != clip.Id) Consider(other.StartMs - clip.LengthMs);
-            }
-            if (best <= tolerance && Document.CanMove(clip.Id, snapped, lane.Id)) dragStart = snapped;
-
-            void Consider(long candidate)
-            {
-                var distance = Math.Abs(candidate - dragStart);
-                if (candidate >= 0 && distance < best) { best = distance; snapped = candidate; }
-            }
-        }
+            dragStart = Snap(lane.Id, dragStart, clip.LengthMs, clip.Id);
         dragValid = dragTrack is { } target && Document.CanPlace(clip.Id, dragStart, target.Id);
         InvalidateVisual();
     }

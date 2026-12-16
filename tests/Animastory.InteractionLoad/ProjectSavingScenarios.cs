@@ -39,16 +39,24 @@ internal static partial class Scenarios
             WaitFor(() => network.MemberCount(id) == 2, "Peer did not connect to the sync network.");
 
             Harness.Wait(editor.SetProjectDetailsAsync(id, "Manual name", false));
+            var projection = Path.Combine(cache, "editing", "timeline.json");
+            var model = ((ProjectConnection)typeof(EditorView).GetField("connection", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!).Timeline!;
+            var added = model.EditAsync(doc => doc.AddTrack(MediaKind.Video)).AsTask();
+            Harness.Wait(added);
             Harness.Pump();
             Harness.Check(editor.HasUnsavedChanges, "Metadata edit must make the editor dirty.");
             Harness.RunFor(1200);
             Harness.Check(!File.Exists(Path.Combine(folderPath, "metadata.json")), "Manual mode must not export on timer.");
+            Harness.Check(!File.Exists(projection) || !TimelineDocument.Load(projection).Tracks.Any(t => t.Id == added.Result.Id),
+                "Manual mode must not regenerate the local timeline JSON on every edit.");
 
             settings.AutosaveMode = "Timed";
             settings.AutosaveMinutes = 0; // Test-only immediate interval; user-facing settings start at one minute.
             WaitFor(() => File.Exists(Path.Combine(folderPath, "metadata.json")) && !editor.HasUnsavedChanges,
                 "Timed autosave did not export metadata and clear dirty state.");
             CheckName("Manual name");
+            Harness.Check(TimelineDocument.Load(projection).Tracks.Any(t => t.Id == added.Result.Id),
+                "Timed checkpoints must include the edited timeline projection.");
 
             settings.AutosaveMode = "After each action";
             Harness.Wait(editor.SetProjectDetailsAsync(id, "After action", false));

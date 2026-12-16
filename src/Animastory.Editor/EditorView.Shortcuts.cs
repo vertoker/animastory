@@ -91,6 +91,12 @@ public sealed partial class EditorView
     {
         if (settingsScreen?.IsVisible == true || switching || lifetime.IsCancellationRequested) return false;
         if (HistoryShortcut(gesture)) return true;
+        if (timeline.GizmosVisible && !allowScript && workspaceRoot.IsVisible && gesture is "W" or "E" or "R")
+        {
+            timeline.SetGizmo(gesture == "W" ? TimelineEditor.GizmoMode.Move :
+                gesture == "E" ? TimelineEditor.GizmoMode.Rotate : TimelineEditor.GizmoMode.Scale);
+            return true;
+        }
         if (timelineFocused && HasOpenProject && workspaceRoot.IsVisible)
         {
             if (settings.ShortcutMatches(AppCommand.Copy, gesture)) return timeline.CopySelectedClip();

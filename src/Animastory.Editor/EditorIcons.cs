@@ -6,6 +6,7 @@ namespace Animastory;
 // A shared 24-unit optical grid keeps the editor's icons consistent across surfaces.
 internal enum EditorIcon
 {
+    Import, AddTrack, Magnet, Split, TrimLeft, TrimRight, Delete, Undo, Redo, Expand, Restore, Move, Rotate, Scale,
     Media, Script, Video, Export, Inspector, Projects, Settings, Play, Pause, Previous, Next,
     Edit, Source, Reading, Bold, Italic, Blocks, Table, Link, Clip, More,
     Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout, Narrate, Hidden, Muted, SpeechCursor
@@ -15,6 +16,20 @@ internal static class EditorIcons
 {
     private static readonly IReadOnlyDictionary<EditorIcon, Geometry> Shapes = new Dictionary<EditorIcon, Geometry>
     {
+        [EditorIcon.Import] = Shape("M11,2 H13 V12 L17,8 L18.5,9.5 L12,16 L5.5,9.5 L7,8 L11,12 Z M3,14 H5 V19 H19 V14 H21 V21 H3 Z"),
+        [EditorIcon.AddTrack] = Shape("M2,4 H22 V10 H2 Z M4,6 V8 H20 V6 Z M2,13 H11 V15 H4 V18 H11 V20 H2 Z M16,12 H18 V15 H22 V17 H18 V21 H16 V17 H12 V15 H16 Z"),
+        [EditorIcon.Magnet] = Shape("M3,10 H9 V14 A3,3 0 0 0 15,14 V10 H21 V14 A9,9 0 0 1 3,14 Z M5,12 V14 A7,7 0 0 0 19,14 V12 H17 V14 A5,5 0 0 1 7,14 V12 Z M3,3 H9 V8 H3 Z M15,3 H21 V8 H15 Z"),
+        [EditorIcon.Split] = Shape("M6,2 A4,4 0 1 0 6,10 A4,4 0 1 0 6,2 Z M6,4 A2,2 0 1 0 6,8 A2,2 0 1 0 6,4 Z M6,14 A4,4 0 1 0 6,22 A4,4 0 1 0 6,14 Z M6,16 A2,2 0 1 0 6,20 A2,2 0 1 0 6,16 Z M8,8 L10,7 L22,19 H19 Z M8,16 L19,5 H22 L10,17 Z"),
+        [EditorIcon.TrimLeft] = Shape("M9,3 H11 V21 H9 Z M13,6 H22 V18 H13 V16 H20 V8 H13 Z M2,6 H7 V8 H2 Z M2,16 H7 V18 H2 Z"),
+        [EditorIcon.TrimRight] = Shape("M13,3 H15 V21 H13 Z M11,6 H2 V18 H11 V16 H4 V8 H11 Z M17,6 H22 V8 H17 Z M17,16 H22 V18 H17 Z"),
+        [EditorIcon.Delete] = Shape("M3,5 H9 V3 H15 V5 H21 V7 H3 Z M5,9 H7 V19 H17 V9 H19 V21 H5 Z M9,9 H11 V17 H9 Z M13,9 H15 V17 H13 Z"),
+        [EditorIcon.Undo] = Shape("M2,9 L9,2 V8 H15 A7,7 0 0 1 15,22 H7 V20 H15 A5,5 0 0 0 15,10 H9 V16 Z"),
+        [EditorIcon.Redo] = Shape("M22,9 L15,2 V8 H9 A7,7 0 0 0 9,22 H17 V20 H9 A5,5 0 0 1 9,10 H15 V16 Z"),
+        [EditorIcon.Expand] = Shape("M3,3 H10 V5 H5 V10 H3 Z M14,3 H21 V10 H19 V5 H14 Z M3,14 H5 V19 H10 V21 H3 Z M14,19 H19 V14 H21 V21 H14 Z"),
+        [EditorIcon.Restore] = Shape("M3,8 H8 V3 H10 V10 H3 Z M14,3 H16 V8 H21 V10 H14 Z M3,14 H10 V21 H8 V16 H3 Z M14,14 H21 V16 H16 V21 H14 Z"),
+        [EditorIcon.Move] = Shape("M12,1 L17,6 H13 V11 H18 V7 L23,12 L18,17 V13 H13 V18 H17 L12,23 L7,18 H11 V13 H6 V17 L1,12 L6,7 V11 H11 V6 H7 Z"),
+        [EditorIcon.Rotate] = Shape("M3,3 V11 H11 L8,8 A6,6 0 1 1 6,14 H3 A9,9 0 1 0 6,6 Z"),
+        [EditorIcon.Scale] = Shape("M3,12 H12 V21 H3 Z M5,14 V19 H10 V14 Z M13,3 H21 V11 L18,8 L14,12 L12,10 L16,6 Z"),
         [EditorIcon.Media] = Shape("M3,5 H21 V19 H3 Z M5,7 V17 H19 V7 Z M6,15 L10,11 L13,14 L15,12 L18,15 V16 H6 Z M15,8 A1.5,1.5 0 1 0 15,11 A1.5,1.5 0 1 0 15,8 Z"),
         [EditorIcon.Script] = Shape("M5,3 H19 V21 H5 Z M7,5 V19 H17 V5 Z M9,8 H15 V9.5 H9 Z M9,11.5 H15 V13 H9 Z M9,15 H13 V16.5 H9 Z"),
         [EditorIcon.Export] = Shape("M11,15 V5.8 L7.4,9.4 L6,8 L12,2 L18,8 L16.6,9.4 L13,5.8 V15 Z M3,13 H5 V19 H19 V13 H21 V21 H3 Z"),

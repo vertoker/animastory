@@ -141,11 +141,13 @@ internal static class TimelineExport
             {
                 var c = inputs[i]; if (c.Asset.Kind != MediaKind.Video) continue;
                 var v = c.Visual;
+                var angle = N(v.Rotation * Math.PI / 180);
+                var rotate = v.Rotation == 0 ? "" : $",rotate={angle}:ow=ceil(rotw({angle})/2)*2:oh=ceil(roth({angle})/2)*2:c=none";
                 // The first project frame whose timestamp is at or after the boundary.
                 // Comparing floating t against decimal seconds can miss a frame at an exact cut.
                 var first = (c.StartMs * 30 + 999) / 1000;
                 var after = (c.EndMs * 30 + 999) / 1000;
-                filters.Add($"[{i}:v]trim=start={(c.Asset.IsStill ? "0" : Seconds(c.InMs))}:duration={Seconds(c.LengthMs)},setpts=PTS-STARTPTS,fps=30:eof_action=pass,setpts=PTS+{first},scale=w='trunc(min(1280/iw,720/ih)*iw*{N(v.Scale)}/2)*2':h='trunc(min(1280/iw,720/ih)*ih*{N(v.Scale)}/2)*2',setsar=1,format=rgba,colorchannelmixer=aa={N(v.Opacity)}[v{layer}]");
+                filters.Add($"[{i}:v]trim=start={(c.Asset.IsStill ? "0" : Seconds(c.InMs))}:duration={Seconds(c.LengthMs)},setpts=PTS-STARTPTS,fps=30:eof_action=pass,setpts=PTS+{first},scale=w='trunc(min(1280/iw,720/ih)*iw*{N(v.Scale)}/2)*2':h='trunc(min(1280/iw,720/ih)*ih*{N(v.Scale)}/2)*2',setsar=1,format=rgba{rotate},colorchannelmixer=aa={N(v.Opacity)}[v{layer}]");
                 filters.Add($"[base{layer}][v{layer}]overlay=x='(W-w)/2+{N(v.X)}*W':y='(H-h)/2+{N(v.Y)}*H':eof_action=repeat:repeatlast=1:enable='gte(n,{first})*lt(n,{after})'[base{layer + 1}]");
                 layer++;
             }

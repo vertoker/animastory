@@ -76,9 +76,20 @@ internal static partial class Scenarios
                 Harness.Pump();
                 Harness.Check(script.Text == "First Ω", "Typing while Settings is open must not edit a hidden script.");
                 Harness.Check(script.IsKeyboardFocusWithin && script.SelectedText == "First Ω", "Closing Settings must restore script focus and selection.");
+                Harness.Check(!settings.Classes.Contains("current"), "Escape must deselect the settings gear.");
+                Click(window, settings);
+                Harness.Check(settings.Classes.Contains("current") && !editor.DesktopCanEditScript, "The gear must show active while settings cover the workspace.");
+                Click(window, settings);
+                Harness.Check(!settings.Classes.Contains("current") && editor.DesktopCanEditScript &&
+                    script.IsKeyboardFocusWithin && script.SelectedText == "First Ω", "Clicking the gear again must restore the script and selection.");
                 Click(window, VisibleButton(editor, "Projects"));
                 var projectSettings = editor.GetVisualDescendants().OfType<Button>().First(button =>
                     button.IsEffectivelyVisible && Equals(button.Content, "Settings"));
+                Click(window, projectSettings);
+                Harness.Check(settings.Classes.Contains("current"), "Settings opened from Projects must also activate the gear.");
+                Click(window, settings);
+                Harness.Check(!settings.Classes.Contains("current") && projectSettings.IsEffectivelyVisible && !editor.DesktopCanEditScript,
+                    "The gear must close only the topmost settings layer.");
                 Click(window, projectSettings);
                 window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
                 Harness.Pump();

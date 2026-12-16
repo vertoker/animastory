@@ -121,12 +121,12 @@ internal static partial class Scenarios
                 var horizontal = direction == Orientation.Horizontal;
                 var point = outer.TranslatePoint(new Point(horizontal ? 320 : outer.Bounds.Width - 5, horizontal ? outer.Bounds.Height - 5 : 100), window)!.Value;
                 window.MouseMove(point); Harness.Pump(); window.UpdateLayout();
-                Harness.Check(bars.Any(b => b.Orientation == direction && b.IsVisible), "Missing hover bar " + direction);
+                Harness.Check(bars.Any(b => b.Orientation == direction && b.IsVisible && b.Classes.Contains("near") && b.IsHitTestVisible), "Missing hover bar " + direction);
                 window.MouseWheel(point, new Vector(0, -1), RawInputModifiers.None);
                 Harness.Pump();
                 Harness.Check(surface.PixelsPerMs == zoom && (horizontal ? viewers[0].Offset.X : outer.Offset.Y) > 0, "Wheel must scroll " + direction);
                 window.MouseMove(new Point(120, 55)); Harness.Pump();
-                Harness.Check(bars.All(b => !b.IsVisible), "Bars must hide on exit.");
+                Harness.Check(bars.All(b => b.IsVisible && !b.Classes.Contains("near") && !b.IsHitTestVisible), "Bars should shrink on exit without blocking clips.");
             }
         }
         finally { editor.Dispose(); window.Close(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }

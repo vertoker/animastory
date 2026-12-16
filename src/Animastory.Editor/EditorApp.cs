@@ -24,6 +24,7 @@ public class EditorApp : Application
         theme.Palettes.Add(ThemeVariant.Dark, new ColorPaletteResources { Accent = EditorTheme.AccentColor });
         Styles.Add(theme);
         EditorMotion.Enabled = MotionEnabled;
+        ScrollProximity.Install();
         Resources["EditorActionDuration"] = EditorMotion.Duration(80);
         Resources["EditorCanvas"] = EditorTheme.Canvas;
         Resources["EditorControl"] = EditorTheme.Surface;

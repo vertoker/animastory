@@ -75,7 +75,8 @@ internal static class DesktopFrame
         edit.Items.Add(selectAll);
         edit.SubmenuOpened += (_, _) =>
         {
-            undo.IsEnabled = redo.IsEnabled = editor.DesktopHasProject;
+            undo.IsEnabled = editor.DesktopHasProject && editor.CanUndoEdit;
+            redo.IsEnabled = editor.DesktopHasProject && editor.CanRedoEdit;
             selectAll.IsEnabled = editor.DesktopCanEditScript;
         };
 
