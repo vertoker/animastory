@@ -15,6 +15,9 @@ public sealed partial class EditorView
         public long Local;
         public long Folder;
         public long Confirmed;
+        public long MetadataChanged;
+        public long MetadataSaved;
+        public long MetadataFolder;
         public bool Busy;
         public DateTimeOffset RetryServerAfter;
         public DateTimeOffset LastSave = DateTimeOffset.UtcNow;
@@ -28,11 +31,20 @@ public sealed partial class EditorView
         Dispatcher.UIThread.Post(UpdateProjectSaveStatus);
     }
 
+    private void MarkProjectMetadataChange()
+    {
+        if (Volatile.Read(ref saveProgress) is not { } state) return;
+        Interlocked.Increment(ref state.MetadataChanged);
+        Dispatcher.UIThread.Post(UpdateProjectSaveStatus);
+    }
+
     private void UpdateProjectSaveStatus()
     {
         var state = saveProgress;
         var changed = state is null ? 0 : Interlocked.Read(ref state.Changed);
-        var savedToDevice = state is null || state.Local >= changed && (folderLink is null || state.Folder >= changed);
+        var metadataChanged = state is null ? 0 : Interlocked.Read(ref state.MetadataChanged);
+        var savedToDevice = state is null || state.Local >= changed && state.MetadataSaved >= metadataChanged && (folderLink is null ||
+            state.Folder >= changed && state.MetadataFolder >= metadataChanged);
         var editingAppearance = state is not null && timeline.HasPendingAppearance;
         var dirty = editingAppearance || !savedToDevice || state is not null && state.Connection.Server is not null && state.Confirmed < changed;
         var label = state is not null && savedToDevice && dirty && !editingAppearance
@@ -53,18 +65,19 @@ public sealed partial class EditorView
     private async Task SaveCheckpointAsync(SaveProgress state, string id, long changed)
     {
         var directory = Path.Combine(WorkspaceRoot, id);
+        var metadataRevision = Interlocked.Read(ref state.MetadataChanged);
         var next = await ProjectBackups.CaptureAsync(state.Connection, id, directory);
-        if (settings.BackupsEnabled && state.Previous is { } previous && state.Local < changed)
+        if (settings.BackupsEnabled && state.Previous is { } previous &&
+            (state.Local < changed || previous.Name != next.Name))
         {
             try { ProjectBackups.SavePrevious(directory, previous, settings.BackupLimit, DateTimeOffset.UtcNow); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { NotifyAction(EditorStrings.Format("Could not create project backup: {0}", error.Message), error: true); }
         }
-        await state.Connection.Shared.FlushAsync();
-        if (folderLink is not null) await FlushFolderAsync(state.Connection, id, folderLink, force: false);
-        state.Previous = next;
-        state.Local = Math.Max(state.Local, changed);
-        state.LastSave = DateTimeOffset.UtcNow;
+        await ProjectSavePolicy.CheckpointAsync(
+            () => state.Connection.Shared.FlushAsync(),
+            () => folderLink is not null ? FlushFolderAsync(state.Connection, id, folderLink, force: false) : Task.CompletedTask,
+            () => { state.Previous = next; state.Local = Math.Max(state.Local, changed); state.MetadataSaved = Math.Max(state.MetadataSaved, metadataRevision); state.LastSave = DateTimeOffset.UtcNow; });
     }
 
     private async Task SaveProjectFromShortcutAsync()
@@ -97,9 +110,9 @@ public sealed partial class EditorView
         if (switching || lifetime.IsCancellationRequested || saveProgress is not { Busy: false } state ||
             currentId is not { } id) return;
         var changed = Interlocked.Read(ref state.Changed);
-        var due = settings.AutosaveMode == "After each action" || settings.AutosaveMode == "Timed" &&
-            DateTimeOffset.UtcNow - state.LastSave >= TimeSpan.FromMinutes(settings.AutosaveMinutes);
-        var needsLocalSave = state.Local < changed || folderLink is not null && state.Folder < changed;
+        var due = ProjectSavePolicy.IsDue(settings.AutosaveMode, settings.AutosaveMinutes, state.LastSave, DateTimeOffset.UtcNow);
+        var needsLocalSave = ProjectSavePolicy.NeedsCheckpoint(state.Local, changed, state.MetadataSaved, Interlocked.Read(ref state.MetadataChanged),
+            folderLink is not null, state.Folder, state.MetadataFolder);
         if ((!due || !needsLocalSave) && (state.Confirmed >= changed ||
             !state.Connection.CanConfirmServerSave || DateTimeOffset.UtcNow < state.RetryServerAfter ||
             !state.Connection.Shared.IsSynced))

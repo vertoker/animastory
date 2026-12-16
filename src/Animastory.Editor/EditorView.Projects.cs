@@ -147,6 +147,7 @@ public sealed partial class EditorView
         {
             UpdateProjectName(id);
             WorkspaceChanged();
+            MarkProjectMetadataChange();
         }
         else if (WorkspaceFolders.ReadLink(directory) is { } link && host is not null)
         {
@@ -243,22 +244,26 @@ public sealed partial class EditorView
 
     private async Task FlushFolderAsync(ProjectConnection source, string id, WorkspaceFolderLink? link, bool force)
     {
-        if (link is null || host is null) return;
+        if (link is null) return;
+        if (host is null) throw new IOException("Folder access is unavailable. Select the folder again.");
         if (!force && Interlocked.Exchange(ref folderChanged, 0) == 0 &&
-            (saveProgress is not { } pending || pending.Connection != source || pending.Folder >= Interlocked.Read(ref pending.Changed)))
+            (saveProgress is not { } pending || pending.Connection != source || pending.Folder >= Interlocked.Read(ref pending.Changed) &&
+                pending.MetadataFolder >= Interlocked.Read(ref pending.MetadataChanged)))
             return;
         await folderWriter.WaitAsync();
         try
         {
-            if (!force && source != connection) return;
+            if (!force && source != connection) throw new InvalidOperationException("The project is no longer open.");
             var state = saveProgress;
             var revision = state?.Connection == source ? Interlocked.Read(ref state.Changed) : 0;
+            var metadataRevision = state?.Connection == source ? Interlocked.Read(ref state.MetadataChanged) : 0;
             using var folder = await WorkspaceFolders.ResolveAsync(host.StorageProvider, link);
             await WorkspaceFolders.SaveAsync(folder, id, Path.Combine(WorkspaceRoot, id), source, CancellationToken.None);
             storageNotice.Text = link.Label;
             if (state is not null && saveProgress == state && state.Connection == source)
             {
                 state.Folder = revision;
+                state.MetadataFolder = metadataRevision;
                 UpdateProjectSaveStatus();
             }
         }
@@ -266,6 +271,7 @@ public sealed partial class EditorView
         {
             Interlocked.Exchange(ref folderChanged, 1);
             storageNotice.Text = EditorStrings.Format("Saved on this device · {0}", EditorStrings.Get(error.Message));
+            throw;
         }
         finally { folderWriter.Release(); }
     }
