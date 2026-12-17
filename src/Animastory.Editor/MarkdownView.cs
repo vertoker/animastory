@@ -75,6 +75,13 @@ internal sealed partial class MarkdownView
     public bool IsCodeLine(DocumentLine line) => Parse(editor.Document.Text).Descendants<CodeBlock>()
         .Any(block => block.Span.Start <= line.EndOffset && line.Offset <= block.Span.End);
 
+    public (int Start, int End)? LinkBlock(string text, int caret)
+    {
+        var block = Parse(text).Descendants<LeafBlock>().FirstOrDefault(leaf =>
+            leaf is ParagraphBlock or HeadingBlock && leaf.Span.Start <= caret && caret <= leaf.Span.End + 1);
+        return block is null ? null : (block.Span.Start, block.Span.End + 1);
+    }
+
     public void Update(string markdown, IReadOnlyList<ClipLink> links)
     {
         markupVersion = null;

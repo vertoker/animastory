@@ -21,6 +21,7 @@ public sealed partial class EditorView
     private ScriptMode scriptMode = ScriptMode.LivePreview;
     private Control[] scriptTools = [];
     private Button? scriptClipButton;
+    private readonly MenuFlyout scriptClipMenu = new();
     private NumericUpDown? scriptZoom;
     private Button? scriptModeButton;
     private string? scriptSourceBaseline;
@@ -61,11 +62,9 @@ public sealed partial class EditorView
         var strike = Tool("Strikethrough", EditorIcon.Strikethrough, () => Wrap("~~"));
         var code = Tool("Inline code", EditorIcon.Code, () => Wrap("`"));
         var codeBlock = Tool("Code block", EditorIcon.CodeBlock, () => InsertBlock("```\n", "\n```", "Code"));
-        scriptClipButton = WorkspaceToolbar.DockButton("Link clip to selected text",
-            EditorIcons.Create(EditorIcon.Clip));
-        var clipMenu = Menu();
-        clipMenu.Opening += (_, _) => PopulateClipMenu(clipMenu.Items);
-        scriptClipButton.Flyout = clipMenu;
+        scriptClipButton = WorkspaceToolbar.DockButton("Link clip to script", EditorIcons.Create(EditorIcon.Link));
+        scriptClipButton.MinHeight = scriptClipButton.MinWidth = compact ? 44 : 38;
+        scriptClipButton.Click += (_, _) => ShowScriptClipMenu();
         var narrate = Tool("Narrate selected text", EditorIcon.Narrate, () => _ = NarrateSelectionAsync());
         narrate.IsVisible = OperatingSystem.IsWindows() && !compact;
         narrationButton = narrate;
@@ -77,7 +76,7 @@ public sealed partial class EditorView
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, narrate, BuildSpeechButton(), new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame }, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts, scriptClipButton }
+            Children = { modeButton, narrate, BuildSpeechButton(), new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame }, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts }
         };
         if (!compact)
         {
@@ -106,9 +105,11 @@ public sealed partial class EditorView
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var zoomControls = BuildScriptZoom();
         zoomControls.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetColumn(zoomControls, 1);
-        Grid.SetColumn(expandScript, 2);
-        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Children = { scrollTools, zoomControls, expandScript } };
+        Grid.SetColumn(scriptClipButton, 1);
+        Grid.SetColumn(zoomControls, 2);
+        Grid.SetColumn(expandScript, 3);
+        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
+            Children = { scrollTools, scriptClipButton, zoomControls, expandScript } };
         edge.Child = toolLayout;
         var scriptBody = BuildLinkedScriptBody();
         var linkArea = linkStrip;
@@ -295,16 +296,31 @@ public sealed partial class EditorView
             (scriptMode != ScriptMode.Source || ScriptLinksMarkdown.Read(script.Text ?? "").Valid);
         foreach (var tool in scriptTools) tool.IsEnabled = !script.IsReadOnly;
         if (scriptClipButton is not null)
-            scriptClipButton.IsEnabled = connection is not null && !switching && script.SelectionLength > 0;
+            scriptClipButton.IsEnabled = connection is not null && !switching && !scriptDraftActive &&
+                (script.SelectionLength > 0 || script.Document.GetLineByOffset(script.CaretOffset).Length > 0);
+    }
+
+    private void ShowScriptClipMenu()
+    {
+        if (scriptClipButton is not { IsEnabled: true } button) return;
+        if (scriptClipMenu.IsOpen) { scriptClipMenu.Hide(); return; }
+        PopulateClipMenu(scriptClipMenu.Items);
+        if (scriptClipMenu.Items.Count != 0) scriptClipMenu.ShowAt(button);
     }
 
     private void PopulateClipMenu(ItemCollection items)
     {
         items.Clear();
         var source = connection;
-        var selected = script.SelectedText;
-        var selectionStart = script.SelectionStart;
-        var snapshot = source?.Timeline?.Snapshot();
+        var visible = script.Text ?? "";
+        var projection = scriptMode == ScriptMode.Source ? ScriptLinksMarkdown.Read(visible) : null;
+        if (source is null || binding is null || projection is { Valid: false }) return;
+        var plain = projection?.Text ?? visible;
+        var range = script.SelectionLength > 0
+            ? (ToPlainOffset(visible, script.SelectionStart), ToPlainOffset(visible, script.SelectionStart + script.SelectionLength))
+            : markdown.LinkBlock(plain, ToPlainOffset(visible, script.CaretOffset));
+        if (range is not (int first, int last) || last <= first) return;
+        var snapshot = source.Timeline?.Snapshot();
         if (snapshot is null || snapshot.Clips.Count == 0)
         {
             var hint = EditorStrings.Menu("Add a clip to the timeline first");
@@ -312,8 +328,8 @@ public sealed partial class EditorView
             items.Add(hint);
             return;
         }
-        var startIndex = binding?.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart));
-        var endIndex = binding?.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart + selected.Length));
+        var startIndex = binding.ToDocumentIndex(first);
+        var endIndex = binding.ToDocumentIndex(last);
         var linked = clips.Where(link => link.Start == startIndex && link.Length == endIndex - startIndex)
             .Select(link => link.TimelineClipId).ToHashSet();
         foreach (var group in snapshot.Clips.OrderBy(c => c.StartMs).GroupBy(snapshot.TrackFor))
@@ -332,17 +348,15 @@ public sealed partial class EditorView
                 var name = $"{TimelineSurface.FormatTime(clip.StartMs)}  ·  {clip.Asset.Name}";
                 var entry = ActionItem(name, () =>
                 {
-                    if (source != connection || source is null || binding is null || switching || selected.Length == 0 ||
+                    if (source != connection || binding is null || switching || visible != script.Text ||
                         source.Timeline?.Snapshot().FindClip(clip.Id) is null) return;
-                    if (selectionStart > script.Document.TextLength - selected.Length ||
-                        script.Document.GetText(selectionStart, selected.Length) != selected) return;
-                    var start = binding.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart));
-                    var end = binding.ToDocumentIndex(ToPlainOffset(script.Text ?? "", selectionStart + selected.Length));
+                    var start = binding.ToDocumentIndex(first);
+                    var end = binding.ToDocumentIndex(last);
                     if (end <= start || clips.Any(link => link.TimelineClipId == clip.Id &&
                         link.Start == start && link.Length == end - start)) return;
                     source.Project.AttachClip(start, end - start, clip.Id, clip.Asset.Name);
                     RefreshDocument();
-                    script.TextArea.Focus();
+                    if (!compact) script.TextArea.Focus();
                 }, localize: false);
                 entry.IsEnabled = !linked.Contains(clip.Id);
                 destination.Add(entry);
@@ -491,8 +505,8 @@ public sealed partial class EditorView
                 case AppCommand.Table: InsertTable(replacePipe: false); break;
                 case AppCommand.Callout: InsertCallout("note"); break;
                 case AppCommand.LinkClip:
-                    if (scriptClipButton is not { IsEnabled: true } link) return false;
-                    link.Flyout?.ShowAt(link);
+                    if (scriptClipButton is not { IsEnabled: true }) return false;
+                    ShowScriptClipMenu();
                     break;
                 case AppCommand.ZoomIn: ChangeScriptZoom(10); break;
                 case AppCommand.ZoomOut: ChangeScriptZoom(-10); break;

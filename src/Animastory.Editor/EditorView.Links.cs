@@ -19,6 +19,7 @@ public sealed partial class EditorView
     private Control BuildLinkedScriptBody()
     {
         AutomationProperties.SetName(linkStrip, EditorStrings.Get("Script links"));
+        if (compact) linkStrip.Height = 48;
         script.TextArea.TextView.PointerPressed += (_, _) => linkPointerDown = true;
         script.TextArea.TextView.PointerReleased += (_, _) => linkPointerDown = false;
         script.TextArea.TextView.PointerCaptureLost += (_, _) => linkPointerDown = false;
@@ -45,23 +46,26 @@ public sealed partial class EditorView
     {
         if (binding is null) { HideLinkStrip(); return; }
         var position = binding.ToDocumentIndex(ToPlainOffset(script.Text ?? "", script.CaretOffset));
+        var atEndOfLine = script.CaretOffset == script.Document.GetLineByOffset(script.CaretOffset).EndOffset;
         var snapshot = connection?.Timeline?.Snapshot();
-        var matches = clips.Where(link => link.Start is int at && at <= position && position < at + link.Length)
+        var matches = clips.Where(link => link.Start is int at && at <= position &&
+            (position < at + link.Length || atEndOfLine && position == at + link.Length))
             .Select(link => (Link: link, Clip: link.TimelineClipId is Guid id ? snapshot?.FindClip(id) : null))
             .OrderBy(item => item.Clip?.Asset.Kind == MediaKind.Video ? 0 : item.Clip?.Asset.Kind == MediaKind.Audio ? 1 : 2)
             .ThenBy(item => item.Clip is { } c ? snapshot?.Tracks.FirstOrDefault(t => t.Id == snapshot.TrackFor(c))?.Order ?? int.MaxValue : int.MaxValue)
             .ThenBy(item => item.Clip?.StartMs ?? long.MaxValue).ToArray();
         if (matches.Length == 0) { HideLinkStrip(); return; }
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var buttonHeight = compact ? 44 : 26;
         foreach (var (link, clip) in matches)
         {
             var track = clip is null ? null : snapshot?.Tracks.FirstOrDefault(t => t.Id == snapshot.TrackFor(clip));
             var trackName = track is null ? "" : $"{(track.Kind == MediaKind.Video ? "V" : "A")}{track.Order + 1}  ";
             var name = clip?.Asset.Name ?? link.Name;
             var button = EditorTheme.Button("", quiet: true);
-            button.Content = new TextBlock { Text = trackName + name, MaxWidth = 115, TextTrimming = TextTrimming.CharacterEllipsis,
+            button.Content = new TextBlock { Text = trackName + name, MaxWidth = compact ? 164 : 145, TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center };
-            button.Height = 26; button.MinHeight = 0; button.MinWidth = 0; button.Padding = new Thickness(5, 0);
+            button.Height = buttonHeight; button.MinHeight = 0; button.MinWidth = 0; button.Padding = new Thickness(5, 0);
             button.IsEnabled = clip is not null;
             AutomationProperties.SetName(button, EditorStrings.Get("Linked to script") + " " + name);
             ToolTip.SetTip(button, clip is null ? name : $"{name} · {TimelineSurface.FormatTime(clip.StartMs)}");
@@ -73,12 +77,12 @@ public sealed partial class EditorView
             };
             var remove = EditorStrings.Button("Unlink", quiet: true);
             remove.Content = "×";
-            remove.Height = 26; remove.Width = 22; remove.MinHeight = remove.MinWidth = 0; remove.Padding = new Thickness(0);
+            remove.Height = buttonHeight; remove.Width = compact ? 44 : 22; remove.MinHeight = remove.MinWidth = 0; remove.Padding = new Thickness(0);
             ToolTip.SetTip(remove, EditorStrings.Get("Unlink clip"));
             AutomationProperties.SetName(remove, EditorStrings.Get("Unlink clip") + " " + name);
             remove.Click += (_, _) => { connection?.Project.Detach(link.Id); HideLinkStrip(); RefreshDocument(); };
             row.Children.Add(new Border { BorderBrush = EditorTheme.Frame, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(5), Height = 28, Child = new StackPanel
+                CornerRadius = new CornerRadius(5), Height = buttonHeight + 2, Child = new StackPanel
                 { Orientation = Orientation.Horizontal, Children = { button, remove } } });
         }
         var scroll = new ScrollViewer { Content = row, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden,

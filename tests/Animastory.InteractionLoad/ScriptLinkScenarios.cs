@@ -2,6 +2,7 @@ using Animastory;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
@@ -10,6 +11,65 @@ using AvaloniaEdit;
 
 internal static partial class Scenarios
 {
+    public static void LinkClipFromScriptCaret()
+    {
+        const string text = "# Opening\n\nOne line of the shot\nfollowed by a second line.\n\nNext shot.";
+        const string paragraph = "One line of the shot\nfollowed by a second line.";
+        var id = "link-from-caret";
+        var opening = ProjectConnection.OpenLocalAsync(id, Path.Combine(AppData.Root, "workspaces", id));
+        Harness.Wait(opening);
+        var source = opening.Result;
+        source.Project.Append(text);
+        var insert = source.Timeline!.EditAsync(timeline => timeline.Append(
+            new MediaAsset("frame.png", "frame.png", MediaKind.Video, 5000, false, IsStill: true))).AsTask();
+        Harness.Wait(insert);
+        Harness.Wait(source.DisposeAsync().AsTask());
+
+        var editor = new EditorView(new FakeBackend(), compact: true);
+        var window = Harness.Show(editor, 320, 680);
+        try
+        {
+            Harness.Wait(editor.OpenFromProjectsAsync(id));
+            editor.DesktopShowSection("Script");
+            Harness.Pump();
+            var script = editor.GetVisualDescendants().OfType<TextEditor>().Single();
+            var link = editor.GetVisualDescendants().OfType<Button>()
+                .Single(button => AutomationProperties.GetName(button) == "Link clip to script");
+            var bounds = link.TranslatePoint(default, window)!.Value;
+            Harness.Check(bounds.X >= 0 && bounds.X + link.Bounds.Width <= window.Bounds.Width && link.Bounds.Width >= 44,
+                "The link action must be fully visible and tappable on a narrow display.");
+            script.CaretOffset = text.IndexOf("One line", StringComparison.Ordinal) + paragraph.Length;
+            ChooseClip();
+            var strip = editor.GetLogicalDescendants().OfType<Border>().Single(x => AutomationProperties.GetName(x) == "Script links");
+            Harness.Check(strip.IsVisible && strip.Bounds.Height >= 44,
+                "The linked shot must be accessible even with the cursor at the end of that paragraph.");
+            var next = text.IndexOf("Next shot", StringComparison.Ordinal);
+            script.Select(next, 4);
+            ChooseClip();
+            var state = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+            Harness.Wait(state);
+            var ranges = System.Text.Json.JsonSerializer.SerializeToElement(state.Result).GetProperty("links")
+                .EnumerateArray().Select(entry => (entry.GetProperty("Start").GetInt32(), entry.GetProperty("Length").GetInt32())).ToArray();
+            Harness.Check(ranges.Contains((text.IndexOf("One line", StringComparison.Ordinal), paragraph.Length)) &&
+                ranges.Contains((next, 4)) && ranges.Length == 2,
+                "The caret must link the whole paragraph and an explicit selection must link only the selected text.");
+
+            void ChooseClip()
+            {
+                Harness.Pump();
+                Click(window, link);
+                var popup = window.OpenedPopups.Single();
+                var menu = (MenuFlyoutPresenter)popup.Child!;
+                Harness.RunFor(50);
+                Harness.Check(menu.Bounds.Width > 100 && menu.Bounds.Height >= 24, "The clip menu must render a visible choice.");
+                menu.Items.OfType<MenuItem>().Single().RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+                popup.SetCurrentValue(Popup.IsOpenProperty, false);
+                Harness.Pump();
+            }
+        }
+        finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+    }
+
     public static void ScriptClipStrip()
     {
         var id = "script-links-" + Guid.NewGuid().ToString("N")[..8];

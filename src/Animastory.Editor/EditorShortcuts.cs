@@ -42,7 +42,7 @@ internal static class EditorShortcuts
         [AppCommand.Quote] = new("Script formatting", "Quote"),
         [AppCommand.Table] = new("Script formatting", "Insert table"),
         [AppCommand.Callout] = new("Script formatting", "Insert callout"),
-        [AppCommand.LinkClip] = new("Script formatting", "Link clip to selected text"),
+        [AppCommand.LinkClip] = new("Script formatting", "Link clip to script"),
         [AppCommand.ZoomIn] = new("Script view", "Increase script size", "Ctrl+OemPlus", "Ctrl+Add"),
         [AppCommand.ZoomOut] = new("Script view", "Decrease script size", "Ctrl+OemMinus", "Ctrl+Subtract"),
         [AppCommand.ResetZoom] = new("Script view", "Reset script size", "Ctrl+D0"),
