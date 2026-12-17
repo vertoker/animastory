@@ -262,6 +262,7 @@ internal static partial class Scenarios
             Harness.Check(!IsClickable(), $"The populated list must initially place the second project outside hit-testable view: {before}, window {window.Bounds}.");
             Console.WriteLine($"Projects card before scrolling: {before}; viewport window {window.Bounds.Size}.");
         }
+        var furthestScroll = scroll.Offset.Y;
         for (var step = 0; step < 60 && !IsClickable(); step++)
         {
             var position = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window);
@@ -269,9 +270,10 @@ internal static partial class Scenarios
             window.MouseWheel(scrollPoint, new Vector(0, position is { } point && point.Y < scrollPoint.Y ? 3 : -3));
             Harness.Pump();
             window.UpdateLayout();
+            furthestScroll = Math.Max(furthestScroll, scroll.Offset.Y);
         }
         Harness.Check(IsClickable(), "The project card must be in the viewport and receive input before clicking.");
-        if (requireScrolled) Harness.Check(scroll.Offset.Y > 0, "The populated project list must have been scrolled.");
+        if (requireScrolled) Harness.Check(furthestScroll > 0, "The populated project list must have been scrolled.");
         return target;
     }
 

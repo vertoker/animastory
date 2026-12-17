@@ -1,6 +1,7 @@
 using Animastory;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
@@ -211,5 +212,107 @@ internal static partial class Scenarios
                 "Escape must revert the inspector preview without persisting it.");
         }
         finally { Harness.Wait(view.CloseProjectAsync()); window.Close(); }
+    }
+
+    public static void InspectorAndClipActionsOnNarrowScreens()
+    {
+        foreach (var compact in new[] { true, false })
+        {
+            var id = compact ? "qa-touch-inspector-menu" : "qa-desktop-inspector-menu";
+            SeedWorkspace(id, "Inspector menu fixture", 4000);
+            var settingsPath = Path.Combine(Harness.Directory, id + ".json");
+            var view = new EditorView(new FakeBackend(), AppSettings.Load(settingsPath), compact: compact);
+            var window = Harness.Show(view, compact ? 320 : 810, 535);
+            try
+            {
+                Harness.Wait(view.OpenFromProjectsAsync(id));
+                view.DesktopShowSection("Video");
+                window.UpdateLayout();
+                var surface = view.GetVisualDescendants().OfType<TimelineSurface>().Single();
+                Point ClipCenter() => surface.TranslatePoint(new Point(1200 * surface.PixelsPerMs,
+                    TimelineSurface.RulerHeight + TimelineSurface.TrackHeight / 2), window)!.Value;
+                Click(window, ClipCenter());
+                Click(window, VisibleButton(view, "Inspector"));
+                Harness.RunFor(180);
+                window.UpdateLayout();
+                Harness.Check(surface.IsEffectivelyVisible && surface.Selection is not null,
+                    "Opening the inspector must retain the selected clip and keep the timeline visible.");
+                CheckReachable("Play", "Import", "+ Track", "Snap to clip edges", "Close panel");
+
+                if (compact) Click(window, VisibleButton(view, "Clip actions"));
+                else Click(window, ClipCenter(), MouseButton.Right);
+                var popup = window.OpenedPopups.Single(p => p.Child is MenuFlyoutPresenter);
+                var menu = (MenuFlyoutPresenter)popup.Child!;
+                Harness.RunFor(50);
+                if (compact)
+                {
+                    var transport = VisibleButton(view, "Play");
+                    var close = VisibleButton(view, "Close panel");
+                    var tools = VisibleButton(view, "Clip actions");
+                    var top = menu.PointToScreen(default).Y;
+                    Harness.Check(top >= transport.PointToScreen(new Point(0, transport.Bounds.Height)).Y &&
+                        top >= close.PointToScreen(new Point(0, close.Bounds.Height)).Y &&
+                        menu.PointToScreen(new Point(0, menu.Bounds.Height)).Y <= tools.PointToScreen(default).Y,
+                        "A mobile clip menu must stay below playback and the inspector close button, and above the timeline toolbar.");
+                    var scroller = menu.GetVisualDescendants().OfType<ScrollViewer>().Single();
+                    Harness.Check(scroller.Extent.Height > scroller.Viewport.Height,
+                        "A short clip menu must scroll instead of covering the toolbars.");
+                    var popupRoot = TopLevel.GetTopLevel(menu)!;
+                    var start = scroller.TranslatePoint(new Point(scroller.Bounds.Width / 2, scroller.Bounds.Height * .76), popupRoot)!.Value;
+                    var end = start - new Vector(0, scroller.Bounds.Height * .5);
+                    var clipsBefore = surface.Document.Clips.ToArray();
+                    using (var touch = popupRoot.TouchBegin(start, RawInputModifiers.None))
+                    {
+                        popupRoot.TouchMove(touch, end, RawInputModifiers.None);
+                        popupRoot.TouchEnd(touch, end, RawInputModifiers.None);
+                    }
+                    Harness.RunFor(60);
+                    Harness.Check(popup.IsOpen && scroller.Offset.Y > 0 && surface.Document.Clips.SequenceEqual(clipsBefore),
+                        "A touch swipe must scroll clip actions without invoking one.");
+                    scroller.ScrollToEnd();
+                    Harness.RunFor(60);
+                    var remove = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Remove clip"));
+                    var last = remove.TranslatePoint(new Point(0, remove.Bounds.Height / 2), menu)!.Value;
+                    Harness.Check(last.Y > 0 && last.Y < menu.Bounds.Height,
+                        "The last clip action must scroll into view.");
+                }
+                popup.SetCurrentValue(Popup.IsOpenProperty, false);
+                Harness.RunFor(50);
+                CheckReachable("Play", "Import", "Snap to clip edges", "Close panel");
+                if (compact)
+                {
+                    var position = view.GetVisualDescendants().OfType<NumericUpDown>()
+                        .Single(input => AutomationProperties.GetName(input) == "Position X");
+                    var field = position.GetVisualDescendants().OfType<TextBox>().Single();
+                    field.Focus();
+                    window.Height = 325;
+                    window.UpdateLayout();
+                    Harness.RunFor(80);
+                    CheckReachable("Play", "Clip actions", "Close panel");
+                    var point = field.TranslatePoint(new Rect(field.Bounds.Size).Center, window)!.Value;
+                    var hit = window.InputHitTest(point) as Visual;
+                    Harness.Check(!surface.IsEffectivelyVisible && (hit == field || hit?.GetVisualAncestors().Contains(field) == true),
+                        "A keyboard-sized viewport must keep the active inspector field and transport reachable.");
+                    window.Height = 535;
+                    window.UpdateLayout();
+                    Harness.RunFor(60);
+                    Harness.Check(surface.IsEffectivelyVisible && surface.Selection is not null,
+                        "Timeline lanes must return to the same selection when the keyboard space is released.");
+                }
+
+                void CheckReachable(params string[] labels)
+                {
+                    foreach (var label in labels)
+                    {
+                        var button = VisibleButton(view, label);
+                        var point = button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value;
+                        var hit = window.InputHitTest(point) as Visual;
+                        Harness.Check(hit == button || hit?.GetVisualAncestors().Contains(button) == true,
+                            $"The inspector must leave {label} reachable at {window.Bounds.Size}. Hit {hit?.GetType().Name} at {point}.");
+                    }
+                }
+            }
+            finally { Harness.Wait(view.CloseProjectAsync()); window.Close(); }
+        }
     }
 }

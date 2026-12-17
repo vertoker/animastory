@@ -4,6 +4,8 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.VisualTree;
+using System.ComponentModel;
 
 namespace Animastory;
 
@@ -80,11 +82,7 @@ internal sealed partial class TimelineEditor
         var zoomIn = Tool(EditorIcon.Add, "Zoom in timeline");
         zoomOut.Click += (_, _) => Zoom(0.5);
         zoomIn.Click += (_, _) => Zoom(2);
-        selectedClipActions.Click += (_, _) =>
-        {
-            clipActions.Placement = PlacementMode.Top;
-            clipActions.ShowAt(selectedClipActions);
-        };
+        selectedClipActions.Click += (_, _) => ShowClipActions(PlacementMode.Top);
         touchPaste.Click += (_, _) => PasteSelectedClip();
         foreach (var button in new[] { add, tracksMenu, magnet, blade, selectedClipActions, touchPaste, zoomOut, zoomIn })
         {
@@ -107,6 +105,87 @@ internal sealed partial class TimelineEditor
         Place(tools, zoomIn, 6);
         tools.SizeChanged += (_, args) => blade.IsVisible = args.NewSize.Width >= 7 * touchSize;
         return tools;
+    }
+
+    private void ShowClipActions(PlacementMode desktopPlacement)
+    {
+        if (touchClipTools is not null && TopLevel.GetTopLevel(surface) is { } root)
+        {
+            // A long press can make the clip tools visible just before opening the menu.
+            root.UpdateLayout();
+            if (selectedClipActions.TranslatePoint(default, root) is { } toolbar &&
+                Preview.TranslatePoint(new Point(0, Preview.Bounds.Height), root) is { } transport)
+            {
+                var protectedBottom = transport.Y;
+                if (Inspector.IsEffectivelyVisible && Inspector.TranslatePoint(default, root) is { } inspectorBody)
+                    protectedBottom = Math.Max(protectedBottom, inspectorBody.Y);
+                clipActions.Placement = PlacementMode.Top;
+                clipActions.HeightLimit = Math.Max(56, toolbar.Y - protectedBottom - 8);
+                clipActions.ShowAt(selectedClipActions);
+                return;
+            }
+        }
+
+        clipActions.Placement = desktopPlacement;
+        clipActions.HeightLimit = double.PositiveInfinity;
+        clipActions.ShowAt(surface);
+    }
+
+    private sealed class ClipActionsFlyout : MenuFlyout
+    {
+        public double HeightLimit { get; set; } = double.PositiveInfinity;
+        private IPointer? touch;
+        private ScrollViewer? touchScroll;
+        private double touchY;
+        private double scrollStart;
+        private bool dragged;
+
+        protected override Control CreatePresenter()
+        {
+            var presenter = base.CreatePresenter();
+            presenter.AddHandler(InputElement.PointerPressedEvent, (_, args) =>
+            {
+                if (!double.IsFinite(HeightLimit) || args.Pointer.Type != PointerType.Touch) return;
+                touch = args.Pointer;
+                touchScroll = presenter.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+                touchY = args.GetPosition(presenter).Y;
+                scrollStart = touchScroll?.Offset.Y ?? 0;
+                dragged = false;
+            }, RoutingStrategies.Tunnel);
+            presenter.AddHandler(InputElement.PointerMovedEvent, (_, args) =>
+            {
+                if (args.Pointer != touch) return;
+                var delta = touchY - args.GetPosition(presenter).Y;
+                if (!dragged)
+                {
+                    if (Math.Abs(delta) < 8) return;
+                    dragged = true;
+                    args.Pointer.Capture(presenter);
+                }
+                if (touchScroll is not null) touchScroll.Offset = new Vector(0, scrollStart + delta);
+                args.Handled = true;
+            }, RoutingStrategies.Tunnel, handledEventsToo: true);
+            presenter.AddHandler(InputElement.PointerReleasedEvent, (_, args) =>
+            {
+                if (args.Pointer != touch) return;
+                if (dragged)
+                {
+                    args.Handled = true;
+                    if (args.Pointer.Captured == presenter) args.Pointer.Capture(null);
+                }
+                touch = null;
+                touchScroll = null;
+            }, RoutingStrategies.Tunnel, handledEventsToo: true);
+            return presenter;
+        }
+
+        protected override void OnOpening(CancelEventArgs args)
+        {
+            touch = null;
+            touchScroll = null;
+            if (Popup.Child is { } presenter) presenter.MaxHeight = HeightLimit;
+            base.OnOpening(args);
+        }
     }
 
     private void RefreshTools(bool inside, bool hasClip)

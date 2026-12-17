@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using Bit.Bcrdt;
 using System.Text.Json;
@@ -140,8 +141,18 @@ public sealed partial class EditorView : UserControl
             var edit = new Grid { RowDefinitions = new RowDefinitions("*,Auto,Auto"), RowSpacing = 7 };
             compactInspector = new WorkspacePane(compact: true, inline: true);
             compactInspector.Closed += ClosePane;
-            timeline.ClipSelectionChanged += UpdateCompactInspectorTracks;
-            edit.SizeChanged += (_, args) => compactInspector.MaxHeight = args.NewSize.Height * 0.53;
+            timeline.ClipSelectionChanged += UpdateCompactInspectorLayout;
+            edit.SizeChanged += (_, args) =>
+            {
+                UpdateCompactInspectorLayout();
+                if (args.NewSize.Height >= args.PreviousSize.Height || !compactInspector.IsOpen ||
+                    TopLevel.GetTopLevel(edit)?.FocusManager?.GetFocusedElement() is not TextBox field ||
+                    !field.GetVisualAncestors().Contains(timeline.Inspector)) return;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (field.IsFocused) field.BringIntoView();
+                }, DispatcherPriority.Loaded);
+            };
             edit.Children.Add(timeline.Preview);
             Grid.SetRow(timeline.Tracks, 2);
             Grid.SetRow(compactInspector, 1);
@@ -383,14 +394,14 @@ public sealed partial class EditorView : UserControl
             pane.Dismiss(immediate: true);
             SelectWorkspace(WorkspaceSection.Video);
             compactInspector.Show(title, content);
-            UpdateCompactInspectorTracks();
+            UpdateCompactInspectorLayout();
         }
         else
         {
             if (compactInspector?.IsVisible == true)
             {
                 compactInspector.Dismiss(immediate: true);
-                timeline.Tracks.IsVisible = true;
+                UpdateCompactInspectorLayout();
             }
             if (compact) timeline.StopPlayback();
             pane.Show(title, content);
@@ -400,8 +411,16 @@ public sealed partial class EditorView : UserControl
 
     private void ClosePane() => ClosePane(restoreFocus: true);
 
-    private void UpdateCompactInspectorTracks() =>
-        timeline.Tracks.IsVisible = compactInspector?.IsOpen != true || !timeline.HasSelectedClip;
+    private void UpdateCompactInspectorLayout()
+    {
+        if (compactInspector is null || videoPanel is not Grid editorLayout) return;
+        var open = compactInspector.IsOpen;
+        var height = editorLayout.Bounds.Height;
+        var inspectorWeight = height < TimelineEditor.MinHeightWithInspectorAndTracks ? 2 : 1;
+        editorLayout.RowDefinitions[1].Height = open && timeline.HasSelectedClip
+            ? new GridLength(inspectorWeight, GridUnitType.Star) : GridLength.Auto;
+        timeline.FitCompactTimeline(height, open);
+    }
 
     private void ClosePane(bool restoreFocus)
     {
@@ -410,7 +429,7 @@ public sealed partial class EditorView : UserControl
         if (compactInspector?.IsVisible == true)
         {
             compactInspector.Dismiss();
-            timeline.Tracks.IsVisible = true;
+            UpdateCompactInspectorLayout();
         }
         var button = panelButton;
         WorkspaceToolbar.SetActive(button, false);

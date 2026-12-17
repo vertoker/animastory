@@ -14,6 +14,8 @@ namespace Animastory;
 
 internal sealed partial class TimelineEditor : IDisposable
 {
+    internal const int MinHeightWithInspectorAndTracks = 340;
+
     private readonly IMediaBackend backend;
     private readonly PlaybackProfile? profile = PlaybackProfile.Create();
     private readonly PlaybackLane? nativeVideo;
@@ -24,9 +26,10 @@ internal sealed partial class TimelineEditor : IDisposable
     private readonly TimelineSurface surface;
     private readonly TimelineSurface.PlayheadOverlay playhead;
     private readonly SemaphoreSlim previewWorkers = new(2, 2);
-    private readonly MenuFlyout clipActions;
+    private readonly ClipActionsFlyout clipActions;
     private readonly StackPanel headings = new() { Background = EditorTheme.Surface };
     private readonly ScrollViewer trackScroll;
+    private readonly Grid trackViewport;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer scrubPreview = new() { Interval = TimeSpan.FromMilliseconds(36) };
     private readonly Stopwatch clock = new();
@@ -255,17 +258,18 @@ internal sealed partial class TimelineEditor : IDisposable
         Place(transport, timecodes, 4);
         Avalonia.Automation.AutomationProperties.SetName(positionLabel, "Current time");
         Avalonia.Automation.AutomationProperties.SetName(durationLabel, "Total duration");
-        var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), MinHeight = 112 };
+        var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
         preview.Children.Add(viewport);
         Grid.SetRow(transport, 1);
         preview.Children.Add(transport);
         Preview = EditorTheme.Card(preview, radius: 0);
+        Preview.MinHeight = 112;
 
         var remove = EditorStrings.Menu("Remove clip");
         var copyClip = EditorStrings.Menu("Copy");
         var pasteClip = EditorStrings.Menu("Paste");
         var duplicateClip = EditorStrings.Menu("Duplicate clip");
-        var clipMenu = new MenuFlyout { ItemsSource = new object[] { copyClip, pasteClip, duplicateClip, new Separator(), split, trimStart, trimEnd, move, moveTrack, new Separator(), remove } };
+        var clipMenu = new ClipActionsFlyout { ItemsSource = new object[] { copyClip, pasteClip, duplicateClip, new Separator(), split, trimStart, trimEnd, move, moveTrack, new Separator(), remove } };
         clipMenu.Opening += (_, _) =>
         {
             BuildMoveTrackMenu();
@@ -302,8 +306,7 @@ internal sealed partial class TimelineEditor : IDisposable
         {
             SelectTrack(track, clip.Id);
             Seek(time);
-            clipMenu.Placement = PlacementMode.Pointer;
-            clipMenu.ShowAt(surface);
+            ShowClipActions(PlacementMode.Pointer);
         };
         surface.Focusable = true;
         clipActions = clipMenu;
@@ -335,7 +338,7 @@ internal sealed partial class TimelineEditor : IDisposable
             Content = lanes, MaxHeight = compact ? 223 : 278,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden
         };
-        var trackViewport = new Grid { Children = { trackScroll } };
+        trackViewport = new Grid { Children = { trackScroll } };
         trackViewport.Children.Add(new Border
         {
             Background = EditorTheme.Surface, Width = headingWidth, Height = TimelineSurface.RulerHeight,
@@ -403,6 +406,15 @@ internal sealed partial class TimelineEditor : IDisposable
     public bool HasSelectedClip => inspectedClip is not null;
     internal bool HasTimelineClips => document.Clips.Count > 0;
     public void FitDesktopTimeline(double height) => trackScroll.MaxHeight = Math.Clamp(height - 300, 125, 278);
+
+    public void FitCompactTimeline(double height, bool inspectorOpen)
+    {
+        var minimumLanes = TimelineSurface.RulerHeight + TimelineSurface.TrackHeight;
+        var twoLanes = minimumLanes + TimelineSurface.TrackHeight;
+        trackViewport.IsVisible = !inspectorOpen || height >= MinHeightWithInspectorAndTracks;
+        trackScroll.MaxHeight = inspectorOpen ? Math.Clamp(height / 5, minimumLanes, twoLanes) : 223;
+        Preview.MinHeight = inspectorOpen ? Math.Clamp(height / 4, 56, 112) : 112;
+    }
     public event Action? Activated;
     public event Action? ClipSelectionChanged;
     internal event Action? PendingAppearanceChanged;
@@ -1153,8 +1165,7 @@ internal sealed partial class TimelineEditor : IDisposable
             case AppCommand.PreviousClip when previous.IsEnabled: JumpToBoundary(false); break;
             case AppCommand.NextClip when next.IsEnabled: JumpToBoundary(true); break;
             case AppCommand.ClipActions or AppCommand.MoveTrack when selected is not null:
-                clipActions.Placement = PlacementMode.Bottom;
-                clipActions.ShowAt(surface);
+                ShowClipActions(PlacementMode.Bottom);
                 break;
             case AppCommand.Split when split.IsEnabled:
             case AppCommand.TrimStart when trimStart.IsEnabled:
@@ -1338,7 +1349,8 @@ internal sealed partial class TimelineEditor : IDisposable
     {
         inspectedName.Text = clip?.Asset.Name ?? EditorStrings.Get("No clip selected");
         inspectedDetails.Text = clip is null ? EditorStrings.Get("Select a clip on the timeline.") :
-            $"{EditorStrings.Get(clip.Asset.Kind.ToString())} · {TimelineSurface.FormatTime(clip.LengthMs)}\n" +
+            $"{EditorStrings.Get(clip.Asset.Kind.ToString())} · {TimelineSurface.FormatTime(clip.LengthMs)}" +
+            (surface.TouchEditing ? " · " : "\n") +
             EditorStrings.Format("Source in · {0}", TimelineSurface.FormatTime(clip.InMs));
     }
 

@@ -41,13 +41,13 @@ internal sealed class WorkspacePane : Grid
         header.Children.Add(heading);
         header.Children.Add(close);
 
-        var content = new Grid { RowDefinitions = new RowDefinitions("Auto,1,*"), RowSpacing = 8 };
+        var content = new Grid { RowDefinitions = new RowDefinitions("Auto,1,*"), RowSpacing = inline ? 4 : 8 };
         var rule = new Border { Background = EditorTheme.Frame };
         Grid.SetRow(rule, 1);
         Grid.SetRow(body, 2);
         content.Children.Add(new Border { Child = header, Padding = new Thickness(14, 4, 8, 2) });
         content.Children.Add(rule);
-        body.Margin = new Thickness(14, 2, 14, 12);
+        body.Margin = new Thickness(14, 2, 14, inline ? 7 : 12);
         content.Children.Add(body);
         panel = EditorTheme.Card(content, radius: compact ? 15 : 0);
         panel.BorderBrush = EditorTheme.Frame;
