@@ -44,6 +44,7 @@ public sealed partial class EditorView
             }
             await timeline.FlushAppearancesAsync();
             if (current != connection || switching) return;
+            var playhead = timeline.HistoryPlayhead();
             bool Replay()
             {
                 if (current != connection || (redo ? history.Redo() : history.Undo()) is null) return false;
@@ -51,7 +52,11 @@ public sealed partial class EditorView
                 return true;
             }
             var changed = current.Shared.Sync is { } sync ? await sync.InvokeAsync(Replay, lifetime.Token) : Replay();
-            if (changed && current == connection) RefreshDocument();
+            if (changed && current == connection)
+            {
+                if (playhead is { } old) timeline.RestoreHistoryPlayhead(old.Clip, old.Time);
+                RefreshDocument();
+            }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested || current != connection) { }
         catch (Exception error) { NotifyAction(error.Message, error: true); }

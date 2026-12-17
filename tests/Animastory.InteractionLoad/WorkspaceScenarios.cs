@@ -151,12 +151,15 @@ internal static partial class Scenarios
                     var close = VisibleButton(editor, "Close panel");
                     var closeRight = close.TranslatePoint(new Point(close.Bounds.Width, 0), window);
                     Harness.Check(closeRight is { X: <= 810 }, $"The Inspector close button must fit inside the window: {closeRight}, window {window.Bounds}, editor {editor.Bounds}.");
-                    var timecode = editor.GetVisualDescendants().OfType<TextBlock>()
-                        .First(block => block.IsEffectivelyVisible && block.Text?.Contains(" / ") == true);
-                    var renderedText = new Avalonia.Media.FormattedText(timecode.Text!, System.Globalization.CultureInfo.InvariantCulture,
-                        Avalonia.Media.FlowDirection.LeftToRight, new Avalonia.Media.Typeface(timecode.FontFamily), timecode.FontSize,
-                        Avalonia.Media.Brushes.White);
-                    Harness.Check(timecode.Bounds.Width >= renderedText.Width, "The entire preview timecode must fit in the narrow layout.");
+                    foreach (var name in new[] { "Current time", "Total duration" })
+                    {
+                        var timecode = editor.GetVisualDescendants().OfType<TextBlock>().Single(block =>
+                            block.IsEffectivelyVisible && AutomationProperties.GetName(block) == name);
+                        var renderedText = new Avalonia.Media.FormattedText(timecode.Text!, System.Globalization.CultureInfo.InvariantCulture,
+                            Avalonia.Media.FlowDirection.LeftToRight, new Avalonia.Media.Typeface(timecode.FontFamily), timecode.FontSize,
+                            Avalonia.Media.Brushes.White);
+                        Harness.Check(timecode.Bounds.Width >= renderedText.Width, "Both preview timecodes must fit at the narrow window width.");
+                    }
                     SaveWorkspaceFrame(window, "inspector-810x535");
                     EditorStrings.SetLanguage("ru");
                     Harness.Pump();

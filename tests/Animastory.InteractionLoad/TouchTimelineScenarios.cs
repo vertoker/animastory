@@ -1,5 +1,6 @@
 using Animastory;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -8,6 +9,88 @@ using System.Reflection;
 
 internal static partial class Scenarios
 {
+    public static void PreviewTransportLayout()
+    {
+        foreach (var compact in new[] { true, false })
+        {
+            var editor = new TimelineEditor(new FakeBackend(), compact);
+            var window = Harness.Show(editor.Preview, compact ? 320 : 520, 285);
+            try
+            {
+                var previous = editor.Preview.GetVisualDescendants().OfType<Button>()
+                    .Single(button => AutomationProperties.GetName(button) == "Previous clip");
+                var row = (Grid)previous.Parent!;
+                var stacks = row.Children.OfType<StackPanel>().OrderBy(Grid.GetColumn).ToArray();
+                Harness.Check(row.RowDefinitions.Count <= 1 && stacks.Length == 2 &&
+                    stacks[0].Children.Count == 3 && stacks[1].Children.Count == 2,
+                    "Resolution, fps and aspect ratio must share the transport row with both timecode labels.");
+                var rowHeight = row.Bounds.Height;
+                foreach (var stack in stacks)
+                {
+                    var origin = stack.TranslatePoint(default, row)!.Value;
+                    Harness.Check(origin.Y >= 0 && origin.Y + stack.Bounds.Height <= rowHeight + .5 && stack.Bounds.Width >= 55,
+                        "The metadata columns must fit beside the transport buttons.");
+                }
+            }
+            finally { window.Close(); editor.Dispose(); }
+        }
+    }
+
+    public static void ShortClipGrips()
+    {
+        var open = ProjectConnection.OpenLocalAsync("short-grips", Path.Combine(Harness.Directory, "short-grips"));
+        Harness.Wait(open);
+        var workspace = open.Result.Timeline!;
+        var seed = workspace.EditAsync(doc =>
+        {
+            var asset = new MediaAsset("demo.mp4", "Demo", MediaKind.Video, 4000, false);
+            var main = doc.Tracks.First(t => t.Kind == MediaKind.Video).Id;
+            var top = doc.AddTrack(MediaKind.Video).Id;
+            var clip = doc.Insert(asset, main, 0);
+            doc.TrimEnd(clip.Id, 180);
+            doc.Insert(asset, main, 5000);
+            return (main, top, clip.Id);
+        }).AsTask();
+        Harness.Wait(seed);
+        var (main, top, id) = seed.Result;
+        var editor = new TimelineEditor(new FakeBackend(), true);
+        var window = Harness.Show(editor.Tracks, 390, 320);
+        try
+        {
+            editor.SetWorkspace(workspace);
+            editor.SnapEnabled = false;
+            window.UpdateLayout();
+            Harness.Pump();
+            var surface = editor.Tracks.GetVisualDescendants().OfType<TimelineSurface>().Single();
+            Point At(Guid track, double x, double y = 33)
+            {
+                var row = surface.Rows.ToList().FindIndex(t => t.Id == track);
+                return surface.TranslatePoint(new Point(x, TimelineSurface.RulerHeight + row * TimelineSurface.TrackHeight + y), window)!.Value;
+            }
+            TimelineClip Current() => workspace.Snapshot().FindClip(id)!;
+            void Drag(Point from, Point to, bool hold = false)
+            {
+                using var pointer = window.TouchBegin(from, RawInputModifiers.None);
+                if (hold) Harness.RunFor(590);
+                window.TouchMove(pointer, to, RawInputModifiers.None);
+                window.TouchEnd(pointer, to, RawInputModifiers.None);
+                Harness.Pump();
+            }
+            Drag(At(main, 16, 10), At(main, 16, 10));
+            Harness.Check(surface.Selection == id, "Tap just beside the sub-60 dp clip to select it.");
+            Drag(At(main, 60), At(top, 84));
+            Harness.Check(Current().StartMs == 300 && Current().TrackId == top && Current().LengthMs == 180,
+                "The centre grip must move a 180 ms clip from the viewport edge.");
+            Drag(At(top, 20), At(top, 44), hold: true);
+            var trimmed = Current();
+            Harness.Check(trimmed is { StartMs: 390, InMs: 90, LengthMs: 90 }, "A held leading grip must trim with finer control and preserve the end.");
+            Drag(At(top, 100), At(top, 28));
+            Harness.Check(Current().LengthMs == 34 && Current().StartMs == trimmed.StartMs,
+                "An overshoot on the trailing grip must stop at a complete frame.");
+        }
+        finally { window.Close(); editor.Dispose(); Harness.Wait(open.Result.DisposeAsync().AsTask()); }
+    }
+
     public static void TimelineGestureHistory()
     {
         foreach (var mobile in new[] { true, false })
@@ -75,10 +158,12 @@ internal static partial class Scenarios
                 }
                 Drag(At(upper, 1500), At(main, 2000));
                 Harness.Check(Current()?.TrackId == main && model.Snapshot().Clips.Count == 3, $"Overwrite by {(mobile ? "touch" : "mouse")} splits the bed.");
+                timeline.Seek(2800);
                 Click(window, bar.Undo);
                 Harness.Check(Current() == insert.Result && model.Snapshot().FindClip(bed.Result.Id) == bed.Result &&
                     model.Snapshot().Clips.Count == 2, "Undo restores both affected clips and removes the split.");
                 Harness.Check(ActiveTrack() == upper, "The active lane must follow the selected clip back after undo.");
+                Harness.Check(timeline.Position == 2300, "Undo keeps the same source frame in view when the clip moves away from the playhead.");
                 Click(window, bar.Redo);
                 Harness.Check(ActiveTrack() == main && Current()?.StartMs == 1000, "Redo reselects the destination lane.");
                 Drag(At(main, 2000), At(upper, 1000), cancel: true);

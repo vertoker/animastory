@@ -43,6 +43,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private readonly Button tracksMenu = Tool(EditorIcon.AddTrack, "+ Track");
     private readonly Button? selectedClipActions;
     private readonly TextBlock positionLabel = EditorTheme.Label("", 12);
+    private readonly TextBlock durationLabel = EditorTheme.Label("", 12);
     private readonly TextBlock inspectedName = EditorTheme.Title("", 15);
     private readonly TextBlock inspectedDetails = EditorTheme.Label("");
     private readonly NumericUpDown inspectedStart = new()
@@ -217,8 +218,7 @@ internal sealed partial class TimelineEditor : IDisposable
             };
             picture.SizeChanged += (_, _) => ApplyAppearances();
         }
-        var transport = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,*"),
-            RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 5,
+        var transport = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,*"), ColumnSpacing = compact ? 3 : 5,
             Margin = new Thickness(6, 0, 9, 0) };
         SetGlyph(previous, StartIcon, "Previous clip");
         SetGlyph(next, NextIcon, "Next clip");
@@ -233,23 +233,29 @@ internal sealed partial class TimelineEditor : IDisposable
         Place(transport, previous, 1);
         Place(transport, play, 2);
         Place(transport, next, 3);
-        var monitor = EditorTheme.Label("1280 × 720 · 30 FPS · 16:9", compact ? 10 : 11);
-        Place(transport, monitor, 0);
-        positionLabel.FontFamily = new FontFamily("monospace");
-        positionLabel.FontSize = compact ? 10 : 12;
-        Place(transport, positionLabel, 4);
-        positionLabel.HorizontalAlignment = HorizontalAlignment.Right;
-        transport.SizeChanged += (_, args) =>
+        var readingsSize = compact ? 10 : 11;
+        var monitor = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        foreach (var value in new[] { "1280 × 720", "30 FPS", "16:9" })
         {
-            var wide = args.NewSize.Width >= 510;
-            Grid.SetRow(monitor, wide ? 0 : 1);
-            Grid.SetColumnSpan(monitor, wide ? 1 : 5);
-            Grid.SetRow(positionLabel, wide ? 0 : 1);
-            Grid.SetColumn(positionLabel, wide ? 4 : 0);
-            Grid.SetColumnSpan(positionLabel, wide ? 1 : 5);
-            monitor.IsVisible = args.NewSize.Width >= (compact ? 270 : 315);
-            positionLabel.HorizontalAlignment = monitor.IsVisible ? HorizontalAlignment.Right : HorizontalAlignment.Center;
-        };
+            var reading = EditorTheme.Label(value, readingsSize);
+            reading.LineHeight = compact ? 12 : 13;
+            reading.TextTrimming = TextTrimming.CharacterEllipsis;
+            monitor.Children.Add(reading);
+        }
+        Place(transport, monitor, 0);
+        var timecodes = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { positionLabel, durationLabel } };
+        positionLabel.Foreground = EditorTheme.Text;
+        foreach (var label in new[] { positionLabel, durationLabel })
+        {
+            label.FontFamily = new FontFamily("monospace");
+            label.FontSize = readingsSize;
+            label.LineHeight = compact ? 14 : 15;
+            label.TextAlignment = TextAlignment.Right;
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+        Place(transport, timecodes, 4);
+        Avalonia.Automation.AutomationProperties.SetName(positionLabel, "Current time");
+        Avalonia.Automation.AutomationProperties.SetName(durationLabel, "Total duration");
         var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), MinHeight = 112 };
         preview.Children.Add(viewport);
         Grid.SetRow(transport, 1);
@@ -1019,6 +1025,23 @@ internal sealed partial class TimelineEditor : IDisposable
         return CancelInspectorGesture() || dragging;
     }
 
+    internal (TimelineClip Clip, long Time)? HistoryPlayhead()
+    {
+        return !clock.IsRunning && !scrubbing && inspectedClip is { } clip &&
+            position >= clip.StartMs && position < clip.EndMs ? (clip, position) : null;
+    }
+
+    internal void RestoreHistoryPlayhead(TimelineClip before, long time)
+    {
+        if (clock.IsRunning || scrubbing || position != time || selected != before.Id ||
+            workspace?.Snapshot().FindClip(before.Id) is not { } after ||
+            (time >= after.StartMs && time < after.EndMs)) return;
+        // Keep the frame of the selected clip in view when undo moves it out from under the cursor.
+        var target = Math.Clamp(after.StartMs + before.SourceTime(time) - after.InMs, after.StartMs, after.EndMs - 1);
+        RefreshWorkspace(assetsChanged: false);
+        Seek(target);
+    }
+
     private void BeginAppearanceGesture()
     {
         if (inspectedClip is not { } clip) return;
@@ -1343,7 +1366,8 @@ internal sealed partial class TimelineEditor : IDisposable
 
     private void RefreshPlayhead()
     {
-        positionLabel.Text = $"{TimelineSurface.FormatTime(position)} / {TimelineSurface.FormatTime(document.DurationMs)}";
+        positionLabel.Text = TimelineSurface.FormatTime(position);
+        durationLabel.Text = TimelineSurface.FormatTime(document.DurationMs);
         playhead.Position = position;
         playhead.InvalidateVisual();
         PlayheadChanged?.Invoke();
