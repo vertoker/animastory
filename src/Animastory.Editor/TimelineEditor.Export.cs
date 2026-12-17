@@ -16,6 +16,7 @@ internal sealed partial class TimelineEditor
     private readonly Button exportCancel = EditorStrings.Button("Cancel");
     private readonly ProgressBar exportProgress = new() { Maximum = 1, Height = 4, IsVisible = false };
     private CancellationTokenSource? activeExport;
+    internal string? ExportProjectName { get; set; }
     private sealed record TrackChoice(Guid? Id, string Name)
     {
         public override string ToString() => Name;
@@ -80,9 +81,12 @@ internal sealed partial class TimelineEditor
         exportStatus.Text = "";
         try
         {
+            using var folder = OperatingSystem.IsAndroid() ? null : await GetExportFolderAsync(picker);
+            var fileName = DefaultExportName(ExportProjectName, extension, folder?.TryGetLocalPath());
             using var target = await picker.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = EditorStrings.Get("Export file…"), SuggestedFileName = $"Animastory.{extension}",
+                Title = EditorStrings.Get("Export file…"), SuggestedFileName = fileName,
+                SuggestedStartLocation = folder, ShowOverwritePrompt = false,
                 DefaultExtension = extension, FileTypeChoices = [new FilePickerFileType(extension.ToUpperInvariant()) { Patterns = [$"*.{extension}"] }]
             });
             job.Token.ThrowIfCancellationRequested();
@@ -90,7 +94,7 @@ internal sealed partial class TimelineEditor
             var path = target.TryGetLocalPath();
             if (path is null || !Path.GetExtension(path).Equals("." + extension, StringComparison.OrdinalIgnoreCase))
                 throw new IOException(EditorStrings.Format("Choose a local .{0} file", extension));
-            if (File.Exists(path)) throw new IOException(EditorStrings.Get("Choose a new file name"));
+            if (File.Exists(path) || Directory.Exists(path)) throw new IOException(EditorStrings.Get("Choose a new file name"));
             await FlushAppearancesAsync();
             job.Token.ThrowIfCancellationRequested();
             var snapshot = source.Snapshot();
@@ -115,5 +119,36 @@ internal sealed partial class TimelineEditor
             exportFormat.IsEnabled = exportTracks.IsEnabled = true;
             UpdateExportTracks();
         }
+    }
+
+    private static async Task<IStorageFolder?> GetExportFolderAsync(IStorageProvider picker)
+    {
+        var videos = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos, Environment.SpecialFolderOption.DoNotVerify);
+        if (string.IsNullOrEmpty(videos)) return await picker.TryGetWellKnownFolderAsync(WellKnownFolder.Documents);
+        var exports = Path.Combine(videos, EditorApp.ProductName);
+        try { Directory.CreateDirectory(exports); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return await picker.TryGetWellKnownFolderAsync(WellKnownFolder.Documents);
+        }
+        return await picker.TryGetFolderFromPathAsync(exports);
+    }
+
+    internal static string DefaultExportName(string? projectName, string extension, string? directory)
+    {
+        const string invalid = "<>:\"/\\|?*";
+        var name = new string((projectName ?? "").Select(character =>
+            char.IsControl(character) || invalid.Contains(character) ? '-' : character).ToArray()).Trim().TrimEnd('.', ' ');
+        var suffix = "." + extension;
+        if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            name = name[..^suffix.Length].TrimEnd('.', ' ');
+        if (name.Length == 0) name = EditorApp.ProductName;
+        if (ProjectMetadataStore.IsReservedFileStem(name)) name = "_" + name;
+
+        var candidate = name + suffix;
+        if (directory is null) return candidate;
+        for (int number = 2; Path.Exists(Path.Combine(directory, candidate)); number++)
+            candidate = $"{name} ({number}){suffix}";
+        return candidate;
     }
 }

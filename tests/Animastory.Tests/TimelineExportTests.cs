@@ -4,6 +4,24 @@ using Animastory;
 
 public sealed class TimelineExportTests
 {
+    [Fact]
+    public void SuggestedNameUsesProjectTitleAndAvoidsOccupiedPaths()
+    {
+        var directory = Directory.CreateTempSubdirectory("animastory-export-defaults-");
+        try
+        {
+            Assert.Equal("Квадратные уравнения.mp4", TimelineEditor.DefaultExportName("Квадратные уравнения.MP4", "mp4", directory.FullName));
+            File.WriteAllText(Path.Combine(directory.FullName, "Квадратные уравнения.mp4"), "existing export");
+            directory.CreateSubdirectory("Квадратные уравнения (2).mp4");
+            Assert.Equal("Квадратные уравнения (3).mp4", TimelineEditor.DefaultExportName("Квадратные уравнения", "mp4", directory.FullName));
+            Assert.Equal("Квадратные уравнения.wav", TimelineEditor.DefaultExportName("Квадратные уравнения", "wav", directory.FullName));
+            Assert.Equal("A-B-C.xml", TimelineEditor.DefaultExportName("A:B/C", "xml", directory.FullName));
+            Assert.Equal("_CON.demo.mp4", TimelineEditor.DefaultExportName("CON.demo", "mp4", directory.FullName));
+            Assert.Equal("Animastory.mp4", TimelineEditor.DefaultExportName(" ... ", "mp4", directory.FullName));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private static async Task<byte[]> Run(params string[] args)
     {
         var info = new ProcessStartInfo("ffmpeg") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };

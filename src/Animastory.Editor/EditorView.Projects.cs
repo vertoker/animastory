@@ -158,6 +158,7 @@ public sealed partial class EditorView
     private void UpdateProjectName(string id)
     {
         projectDisplayName = ProjectDetails(id).Name;
+        timeline.ExportProjectName = projectDisplayName;
         RefreshStatus();
     }
 

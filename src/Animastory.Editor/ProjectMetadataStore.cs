@@ -83,11 +83,14 @@ public static class ProjectMetadataStore
         var text = Regex.Replace(name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
         if (text.Length > 50) text = text[..50].TrimEnd('-');
         if (text.Length == 0) text = "project";
-        if (Reserved.Contains(text)) text += "-project";
+        if (IsReservedFileStem(text)) text += "-project";
         var candidate = text;
         for (var n = 2; exists(candidate); n++) candidate = $"{text}-{n}";
         return candidate;
     }
+
+    internal static bool IsReservedFileStem(string name) => Reserved.Contains(name.Split('.', 2)[0]);
+
     public static string LogoName(byte[] bytes)
     {
         if (bytes.Length == 0 || bytes.Length > MaxLogoBytes) throw new InvalidDataException("Choose a PNG or JPEG under 2 MB.");
