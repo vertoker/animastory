@@ -67,6 +67,7 @@ public sealed partial class EditorView : UserControl
     private Button? panelButton;
     private readonly Grid editorLayers;
     private MediaPickerView? mediaPicker;
+    private MediaSourcePreviewView? sourcePreview;
     private TopLevel? host;
     private readonly SessionPanel sessionPanel;
     private readonly TimelineEditor timeline;
@@ -86,6 +87,7 @@ public sealed partial class EditorView : UserControl
         this.compact = compact;
         if (compact) address.Text = "https://animastory.vertoker.net";
         timeline = new TimelineEditor(mediaBackend, compact) { AutoFollow = settings.FollowTimeline };
+        timeline.SourcePreviewRequested += (asset, path, origin) => OpenSourcePreview(mediaBackend, asset, path, origin);
         if (deviceMedia is not null)
             timeline.SelectDeviceMediaAsync = cancellation => PickDeviceMediaAsync(deviceMedia, cancellation);
         timeline.SnapEnabled = settings.SnapEnabled;
@@ -229,6 +231,7 @@ public sealed partial class EditorView : UserControl
         {
             if (args.Key != Key.Escape) return;
             if (mediaPicker is not null) { args.Handled = true; mediaPicker.Cancel(); return; }
+            if (sourcePreview is { } preview) { args.Handled = true; preview.RequestClose(); return; }
             if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
             if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
             if (panelExpanded) { args.Handled = true; SetPanelExpanded(false); return; }
@@ -347,6 +350,7 @@ public sealed partial class EditorView : UserControl
 
     private void SelectWorkspace(WorkspaceSection next)
     {
+        CloseSourcePreview();
         SetPanelExpanded(false);
         if (compact && next == WorkspaceSection.Export) return;
         if (compactInspector?.IsOpen == true && next != WorkspaceSection.Video) ClosePane(restoreFocus: false);
@@ -445,8 +449,29 @@ public sealed partial class EditorView : UserControl
     }
 
     private void UpdatePreviewVisibility() =>
-        timeline.SetVisible(!panelExpanded && workspaceRoot.IsVisible && mediaPicker is null &&
+        timeline.SetVisible(!panelExpanded && workspaceRoot.IsVisible && mediaPicker is null && sourcePreview is null &&
             settingsScreen?.IsVisible != true && (!compact || section == WorkspaceSection.Video));
+
+    private void OpenSourcePreview(IMediaBackend backend, MediaAsset asset, string path, Control origin)
+    {
+        if (sourcePreview is not null) return;
+        var preview = new MediaSourcePreviewView(backend, asset, path, compact);
+        sourcePreview = preview;
+        preview.Closed += () => { CloseSourcePreview(); origin.Focus(); };
+        UpdatePreviewVisibility();
+        editorLayers.Children.Add(preview);
+        preview.Show();
+    }
+
+    private void CloseSourcePreview()
+    {
+        if (sourcePreview is not { } preview) return;
+        sourcePreview = null;
+        preview.Dispose();
+        editorLayers.Children.Remove(preview);
+        UpdatePreviewVisibility();
+        RestoreWorkspaceFocus();
+    }
 
     private async Task<IReadOnlyList<MediaImportFile>> PickDeviceMediaAsync(IDeviceMediaSource source, CancellationToken cancellation)
     {
@@ -475,6 +500,7 @@ public sealed partial class EditorView : UserControl
             return;
         }
         if (mediaPicker is not null) { args.Handled = true; mediaPicker.Cancel(); return; }
+        if (sourcePreview is { } preview) { args.Handled = true; preview.RequestClose(); return; }
         if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
         if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
         if (!workspaceRoot.IsVisible) return;
@@ -911,6 +937,7 @@ public sealed partial class EditorView : UserControl
 
     public void PauseMedia()
     {
+        sourcePreview?.Pause();
         timeline.StopPlayback();
         RememberProjectView();
     }
@@ -951,6 +978,7 @@ public sealed partial class EditorView : UserControl
 
     private async Task ReleaseReplicaAsync()
     {
+        CloseSourcePreview();
         noticeTimer.Stop();
         actionNotice.IsVisible = false;
         timeline.CancelInspectorGesture();

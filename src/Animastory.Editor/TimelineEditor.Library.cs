@@ -23,6 +23,7 @@ internal sealed partial class TimelineEditor
     private readonly Dictionary<string, LibraryCard> libraryCards = new(StringComparer.Ordinal);
     private bool libraryRefreshing;
     private int libraryTotal = -1;
+    internal event Action<MediaAsset, string, Control>? SourcePreviewRequested;
 
     private Control BuildLibrary(bool compact)
     {
@@ -34,7 +35,7 @@ internal sealed partial class TimelineEditor
         libraryList.Focusable = true;
         libraryList.Classes.Add("assets");
         libraryList.Padding = libraryList.BorderThickness = new Thickness(0);
-        libraryList.ItemTemplate = new FuncDataTemplate<LibraryItem>((item, _) => item is null ? null : BuildLibraryItem(item));
+        libraryList.ItemTemplate = new FuncDataTemplate<LibraryItem>((item, _) => item is null ? null : BuildLibraryItem(item, compact));
         ScrollViewer.SetHorizontalScrollBarVisibility(libraryList, ScrollBarVisibility.Disabled);
         libraryList.SelectionChanged += (_, _) => UpdateLibrarySelection();
         libraryMessage.TextWrapping = TextWrapping.Wrap;
@@ -148,7 +149,7 @@ internal sealed partial class TimelineEditor
         var item = libraryList.SelectedItem as LibraryItem;
         libraryFooter.IsVisible = libraryTotal > 0;
         var files = SelectedMedia().Select(asset => asset.FileName).ToHashSet();
-        foreach (var (name, card) in libraryCards) card.SetSelected(files.Contains(name));
+        foreach (var (name, card) in libraryCards) card.SetSelected(files.Contains(name), files.Count == 1);
         if (item is null || files.Count > 1)
         {
             CancelLibraryMetadata();
@@ -227,9 +228,14 @@ internal sealed partial class TimelineEditor
         }
     }
 
-    private Control BuildLibraryItem(LibraryItem item)
+    private Control BuildLibraryItem(LibraryItem item, bool compact)
     {
-        var card = new LibraryCard(item.Asset);
+        var card = new LibraryCard(item, compact);
+        card.PreviewSource.Click += (_, _) =>
+        {
+            if (workspace is { } current && current.HasAsset(item.Asset) && libraryList.SelectedItems!.Count == 1)
+                SourcePreviewRequested?.Invoke(item.Asset, current.AssetPath(item.Asset), card.PreviewSource);
+        };
         if (item.Available && item.Asset is { Kind: MediaKind.Video, IsStill: false } &&
             backend is IMediaScrubBackend reader && workspace is { } source)
         {
@@ -239,7 +245,7 @@ internal sealed partial class TimelineEditor
         }
         libraryCards[item.Asset.FileName] = card;
         card.SetPreview(previews.GetValueOrDefault(item.Asset.FileName));
-        card.SetSelected(libraryList.SelectedItems!.Contains(item));
+        card.SetSelected(libraryList.SelectedItems!.Contains(item), libraryList.SelectedItems.Count == 1);
         return card;
     }
 
@@ -250,6 +256,8 @@ internal sealed partial class TimelineEditor
         private readonly Border marker = new() { Background = Brushes.White, Width = 2, HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Stretch, IsVisible = false, IsHitTestVisible = false };
         private readonly MediaAsset asset;
+        private readonly bool available;
+        public Button PreviewSource { get; } = EditorTheme.Button("", quiet: true);
         private MediaPreview? preview;
         public Func<long, CancellationToken, Task<Bitmap?>>? ReadFrame { get; set; }
         public CancellationToken WorkspaceToken { get; set; }
@@ -259,9 +267,10 @@ internal sealed partial class TimelineEditor
         private static readonly IBrush SelectedBorder = Brush.Parse("#8AB5E2");
         private static readonly IBrush CardBackground = Brush.Parse("#25282B");
 
-        public LibraryCard(MediaAsset asset)
+        public LibraryCard(LibraryItem item, bool compact)
         {
-            this.asset = asset;
+            asset = item.Asset;
+            available = item.Available;
             HorizontalAlignment = HorizontalAlignment.Stretch;
             Padding = new Thickness(14, 2, 8, 2);
             Background = CardBackground;
@@ -291,10 +300,17 @@ internal sealed partial class TimelineEditor
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             var detail = EditorTheme.Label($"{LibraryKind(asset)}  ·  {TimelineSurface.FormatTime(asset.DurationMs)}", 11);
             detail.Foreground = Brush.Parse("#C0CAD2");
-            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
+            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 8 };
             Place(line, thumb, 0);
             Place(line, name, 1);
             Place(line, detail, 2);
+            PreviewSource.Content = EditorIcons.Create(EditorIcon.Play);
+            PreviewSource.MinHeight = PreviewSource.MinWidth = compact ? 44 : 32;
+            PreviewSource.Padding = new Thickness(0);
+            PreviewSource.IsVisible = false;
+            EditorStrings.Bind(PreviewSource, ToolTip.TipProperty, "Preview source");
+            EditorStrings.Bind(PreviewSource, Avalonia.Automation.AutomationProperties.NameProperty, "Preview source");
+            Place(line, PreviewSource, 3);
             line.SizeChanged += (_, e) => detail.IsVisible = e.NewSize.Width >= 300;
             Child = line;
             ToolTip.SetTip(this, asset.Name);
@@ -334,8 +350,9 @@ internal sealed partial class TimelineEditor
             finally { if (request == scrub) scrub = null; }
         }
 
-        public void SetSelected(bool value)
+        public void SetSelected(bool value, bool single)
         {
+            PreviewSource.IsVisible = value && single && available;
             if (selected == value) return;
             selected = value;
             BorderBrush = value ? SelectedBorder : Brushes.Transparent;

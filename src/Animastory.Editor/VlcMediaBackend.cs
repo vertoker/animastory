@@ -205,6 +205,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         public long? PositionMs => PlaybackPositionMs;
         public long Generation => generation;
         public event Action<string>? Failed;
+        public event Action? Ended;
 
         public void Open(string path, long positionMs, bool playing) => Open(path, positionMs, playing, preserveFrame: false);
 
@@ -248,6 +249,10 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                 current.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
                 {
                     if (player == current) Failed?.Invoke("LibVLC could not play this file.");
+                });
+                current.EndReached += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (player == current) Ended?.Invoke();
                 });
                 using var media = new Media(owner.engine.Value, path, FromType.FromPath);
                 if (view is null) media.AddOption(":no-video");

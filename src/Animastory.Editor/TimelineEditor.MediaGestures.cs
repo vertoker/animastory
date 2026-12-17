@@ -49,7 +49,8 @@ internal sealed partial class TimelineEditor
         libraryList.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
         {
             if (libraryPointer is not null || e.Pointer.Type != PointerType.Mouse || !e.GetCurrentPoint(body).Properties.IsLeftButtonPressed ||
-                e.Source is not Visual v || v.FindAncestorOfType<ScrollBar>(true) is not null) return;
+                e.Source is not Visual v || v.FindAncestorOfType<ScrollBar>(true) is not null ||
+                v.FindAncestorOfType<Button>(true) is not null) return;
             var hit = v.FindAncestorOfType<ListBoxItem>(true)?.DataContext as LibraryItem;
             gestureStart = e.GetPosition(body);
             var keep = e.KeyModifiers.HasFlag(KeyModifiers.Control);

@@ -222,6 +222,7 @@ public sealed partial class EditorView
     private Task ShowProjectsAsync()
     {
         if (switching) return Task.CompletedTask;
+        CloseSourcePreview();
         workspaceRoot.IsVisible = false;
         projects.ShowList();
         projects.Focus();

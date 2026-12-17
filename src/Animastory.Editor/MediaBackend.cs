@@ -35,6 +35,7 @@ public interface IMediaTransport : IDisposable
     Control? Surface { get; }
     long? PlaybackPositionMs { get; }
     event Action<string>? Failed;
+    event Action? Ended { add { } remove { } }
     void Open(string path, long positionMs, bool playing);
     void Seek(long positionMs);
     void SetPlaying(bool playing);

@@ -27,6 +27,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     private bool waiting;
     internal event Action? SeekCompleted;
     internal Size FrameSize => (exactStill ?? (Bitmap?)bitmap)?.Size ?? default;
+    internal double? FrameAspectRatio => FrameSize is { Width: > 0, Height: > 0 } size ? AspectRatio(size) : null;
     internal event Action? NewFrameRendered;
     private long frameVersion;
     private long renderedVersion;
@@ -122,10 +123,7 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
     public override void Render(DrawingContext context)
     {
         if ((exactStill ?? (Bitmap?)bitmap) is not { } frame || Bounds.Width <= 0 || Bounds.Height <= 0) return;
-        var size = frame.Size;
-        var aspect = displayAspect is double sourceAspect
-            ? (sourceAspect >= 1) == (size.Width >= size.Height) ? sourceAspect : 1 / sourceAspect
-            : size.AspectRatio;
+        var aspect = AspectRatio(frame.Size);
         var width = Math.Min(Bounds.Width, Bounds.Height * aspect);
         var height = width / aspect;
         context.DrawImage(frame, new Rect((Bounds.Width - width) / 2, (Bounds.Height - height) / 2, width, height));
@@ -135,6 +133,10 @@ internal sealed class VlcVideoSurface(int maxDimension) : Control
             NewFrameRendered?.Invoke();
         }
     }
+
+    private double AspectRatio(Size size) => displayAspect is double sourceAspect
+        ? (sourceAspect >= 1) == (size.Width >= size.Height) ? sourceAspect : 1 / sourceAspect
+        : size.AspectRatio;
 
     public void ReadAspect(MediaPlayer player)
     {

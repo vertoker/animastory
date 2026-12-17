@@ -24,7 +24,7 @@ public sealed partial class EditorView
         timeline.ShortcutLabel = settings.Shortcut;
         AddHandler(KeyDownEvent, (_, args) =>
         {
-            if (mediaPicker is not null || args.Source is not Control origin) return;
+            if (mediaPicker is not null || sourcePreview is not null || args.Source is not Control origin) return;
             var inScript = origin == script.TextArea || origin.GetVisualAncestors().Contains(script.TextArea);
             var otherTextInput = origin is TextBox || origin.FindAncestorOfType<TextBox>() is not null;
             if ((!otherTextInput || origin.GetVisualAncestors().Contains(timeline.Inspector)) && HistoryShortcut(AppSettings.Gesture(args)))
@@ -89,7 +89,8 @@ public sealed partial class EditorView
 
     private bool TryRunWorkspaceShortcut(string gesture, bool allowScript, bool timelineFocused = false)
     {
-        if (mediaPicker is not null || settingsScreen?.IsVisible == true || switching || lifetime.IsCancellationRequested) return false;
+        if (mediaPicker is not null || sourcePreview is not null || settingsScreen?.IsVisible == true ||
+            switching || lifetime.IsCancellationRequested) return false;
         if (HistoryShortcut(gesture)) return true;
         if (timeline.GizmosVisible && !allowScript && workspaceRoot.IsVisible && gesture is "W" or "E" or "R")
         {
