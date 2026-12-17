@@ -76,7 +76,8 @@ public sealed partial class EditorView
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, narrate, BuildSpeechButton(), new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame }, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts }
+            Children = { modeButton, BuildScriptOutline(), narrate, BuildSpeechButton(),
+                new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame }, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts }
         };
         if (!compact)
         {
@@ -292,6 +293,7 @@ public sealed partial class EditorView
     private void RefreshActions()
     {
         toolbar.UpdateHistory(CanUndoEdit, CanRedoEdit);
+        scriptOutline.IsEnabled = binding is not null && !switching;
         if (narrationButton is { } narration) narration.IsEnabled = !narrationInProgress && !scriptDraftActive &&
             (scriptMode != ScriptMode.Source || ScriptLinksMarkdown.Read(script.Text ?? "").Valid);
         foreach (var tool in scriptTools) tool.IsEnabled = !script.IsReadOnly;

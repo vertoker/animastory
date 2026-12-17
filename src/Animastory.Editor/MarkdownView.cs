@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Automation;
@@ -80,6 +81,31 @@ internal sealed partial class MarkdownView
         var block = Parse(text).Descendants<LeafBlock>().FirstOrDefault(leaf =>
             leaf is ParagraphBlock or HeadingBlock && leaf.Span.Start <= caret && caret <= leaf.Span.End + 1);
         return block is null ? null : (block.Span.Start, block.Span.End + 1);
+    }
+
+    internal sealed record Heading(int Offset, int Level, string Text);
+
+    public Heading[] ReadHeadings(string text)
+    {
+        var headings = new List<Heading>();
+        foreach (var heading in Parse(text).Descendants<HeadingBlock>())
+        {
+            if (heading.Inline is not { } content) continue;
+            var label = new StringBuilder();
+            foreach (var inline in content.Descendants<LeafInline>())
+                label.Append(inline switch
+                {
+                    LiteralInline literal => literal.Content.ToString(),
+                    CodeInline code => code.Content,
+                    HtmlEntityInline entity => entity.Transcoded.ToString(),
+                    AutolinkInline link => link.Url,
+                    LineBreakInline => " ",
+                    _ => null
+                });
+            var title = label.ToString().Trim();
+            if (title.Length != 0) headings.Add(new Heading(heading.Span.Start, heading.Level, title));
+        }
+        return headings.ToArray();
     }
 
     public void Update(string markdown, IReadOnlyList<ClipLink> links)
