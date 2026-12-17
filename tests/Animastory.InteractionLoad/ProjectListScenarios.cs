@@ -9,6 +9,74 @@ using Avalonia.VisualTree;
 
 internal static partial class Scenarios
 {
+    public static void ResumeProjectWorkspace()
+    {
+        foreach (var compact in new[] { false, true })
+        {
+            var id = compact ? "resume-pocket" : "resume-desktop";
+            var settings = AppSettings.Load(Path.Combine(Harness.Directory, id + "-settings.json"));
+            const int caret = 193;
+            const long time = 27000;
+            var opening = ProjectConnection.OpenLocalAsync(id, Path.Combine(AppData.Root, "workspaces", id));
+            Harness.Wait(opening);
+            var fixture = opening.Result;
+            fixture.Project.Append(string.Join("\n\n", Enumerable.Repeat("The camera crosses the station.", 30)));
+            Harness.Wait(fixture.Timeline!.EditAsync(document =>
+                document.Append(new MediaAsset("resume.png", "resume.png", MediaKind.Video, 34000, false, IsStill: true))).AsTask());
+            Harness.Wait(fixture.DisposeAsync().AsTask());
+
+            CheckSession(editor =>
+            {
+                var seek = editor.RunAutomationAsync(new EditorCommand("seek", Project: id, TimeMs: time), CancellationToken.None);
+                Harness.Wait(seek);
+                editor.DesktopShowSection("Script");
+                Harness.Pump();
+                editor.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().Single().CaretOffset = caret;
+                if (compact) editor.PauseMedia();
+                Harness.Wait(editor.OpenFromProjectsAsync(id + "-second"));
+                Harness.Check(State(editor).GetProperty("positionMs").GetInt64() == 0, "Other projects need their own view state.");
+                Harness.Wait(editor.OpenFromProjectsAsync(id));
+                CheckRestored(editor);
+            });
+            CheckSession(editor =>
+            {
+                CheckRestored(editor);
+                editor.DesktopShowSection("Video");
+                WaitUntil(() => editor.GetVisualDescendants().OfType<TimelineSurface>().Any(surface => surface.IsEffectivelyVisible && surface.ViewStart > 0));
+                Harness.Check(!editor.HasUnsavedChanges, "Restoring the playhead and caret must not modify the project.");
+            });
+
+            void CheckSession(Action<EditorView> check)
+            {
+                var editor = new EditorView(new FakeBackend(), settings, compact);
+                var window = Harness.Show(editor, compact ? 320 : 1000, 700);
+                try
+                {
+                    Harness.Wait(editor.OpenFromProjectsAsync(id));
+                    check(editor);
+                }
+                finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+            }
+
+            void CheckRestored(EditorView editor)
+            {
+                var state = State(editor);
+                Harness.Check(state.GetProperty("workspace").GetString() == "Script" &&
+                    state.GetProperty("positionMs").GetInt64() == time && !state.GetProperty("playing").GetBoolean(),
+                    "Reopening must restore the last section and paused time.");
+                Harness.Check(editor.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().Single().CaretOffset == caret,
+                    "Reopening should place the caret back at the last line.");
+            }
+        }
+
+        static System.Text.Json.JsonElement State(EditorView editor)
+        {
+            var read = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+            Harness.Wait(read);
+            return System.Text.Json.JsonSerializer.SerializeToElement(read.Result);
+        }
+    }
+
     public static void StartNewProjectInScript()
     {
         foreach (var compact in new[] { false, true })

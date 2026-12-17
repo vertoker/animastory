@@ -600,7 +600,7 @@ public sealed partial class EditorView : UserControl
             if (connection == replica)
             {
                 ProjectMetadataStore.RecordOpen(directory);
-                if (compact && previousId is null && section == WorkspaceSection.Media && timeline.HasTimelineClips)
+                if (!RestoreProjectView(id) && compact && previousId is null && section == WorkspaceSection.Media && timeline.HasTimelineClips)
                     SelectWorkspace(WorkspaceSection.Video);
             }
             linkedAccessToken = linkServer ? accessToken : null;
@@ -630,6 +630,7 @@ public sealed partial class EditorView : UserControl
                     fallback ??= await ProjectConnection.OpenLocalAsync(previousId, previousDirectory, lifetime.Token);
                     await PrepareReplicaAsync(fallback, lifetime.Token);
                     await UseReplicaAsync(fallback, previousId);
+                    RestoreProjectView(previousId);
                     linkedAccessToken = fallback.Server is null ? null : previousToken;
                 }
                 catch (Exception recovery)
@@ -911,6 +912,7 @@ public sealed partial class EditorView : UserControl
     public void PauseMedia()
     {
         timeline.StopPlayback();
+        RememberProjectView();
     }
 
     public async Task CloseProjectAsync() => await TryCloseProjectAsync();
@@ -952,6 +954,8 @@ public sealed partial class EditorView : UserControl
         noticeTimer.Stop();
         actionNotice.IsVisible = false;
         timeline.CancelInspectorGesture();
+        timeline.StopPlayback();
+        RememberProjectView();
         await timeline.FlushAppearancesAsync();
         if (saveProgress is { } pending && currentId is { } saveId)
             await SaveBeforeReleaseAsync(pending, saveId);

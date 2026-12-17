@@ -83,6 +83,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private Guid? selected;
     private TimelineTrack? selectedTrack;
     private long position;
+    private bool revealRestoredPosition;
     private long clockStart;
     private bool scrubbing;
     private bool resumeAfterScrub;
@@ -166,7 +167,11 @@ internal sealed partial class TimelineEditor : IDisposable
             Spacing = 11, Margin = new Thickness(0, 7, 10, 2),
             Children = { inspectedName, inspectedDetails, inspectorAppearance, inspectedFields }
         });
-        scroll.ScrollChanged += (_, _) => UpdateViewport();
+        scroll.ScrollChanged += (_, _) =>
+        {
+            UpdateViewport();
+            RevealRestoredPosition();
+        };
         scroll.PropertyChanged += (_, change) =>
         {
             if (change.Property == ScrollViewer.OffsetProperty && !positioningView && clock.IsRunning)
@@ -448,6 +453,7 @@ internal sealed partial class TimelineEditor : IDisposable
         selected = null;
         selectedTrack = null;
         position = 0;
+        revealRestoredPosition = false;
         zoom = .080;
         scroll.Offset = default;
         trackScroll.Offset = default;
@@ -638,7 +644,11 @@ internal sealed partial class TimelineEditor : IDisposable
             Pause();
             ReleaseTransports();
         }
-        else RefreshPlayback(seek: true);
+        else
+        {
+            RefreshPlayback(seek: true);
+            if (revealRestoredPosition) Dispatcher.UIThread.Post(RevealRestoredPosition, DispatcherPriority.Loaded);
+        }
     }
 
     internal Func<CancellationToken, Task<IReadOnlyList<MediaImportFile>>>? SelectDeviceMediaAsync { get; set; }
@@ -811,6 +821,7 @@ internal sealed partial class TimelineEditor : IDisposable
 
     internal void Seek(long next)
     {
+        revealRestoredPosition = false;
         position = Math.Clamp(next, 0, document.DurationMs);
         if (clock.IsRunning)
         {
@@ -819,6 +830,20 @@ internal sealed partial class TimelineEditor : IDisposable
         }
         RefreshPlayback(seek: true);
         RefreshControls();
+        FollowPlayhead();
+    }
+
+    internal void RestorePosition(long milliseconds)
+    {
+        Seek(milliseconds);
+        revealRestoredPosition = position != 0;
+        if (visible && revealRestoredPosition) Dispatcher.UIThread.Post(RevealRestoredPosition, DispatcherPriority.Loaded);
+    }
+
+    private void RevealRestoredPosition()
+    {
+        if (!revealRestoredPosition || !visible || scroll.Viewport.Width <= 0 || scroll.Extent.Width <= 0) return;
+        revealRestoredPosition = false;
         FollowPlayhead();
     }
 
