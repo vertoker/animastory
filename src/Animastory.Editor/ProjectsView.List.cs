@@ -3,24 +3,27 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 
 namespace Animastory;
 
 internal sealed record ProjectListEntry(string Id, string? Folder, ProjectMetadata Metadata,
     DateTimeOffset? LastOpened, DateTimeOffset? LastUpdated);
+internal enum ProjectSort { Recent, Oldest, Name, NameDescending, Updated }
 
 internal sealed partial class ProjectsView
 {
-    private enum ProjectSort { Recent, Oldest, Name, NameDescending, Updated }
     private enum ProjectLocation { All, Device, Linked }
     private enum ProjectActivity { All, Week, Month, Unrecorded }
 
     private IReadOnlyList<ProjectListEntry> entries = [];
     private readonly Dictionary<string, Control> projectCards = new(StringComparer.Ordinal);
-    private readonly TextBox search = new() { MinWidth = 0, MinHeight = 44, MaxLength = 128 };
-    private readonly TextBlock noMatches = EditorStrings.Label("No projects match your search.", 13);
-    private ProjectSort order;
+    private readonly TextBox search = new()
+    {
+        MinWidth = 0, MinHeight = 44, MaxLength = 128, VerticalContentAlignment = VerticalAlignment.Center
+    };
+    private readonly StackPanel noMatches = new() { Spacing = 6, IsVisible = false };
     private ProjectLocation storage;
     private ProjectActivity activity;
 
@@ -28,7 +31,23 @@ internal sealed partial class ProjectsView
     {
         EditorStrings.Bind(search, TextBox.PlaceholderTextProperty, "Search projects");
         AutomationProperties.SetName(search, "Search projects");
-        search.TextChanged += (_, _) => RenderEntries();
+        var clearSearch = ListButton("Clear project search", EditorIcon.Close);
+        clearSearch.MinWidth = clearSearch.MinHeight = 32;
+        clearSearch.Focusable = false;
+        clearSearch.IsVisible = false;
+        search.InnerRightContent = clearSearch;
+        clearSearch.Click += (_, _) => search.Clear();
+        search.TextChanged += (_, _) =>
+        {
+            clearSearch.IsVisible = !string.IsNullOrEmpty(search.Text);
+            RenderEntries();
+        };
+        search.KeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Escape || string.IsNullOrEmpty(search.Text)) return;
+            args.Handled = true;
+            search.Clear();
+        };
 
         var sort = ListButton("Sort", EditorIcon.Sort);
         var choices = new[]
@@ -40,13 +59,17 @@ internal sealed partial class ProjectsView
             SortChoice("Project files, recently updated", ProjectSort.Updated)
         };
         var menu = new MenuFlyout { ItemsSource = choices };
-        menu.Opening += (_, _) => choices[(int)order].IsChecked = true;
+        menu.Opening += (_, _) => choices[(int)settings.ProjectSort].IsChecked = true;
         sort.Flyout = menu;
+        WorkspaceToolbar.SetActive(sort, settings.ProjectSort != ProjectSort.Recent);
         var filter = ListButton("Filters", EditorIcon.Filter);
-        var location = FilterChoice("All locations", "On this device", "Linked folder");
+        var location = FilterChoice("All locations", "On this device only", "Linked folder");
         var opened = FilterChoice("Any time", "Last 7 days", "Last 30 days", "No opening date recorded");
         var apply = EditorStrings.Button("Apply filters", primary: true);
-        var reset = EditorStrings.Button("Clear filters");
+        var reset = EditorStrings.Button("Reset", quiet: true);
+        EditorStrings.Bind(reset, ToolTip.TipProperty, "Clear filters");
+        EditorStrings.Bind(reset, AutomationProperties.NameProperty, "Clear filters");
+        var filterActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { apply, reset } };
         var flyout = new Flyout
         {
             Content = new StackPanel
@@ -54,10 +77,9 @@ internal sealed partial class ProjectsView
                 MinWidth = 200, MaxWidth = 270, Spacing = 8,
                 Children =
                 {
-                    EditorStrings.Title("Filters"),
                     EditorStrings.Label("Location"), location,
                     EditorStrings.Label("Last opened"), opened,
-                    apply, reset
+                    filterActions
                 }
             }
         };
@@ -78,6 +100,15 @@ internal sealed partial class ProjectsView
             (ProjectActivity)Math.Max(0, opened.SelectedIndex));
         reset.Click += (_, _) => SetFilter(ProjectLocation.All, ProjectActivity.All);
         filter.Flyout = flyout;
+        var clearAll = EditorStrings.Button("Reset search and filters", quiet: true);
+        clearAll.HorizontalAlignment = HorizontalAlignment.Left;
+        clearAll.Click += (_, _) =>
+        {
+            search.Clear();
+            SetFilter(ProjectLocation.All, ProjectActivity.All);
+        };
+        noMatches.Children.Add(EditorStrings.Label("No matching projects", 13));
+        noMatches.Children.Add(clearAll);
 
         var refresh = ListButton("Refresh", EditorIcon.Refresh);
         refresh.Click += (_, _) => Refresh();
@@ -95,7 +126,9 @@ internal sealed partial class ProjectsView
             item.GroupName = "project-sort";
             item.Click += (_, _) =>
             {
-                order = choice;
+                settings.ProjectSort = choice;
+                settings.Save();
+                WorkspaceToolbar.SetActive(sort, choice != ProjectSort.Recent);
                 RenderEntries();
             };
             return item;
@@ -123,6 +156,13 @@ internal sealed partial class ProjectsView
         return new ComboBox { ItemsSource = items, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
     }
 
+    private double CardWidth(double viewWidth)
+    {
+        var available = Math.Max(100, Math.Min(1050, viewWidth - 2 * (compact ? CompactPadding : DesktopPadding)));
+        var columns = compact || available < 590 ? 1 : available < 870 ? 2 : 3;
+        return Math.Max(100, (available - recent.ItemSpacing * (columns - 1)) / columns);
+    }
+
     private void RenderEntries()
     {
         var terms = (search.Text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -143,7 +183,7 @@ internal sealed partial class ProjectsView
                 _ => entry.LastOpened >= cutoff
             }) &&
             terms.All(term => Contains(entry.Metadata.Name, term) || Contains(entry.Id, term) || Contains(entry.Folder, term)));
-        var sorted = order switch
+        var sorted = settings.ProjectSort switch
         {
             ProjectSort.Oldest => filtered.OrderBy(entry => entry.LastOpened is null).ThenBy(entry => entry.LastOpened)
                 .ThenBy(entry => entry.Metadata.Name, names),
@@ -154,9 +194,7 @@ internal sealed partial class ProjectsView
         };
 
         recent.Children.Clear();
-        var available = Math.Max(100, Math.Min(1050, Bounds.Width - (compact ? 32 : 60)));
-        var columns = compact || available < 590 ? 1 : available < 870 ? 2 : 3;
-        var width = Math.Max(100, (available - recent.ItemSpacing * (columns - 1)) / columns);
+        var width = CardWidth(Bounds.Width);
         foreach (var entry in sorted.ThenBy(entry => entry.Id, StringComparer.Ordinal))
         {
             if (!projectCards.TryGetValue(entry.Id, out var card))

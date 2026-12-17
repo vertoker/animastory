@@ -28,6 +28,7 @@ internal sealed class AppSettings
     public bool SpeechCursor { get; set; } = true;
     public string DefaultScriptMode { get; set; } = "Live Preview";
     public string KeyboardLayout { get; set; } = KeyboardProfiles.Auto;
+    public ProjectSort ProjectSort { get; set; }
     public Dictionary<string, string> Shortcuts { get; set; } = [];
     public static AppSettings Load(string? path = null)
     {
@@ -44,6 +45,7 @@ internal sealed class AppSettings
                 value.ScriptZoom = Math.Clamp(value.ScriptZoom, 60, 180);
                 value.Shortcuts ??= [];
                 if (!KeyboardProfiles.Names.Contains(value.KeyboardLayout)) value.KeyboardLayout = KeyboardProfiles.Auto;
+                if (!Enum.IsDefined(value.ProjectSort)) value.ProjectSort = ProjectSort.Recent;
                 if (value.DefaultScriptMode is not ("Live Preview" or "Source" or "Reading")) value.DefaultScriptMode = "Live Preview";
                 return value;
             }

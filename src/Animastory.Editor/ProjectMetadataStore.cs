@@ -27,8 +27,18 @@ public static class ProjectMetadataStore
 
     internal static void RecordOpen(string directory)
     {
-        try { File.WriteAllText(Path.Combine(directory, LastOpenedFile), DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        var path = Path.Combine(directory, LastOpenedFile);
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temporary, DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(temporary); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static DateTimeOffset? ReadLastUpdated(string directory)

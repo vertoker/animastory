@@ -93,7 +93,7 @@ public sealed partial class EditorView : UserControl
         toolbar.Undo.Click += (_, _) => DesktopUndo();
         toolbar.Redo.Click += (_, _) => DesktopRedo();
         pane = new WorkspacePane(compact);
-        projects = new ProjectsView(this, compact);
+        projects = new ProjectsView(this, compact, settings);
         Background = EditorTheme.Canvas;
         displayName.Text = actor.Name;
         status.TextWrapping = TextWrapping.Wrap;
