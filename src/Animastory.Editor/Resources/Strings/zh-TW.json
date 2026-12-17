@@ -1,4 +1,8 @@
 {
+  "Replace source": "替換素材",
+  "Replaced clip source": "已替換片段素材",
+  "Import media long enough to cover this clip.": "請匯入長度足以涵蓋整個片段的素材。",
+  "The clip changed. Choose a source again.": "片段已變更，請重新選擇素材。",
   "Preview source": "預覽素材",
   "Source position": "素材播放位置",
   "Account": "帳戶",

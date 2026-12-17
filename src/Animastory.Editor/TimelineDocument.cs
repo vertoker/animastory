@@ -357,6 +357,21 @@ public sealed class TimelineDocument
         return removed;
     }
 
+    internal static bool CanReplaceSource(TimelineClip clip, MediaAsset asset) =>
+        asset.Kind == clip.Asset.Kind && asset.FileName != clip.Asset.FileName &&
+        (asset.IsStill || asset.DurationMs >= clip.LengthMs);
+
+    internal TimelineClip? ReplaceSource(TimelineClip original, MediaAsset asset)
+    {
+        var at = clips.FindIndex(clip => clip.Id == original.Id && clip.Asset == original.Asset);
+        if (at < 0 || !CanReplaceSource(clips[at], asset)) return null;
+        var replacement = clips[at] with { Asset = asset, InMs = 0 };
+        if (!IsValid(replacement)) return null;
+        clips[at] = replacement;
+        index = null;
+        return replacement;
+    }
+
     private ClipIndex Index => index ??= BuildIndex();
     private ClipIndex BuildIndex()
     {

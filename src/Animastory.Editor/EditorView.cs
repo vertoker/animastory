@@ -67,6 +67,7 @@ public sealed partial class EditorView : UserControl
     private Button? panelButton;
     private readonly Grid editorLayers;
     private MediaPickerView? mediaPicker;
+    private ClipSourcePickerView? replacementPicker;
     private MediaSourcePreviewView? sourcePreview;
     private TopLevel? host;
     private readonly SessionPanel sessionPanel;
@@ -88,6 +89,8 @@ public sealed partial class EditorView : UserControl
         if (compact) address.Text = "https://animastory.vertoker.net";
         timeline = new TimelineEditor(mediaBackend, compact) { AutoFollow = settings.FollowTimeline };
         timeline.SourcePreviewRequested += (asset, path, origin) => OpenSourcePreview(mediaBackend, asset, path, origin);
+        timeline.SelectedClipSourceChanged += () => { if (linkStrip.IsVisible) ShowCaretLinks(); };
+        timeline.SelectReplacementSourceAsync = PickReplacementSourceAsync;
         if (deviceMedia is not null)
             timeline.SelectDeviceMediaAsync = cancellation => PickDeviceMediaAsync(deviceMedia, cancellation);
         timeline.SnapEnabled = settings.SnapEnabled;
@@ -234,6 +237,7 @@ public sealed partial class EditorView : UserControl
         {
             if (args.Key != Key.Escape) return;
             if (mediaPicker is not null) { args.Handled = true; mediaPicker.Cancel(); return; }
+            if (replacementPicker is not null) { args.Handled = true; replacementPicker.Cancel(); return; }
             if (sourcePreview is { } preview) { args.Handled = true; preview.RequestClose(); return; }
             if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
             if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
@@ -363,6 +367,7 @@ public sealed partial class EditorView : UserControl
             scriptLinkReturn = null;
         }
         CloseSourcePreview();
+        replacementPicker?.Cancel();
         SetPanelExpanded(false, focusScript: next == WorkspaceSection.Script);
         if (compact && next == WorkspaceSection.Export) return;
         if (compactInspector?.IsOpen == true && next != WorkspaceSection.Video) ClosePane(restoreFocus: false);
@@ -461,7 +466,7 @@ public sealed partial class EditorView : UserControl
     }
 
     private void UpdatePreviewVisibility() =>
-        timeline.SetVisible(!panelExpanded && workspaceRoot.IsVisible && mediaPicker is null && sourcePreview is null &&
+        timeline.SetVisible(!panelExpanded && workspaceRoot.IsVisible && mediaPicker is null && sourcePreview is null && replacementPicker is null &&
             settingsScreen?.IsVisible != true && (!compact || section == WorkspaceSection.Video));
 
     private void OpenSourcePreview(IMediaBackend backend, MediaAsset asset, string path, Control origin)
@@ -502,6 +507,23 @@ public sealed partial class EditorView : UserControl
         }
     }
 
+    private async Task<MediaAsset?> PickReplacementSourceAsync(IReadOnlyList<MediaAsset> assets, CancellationToken cancellation)
+    {
+        if (replacementPicker is not null) return null;
+        var picker = new ClipSourcePickerView(assets, compact);
+        replacementPicker = picker;
+        editorLayers.Children.Add(picker);
+        UpdatePreviewVisibility();
+        try { return await picker.ChooseAsync(focusSearch: !compact, cancellation); }
+        finally
+        {
+            editorLayers.Children.Remove(picker);
+            replacementPicker = null;
+            UpdatePreviewVisibility();
+            if (workspaceRoot.IsVisible && settingsScreen?.IsVisible != true) timeline.FocusTimeline();
+        }
+    }
+
     private async void OnBackRequested(object? sender, RoutedEventArgs args)
     {
         if (compact && host?.OpenedPopups.LastOrDefault(popup => popup.IsLightDismissEnabled) is { } popup)
@@ -512,6 +534,7 @@ public sealed partial class EditorView : UserControl
             return;
         }
         if (mediaPicker is not null) { args.Handled = true; mediaPicker.Cancel(); return; }
+        if (replacementPicker is not null) { args.Handled = true; replacementPicker.Cancel(); return; }
         if (sourcePreview is { } preview) { args.Handled = true; preview.RequestClose(); return; }
         if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
         if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
@@ -992,6 +1015,7 @@ public sealed partial class EditorView : UserControl
     {
         scriptLinkReturn = null;
         CloseSourcePreview();
+        replacementPicker?.Cancel();
         noticeTimer.Stop();
         actionNotice.IsVisible = false;
         timeline.CancelInspectorGesture();

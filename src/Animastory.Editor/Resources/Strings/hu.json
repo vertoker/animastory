@@ -1,4 +1,8 @@
 {
+  "Replace source": "Forrás cseréje",
+  "Replaced clip source": "Klipforrás lecserélve",
+  "Import media long enough to cover this clip.": "Importálj olyan hosszú médiát, amely lefedi a teljes klipet.",
+  "The clip changed. Choose a source again.": "A klip megváltozott. Válassz újra forrást.",
   "Preview source": "Forrás előnézete",
   "Source position": "Pozíció a forrásban",
   "Account": "Fiók",

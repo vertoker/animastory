@@ -107,7 +107,7 @@ public sealed partial class EditorView
         scriptLinkReturn = returnTo;
         Dispatcher.UIThread.Post(() =>
         {
-            if (scriptLinkReturn == returnTo) timeline.FocusLinkedClip();
+            if (scriptLinkReturn == returnTo) timeline.FocusTimeline();
         }, DispatcherPriority.Loaded);
     }
 

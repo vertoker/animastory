@@ -290,16 +290,23 @@ internal sealed partial class TimelineEditor : IDisposable
         var copyClip = EditorStrings.Menu("Copy");
         var pasteClip = EditorStrings.Menu("Paste");
         var duplicateClip = EditorStrings.Menu("Duplicate clip");
-        var clipMenu = new ClipActionsFlyout { ItemsSource = new object[] { copyClip, pasteClip, duplicateClip, new Separator(), split, trimStart, trimEnd, move, moveTrack, new Separator(), remove } };
+        var replaceSource = EditorStrings.Menu("Replace source");
+        var clipMenu = new ClipActionsFlyout
+        {
+            ItemsSource = new object[] { copyClip, pasteClip, duplicateClip, replaceSource, new Separator(), split,
+                trimStart, trimEnd, move, moveTrack, new Separator(), remove }
+        };
         clipMenu.Opening += (_, _) =>
         {
             BuildMoveTrackMenu();
             copyClip.IsEnabled = selected is not null;
             pasteClip.IsEnabled = CanPasteClip();
             duplicateClip.IsEnabled = selected is not null;
-            foreach (var (item, label, command) in new[] {
+            replaceSource.IsEnabled = selected is not null && !clipChangeInFlight;
+            foreach (var (item, label, command) in new (MenuItem, string, AppCommand?)[] {
                 (copyClip, "Copy", AppCommand.Copy), (pasteClip, "Paste", AppCommand.Paste),
-                (duplicateClip, "Duplicate clip", AppCommand.DuplicateClip), (split, "Split at playhead", AppCommand.Split),
+                (duplicateClip, "Duplicate clip", AppCommand.DuplicateClip), (replaceSource, "Replace source", null),
+                (split, "Split at playhead", AppCommand.Split),
                 (trimStart, "Trim start to playhead", AppCommand.TrimStart), (trimEnd, "Trim end to playhead", AppCommand.TrimEnd),
                 (move, "Move start to playhead", AppCommand.MoveClip), (moveTrack, "Move to track", AppCommand.MoveTrack),
                 (remove, "Remove clip", AppCommand.RemoveClip) })
@@ -309,7 +316,7 @@ internal sealed partial class TimelineEditor : IDisposable
                     item.MinHeight = 44;
                     continue;
                 }
-                var hint = ShortcutLabel?.Invoke(command);
+                var hint = command is { } action ? ShortcutLabel?.Invoke(action) : null;
                 var header = new Grid { Width = 260, ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
                 header.Children.Add(new TextBlock { Text = EditorStrings.Get(label), TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center });
@@ -323,6 +330,7 @@ internal sealed partial class TimelineEditor : IDisposable
         copyClip.Click += (_, _) => CopySelectedClip();
         pasteClip.Click += async (_, _) => await PasteClipAsync(false);
         duplicateClip.Click += async (_, _) => await PasteClipAsync(true);
+        replaceSource.Click += async (_, _) => await ReplaceSelectedSourceAsync();
         surface.ClipContextRequested += (time, clip, track) =>
         {
             SelectTrack(track, clip.Id);
@@ -1361,6 +1369,7 @@ internal sealed partial class TimelineEditor : IDisposable
         if (inspectedClip != clip || inspectedFields.IsVisible != (clip is not null))
         {
             var selectionChanged = inspectedClip?.Id != clip?.Id;
+            var sourceChanged = !selectionChanged && inspectedClip?.Asset != clip?.Asset;
             if (selectionChanged) CancelInspectorGesture();
             inspectedClip = clip;
             inspectedFields.IsVisible = clip is not null;
@@ -1374,6 +1383,7 @@ internal sealed partial class TimelineEditor : IDisposable
                 if (clip.Asset.IsStill) stillDuration.Value = clip.LengthMs / 1000m;
             }
             if (selectionChanged) ClipSelectionChanged?.Invoke();
+            if (sourceChanged) SelectedClipSourceChanged?.Invoke();
         }
         var inside = !clipChangeInFlight && clip is not null && position > clip.StartMs && position < clip.EndMs;
         split.IsEnabled = trimStart.IsEnabled = trimEnd.IsEnabled = inside;

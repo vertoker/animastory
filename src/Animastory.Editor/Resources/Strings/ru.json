@@ -1,4 +1,8 @@
 {
+  "Replace source": "Заменить исходник",
+  "Replaced clip source": "Заменён исходник клипа",
+  "Import media long enough to cover this clip.": "Импортируйте материал, которого хватит на всю длину клипа.",
+  "The clip changed. Choose a source again.": "Клип изменился. Выберите исходник ещё раз.",
   "Preview source": "Просмотр исходника",
   "Source position": "Позиция в исходнике",
   "Account": "Аккаунт",

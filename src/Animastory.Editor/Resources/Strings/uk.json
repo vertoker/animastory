@@ -1,4 +1,8 @@
 {
+  "Replace source": "Замінити джерело",
+  "Replaced clip source": "Джерело кліпу замінено",
+  "Import media long enough to cover this clip.": "Імпортуйте матеріал достатньої тривалості для всього кліпу.",
+  "The clip changed. Choose a source again.": "Кліп змінився. Виберіть джерело ще раз.",
   "Preview source": "Перегляд джерела",
   "Source position": "Позиція у джерелі",
   "Account": "Обліковий запис",

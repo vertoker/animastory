@@ -1,4 +1,8 @@
 {
+  "Replace source": "แทนที่สื่อต้นฉบับ",
+  "Replaced clip source": "แทนที่สื่อต้นฉบับของคลิปแล้ว",
+  "Import media long enough to cover this clip.": "นำเข้าสื่อที่มีความยาวเพียงพอสำหรับคลิปนี้",
+  "The clip changed. Choose a source again.": "คลิปมีการเปลี่ยนแปลง โปรดเลือกสื่อต้นฉบับอีกครั้ง",
   "Preview source": "ดูตัวอย่างสื่อต้นฉบับ",
   "Source position": "ตำแหน่งในสื่อต้นฉบับ",
   "Account": "บัญชี",

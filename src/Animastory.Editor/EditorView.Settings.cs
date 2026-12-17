@@ -171,6 +171,7 @@ public sealed partial class EditorView
     internal void ShowSettings()
     {
         CloseSourcePreview();
+        replacementPicker?.Cancel();
         if (settingsScreen is not null && settingsLanguage != EditorStrings.Language)
         { editorLayers.Children.Remove(settingsScreen); settingsScreen = null; }
         settingsScreen ??= BuildSettings();

@@ -1,4 +1,8 @@
 {
+  "Replace source": "Quelldatei ersetzen",
+  "Replaced clip source": "Clipquelle ersetzt",
+  "Import media long enough to cover this clip.": "Importiere eine Mediendatei, die den gesamten Clip abdeckt.",
+  "The clip changed. Choose a source again.": "Der Clip wurde geändert. Wähle die Quelle erneut.",
   "Preview source": "Quelldatei ansehen",
   "Source position": "Position in der Quelldatei",
   "Account": "Konto",

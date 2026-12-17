@@ -1,4 +1,8 @@
 {
+  "Replace source": "Remplacer le média source",
+  "Replaced clip source": "Média source du clip remplacé",
+  "Import media long enough to cover this clip.": "Importez un média suffisamment long pour couvrir tout le clip.",
+  "The clip changed. Choose a source again.": "Le clip a changé. Sélectionnez de nouveau un média source.",
   "Preview source": "Aperçu du média source",
   "Source position": "Position dans le média source",
   "Account": "Compte",

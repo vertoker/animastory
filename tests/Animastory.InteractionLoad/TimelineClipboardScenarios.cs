@@ -99,9 +99,10 @@ internal static partial class Scenarios
             Click(window, point, MouseButton.Right);
             var menu = (MenuFlyout)typeof(TimelineEditor).GetField("clipActions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(editor)!;
             var rows = menu.ItemsSource!.Cast<object>().OfType<MenuItem>().Select(item => (Grid)item.Header!).ToArray();
-            Harness.Check(rows[0].Children.OfType<TextBlock>().Last().Text == "Ctrl+C" &&
-                rows[1].Children.OfType<TextBlock>().Last().Text == "Ctrl+V" &&
-                rows[3].Children.OfType<TextBlock>().Last().Text == "Ctrl+K" && rows.All(row => row.ColumnDefinitions.Count == 2),
+            var shortcuts = rows.Select(row => row.Children.OfType<TextBlock>().ToArray())
+                .ToDictionary(labels => labels[0].Text!, labels => labels[1].Text);
+            Harness.Check(shortcuts["Copy"] == "Ctrl+C" && shortcuts["Paste"] == "Ctrl+V" &&
+                shortcuts["Split at playhead"] == "Ctrl+K" && rows.All(row => row.ColumnDefinitions.Count == 2),
                 "Context actions must show configured shortcuts in an aligned column.");
             menu.Hide(); Harness.Pump();
             Harness.Check(editor.RunShortcut(AppCommand.DuplicateClip, false), "Duplicate must run.");

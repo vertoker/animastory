@@ -54,6 +54,9 @@
     <Setter Property="Padding" Value="0" />
     <Setter Property="Margin" Value="0,0,0,1" />
   </Style>
+  <Style Selector="ListBox.replacement-sources ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource EditorAccentSurface}" />
+  </Style>
   <Style Selector="GridSplitter.workspace-divider">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Transitions">

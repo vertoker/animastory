@@ -2,7 +2,7 @@ namespace Animastory;
 
 internal sealed partial class TimelineEditor
 {
-    internal void FocusLinkedClip() => surface.Focus();
+    internal void FocusTimeline() => surface.Focus();
 
     internal bool JumpToLinkedClip(Guid id, Action? showTimeline = null)
     {

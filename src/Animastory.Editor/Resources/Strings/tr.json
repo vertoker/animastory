@@ -1,4 +1,8 @@
 {
+  "Replace source": "Kaynağı değiştir",
+  "Replaced clip source": "Klibin kaynağı değiştirildi",
+  "Import media long enough to cover this clip.": "Klibin tamamını kaplayacak uzunlukta medya içe aktar.",
+  "The clip changed. Choose a source again.": "Klip değişti. Yeniden bir kaynak seç.",
   "Preview source": "Kaynak önizlemesi",
   "Source position": "Kaynak konumu",
   "Account": "Hesap",

@@ -1,4 +1,8 @@
 {
+  "Replace source": "素材を差し替え",
+  "Replaced clip source": "クリップの素材を差し替えました",
+  "Import media long enough to cover this clip.": "クリップ全体をカバーできる長さの素材を読み込んでください。",
+  "The clip changed. Choose a source again.": "クリップが変更されました。素材を選び直してください。",
   "Preview source": "素材をプレビュー",
   "Source position": "素材内の位置",
   "Account": "アカウント",
