@@ -25,6 +25,48 @@ public class AndroidHost(IntPtr handle, JniHandleOwnership ownership)
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
 public class MainActivity : AvaloniaMainActivity
 {
+    private const int MediaPermissionsRequest = 720;
+    internal static MainActivity? Current { get; private set; }
+    private TaskCompletionSource? mediaPermissions;
+
+    protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
+    {
+        Current = this;
+        base.OnCreate(savedInstanceState);
+    }
+
+    internal Task RequestMediaPermissionsAsync(string[] permissions, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (mediaPermissions is { } pending) return pending.Task.WaitAsync(cancellation);
+        var request = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        mediaPermissions = request;
+        try { RequestPermissions(permissions, MediaPermissionsRequest); }
+        catch
+        {
+            mediaPermissions = null;
+            throw;
+        }
+        return request.Task.WaitAsync(cancellation);
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != MediaPermissionsRequest) return;
+        var completed = mediaPermissions;
+        mediaPermissions = null;
+        completed?.TrySetResult();
+    }
+
+    protected override void OnDestroy()
+    {
+        if (Current == this) Current = null;
+        mediaPermissions?.TrySetCanceled();
+        mediaPermissions = null;
+        base.OnDestroy();
+    }
+
     public override bool DispatchKeyEvent(KeyEvent? keyEvent)
     {
         if (keyEvent?.KeyCode != Keycode.Back || !OperatingSystem.IsAndroidVersionAtLeast(24))
@@ -87,7 +129,11 @@ public sealed class AndroidEditorApp : EditorApp
         if (ApplicationLifetime is IActivityApplicationLifetime android)
             android.MainViewFactory = () =>
             {
-                try { return View = new EditorView(new AndroidMediaBackend(), compact: true); }
+                try
+                {
+                    return View = new EditorView(new AndroidMediaBackend(), AppSettings.Load(), compact: true,
+                        deviceMedia: new AndroidDeviceMedia());
+                }
                 finally
                 {
 #if DEBUG

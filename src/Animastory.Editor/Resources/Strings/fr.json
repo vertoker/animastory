@@ -431,5 +431,12 @@
   "Clear project search": "Clear project search",
   "Reset search and filters": "Reset search and filters",
   "On this device only": "On this device only",
-  "No matching projects": "No matching projects"
+  "No matching projects": "No matching projects",
+  "All media": "Tous les médias",
+  "Images": "Images",
+  "Allow media access": "Autoriser l’accès aux médias",
+  "Loading media…": "Chargement des médias…",
+  "Import ({0})": "Importer ({0})",
+  "Media access is unavailable.": "L’accès aux médias est indisponible.",
+  "Could not open the media file.": "Impossible d’ouvrir le fichier multimédia."
 }

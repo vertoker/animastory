@@ -431,5 +431,12 @@
   "Clear project search": "Clear project search",
   "Reset search and filters": "Reset search and filters",
   "On this device only": "On this device only",
-  "No matching projects": "No matching projects"
+  "No matching projects": "No matching projects",
+  "All media": "全部媒体",
+  "Images": "图片",
+  "Allow media access": "允许访问媒体",
+  "Loading media…": "正在加载媒体…",
+  "Import ({0})": "导入（{0}）",
+  "Media access is unavailable.": "无法访问媒体。",
+  "Could not open the media file.": "无法打开媒体文件。"
 }

@@ -431,5 +431,12 @@
   "Clear project search": "Clear project search",
   "Reset search and filters": "Reset search and filters",
   "On this device only": "On this device only",
-  "No matching projects": "No matching projects"
+  "No matching projects": "No matching projects",
+  "All media": "すべてのメディア",
+  "Images": "画像",
+  "Allow media access": "メディアへのアクセスを許可",
+  "Loading media…": "メディアを読み込み中…",
+  "Import ({0})": "インポート（{0}）",
+  "Media access is unavailable.": "メディアにアクセスできません。",
+  "Could not open the media file.": "メディアファイルを開けませんでした。"
 }

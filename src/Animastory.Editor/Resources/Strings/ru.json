@@ -431,5 +431,12 @@
   "Clear project search": "Очистить поиск",
   "Reset search and filters": "Сбросить поиск и фильтры",
   "On this device only": "Только на устройстве",
-  "No matching projects": "Нет подходящих проектов"
+  "No matching projects": "Нет подходящих проектов",
+  "All media": "Все медиа",
+  "Images": "Изображения",
+  "Allow media access": "Разрешить доступ к медиа",
+  "Loading media…": "Загрузка медиа…",
+  "Import ({0})": "Импортировать ({0})",
+  "Media access is unavailable.": "Доступ к медиа недоступен.",
+  "Could not open the media file.": "Не удалось открыть медиафайл."
 }

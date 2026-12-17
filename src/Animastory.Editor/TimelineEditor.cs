@@ -641,44 +641,58 @@ internal sealed partial class TimelineEditor : IDisposable
         else RefreshPlayback(seek: true);
     }
 
+    internal Func<CancellationToken, Task<IReadOnlyList<MediaImportFile>>>? SelectDeviceMediaAsync { get; set; }
+
     private async void PickFiles(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (workspace is null || sender is not Control origin || TopLevel.GetTopLevel(origin)?.StorageProvider is not { CanOpen: true } picker) return;
+        if (workspace is null || loading || sender is not Control origin) return;
+        var picker = TopLevel.GetTopLevel(origin)?.StorageProvider;
+        if (SelectDeviceMediaAsync is null && picker?.CanOpen != true) return;
         var cancellation = workspaceLifetime.Token;
         loading = true;
         RefreshControls();
         string? failure = null;
+        IReadOnlyList<IStorageFile> nativeFiles = [];
         try
         {
-            var files = await picker.OpenFilePickerAsync(new FilePickerOpenOptions
+            IReadOnlyList<MediaImportFile> files;
+            if (SelectDeviceMediaAsync is { } chooseMedia)
+                files = await chooseMedia(cancellation);
+            else
             {
-                Title = EditorStrings.Get("Import media"),
-                AllowMultiple = true,
-                FileTypeFilter = [new FilePickerFileType(EditorStrings.Get("Video, audio and images"))
-                { MimeTypes = ["video/*", "audio/*", "image/png", "image/jpeg"], Patterns = ["*.png", "*.jpg", "*.jpeg", "*.mp4", "*.webm", "*.mov", "*.mkv", "*.wav", "*.mp3", "*.m4a", "*.flac", "*.ogg", "*.aac", "*.avi", "*.opus", "*.m4v", "*.3gp"] }]
-            });
+                nativeFiles = await picker!.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = EditorStrings.Get("Import media"),
+                    AllowMultiple = true,
+                    FileTypeFilter = [new FilePickerFileType(EditorStrings.Get("Video, audio and images"))
+                    { MimeTypes = ["video/*", "audio/*", "image/png", "image/jpeg"], Patterns = ["*.png", "*.jpg", "*.jpeg", "*.mp4", "*.webm", "*.mov", "*.mkv", "*.wav", "*.mp3", "*.m4a", "*.flac", "*.ogg", "*.aac", "*.avi", "*.opus", "*.m4v", "*.3gp"] }]
+                });
+                files = nativeFiles.Select(file => new MediaImportFile(file.Name, _ => file.OpenReadAsync())).ToArray();
+            }
+            cancellation.ThrowIfCancellationRequested();
             if (files.Count > 0) SetMessage("Importing media…");
             foreach (var file in files)
             {
-                using (file)
+                cancellation.ThrowIfCancellationRequested();
+                try
                 {
+                    await using var input = await file.OpenRead(cancellation);
                     cancellation.ThrowIfCancellationRequested();
-                    try
-                    {
-                        await using var input = await file.OpenReadAsync();
-                        await ImportAsync(input, file.Name, null, null);
-                    }
-                    catch (Exception error) when (!cancellation.IsCancellationRequested)
-                    {
-                        failure = $"Could not import {file.Name}. {error.Message}";
-                    }
+                    await ImportAsync(input, file.Name, null, null);
+                }
+                catch (Exception error) when (!cancellation.IsCancellationRequested)
+                {
+                    failure = $"Could not import {file.Name}. {error.Message}";
                 }
             }
         }
-        catch (Exception error) when (!cancellation.IsCancellationRequested) { failure = error.Message; }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (!cancellation.IsCancellationRequested) failure = error.Message;
+        }
         finally
         {
+            foreach (var file in nativeFiles) file.Dispose();
             if (!cancellation.IsCancellationRequested)
             {
                 loading = false;

@@ -66,6 +66,7 @@ public sealed partial class EditorView : UserControl
     private WorkspaceSection section;
     private Button? panelButton;
     private readonly Grid editorLayers;
+    private MediaPickerView? mediaPicker;
     private TopLevel? host;
     private readonly SessionPanel sessionPanel;
     private readonly TimelineEditor timeline;
@@ -77,13 +78,16 @@ public sealed partial class EditorView : UserControl
         : this(mediaBackend, AppSettings.Load(), compact) { }
 
     internal EditorView(IMediaBackend mediaBackend, AppSettings settings, bool compact = false,
-        Func<string, string, CancellationToken, Task<ProjectConnection>>? openLocalProject = null)
+        Func<string, string, CancellationToken, Task<ProjectConnection>>? openLocalProject = null,
+        IDeviceMediaSource? deviceMedia = null)
     {
         this.openLocalProject = openLocalProject ?? ProjectConnection.OpenLocalAsync;
         this.settings = settings;
         this.compact = compact;
         if (compact) address.Text = "https://animastory.vertoker.net";
         timeline = new TimelineEditor(mediaBackend, compact) { AutoFollow = settings.FollowTimeline };
+        if (deviceMedia is not null)
+            timeline.SelectDeviceMediaAsync = cancellation => PickDeviceMediaAsync(deviceMedia, cancellation);
         timeline.SnapEnabled = settings.SnapEnabled;
         timeline.SnapChanged += value => { settings.SnapEnabled = value; settings.Save(); };
         EditorStrings.Bind(address, TextBox.PlaceholderTextProperty, "Server address");
@@ -224,6 +228,7 @@ public sealed partial class EditorView : UserControl
         KeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape) return;
+            if (mediaPicker is not null) { args.Handled = true; mediaPicker.Cancel(); return; }
             if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
             if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
             if (panelExpanded) { args.Handled = true; SetPanelExpanded(false); return; }
@@ -440,7 +445,25 @@ public sealed partial class EditorView : UserControl
     }
 
     private void UpdatePreviewVisibility() =>
-        timeline.SetVisible(!panelExpanded && workspaceRoot.IsVisible && settingsScreen?.IsVisible != true && (!compact || section == WorkspaceSection.Video));
+        timeline.SetVisible(!panelExpanded && workspaceRoot.IsVisible && mediaPicker is null &&
+            settingsScreen?.IsVisible != true && (!compact || section == WorkspaceSection.Video));
+
+    private async Task<IReadOnlyList<MediaImportFile>> PickDeviceMediaAsync(IDeviceMediaSource source, CancellationToken cancellation)
+    {
+        using var picker = new MediaPickerView(source, cancellation);
+        mediaPicker = picker;
+        editorLayers.Children.Add(picker);
+        UpdatePreviewVisibility();
+        picker.Focus();
+        try { return await picker.ChooseAsync(); }
+        finally
+        {
+            editorLayers.Children.Remove(picker);
+            mediaPicker = null;
+            UpdatePreviewVisibility();
+            RestoreWorkspaceFocus();
+        }
+    }
 
     private async void OnBackRequested(object? sender, RoutedEventArgs args)
     {
@@ -451,6 +474,7 @@ public sealed partial class EditorView : UserControl
             args.Handled = true;
             return;
         }
+        if (mediaPicker is not null) { args.Handled = true; mediaPicker.Cancel(); return; }
         if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
         if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
         if (!workspaceRoot.IsVisible) return;

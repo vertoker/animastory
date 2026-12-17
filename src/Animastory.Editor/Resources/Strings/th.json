@@ -431,5 +431,12 @@
   "Clear project search": "Clear project search",
   "Reset search and filters": "Reset search and filters",
   "On this device only": "On this device only",
-  "No matching projects": "No matching projects"
+  "No matching projects": "No matching projects",
+  "All media": "สื่อทั้งหมด",
+  "Images": "รูปภาพ",
+  "Allow media access": "อนุญาตให้เข้าถึงสื่อ",
+  "Loading media…": "กำลังโหลดสื่อ…",
+  "Import ({0})": "นำเข้า ({0})",
+  "Media access is unavailable.": "ไม่สามารถเข้าถึงสื่อได้",
+  "Could not open the media file.": "ไม่สามารถเปิดไฟล์สื่อได้"
 }

@@ -431,5 +431,12 @@
   "Clear project search": "Clear project search",
   "Reset search and filters": "Reset search and filters",
   "On this device only": "On this device only",
-  "No matching projects": "No matching projects"
+  "No matching projects": "No matching projects",
+  "All media": "Tüm medya",
+  "Images": "Görseller",
+  "Allow media access": "Medya erişimine izin ver",
+  "Loading media…": "Medya yükleniyor…",
+  "Import ({0})": "İçe aktar ({0})",
+  "Media access is unavailable.": "Medya erişimi kullanılamıyor.",
+  "Could not open the media file.": "Medya dosyası açılamadı."
 }
