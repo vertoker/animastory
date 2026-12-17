@@ -24,22 +24,26 @@ internal sealed class InspectorAppearance : StackPanel
     private readonly StackPanel position = new() { Spacing = 6 };
     private readonly Grid rotationField;
 
-    public InspectorAppearance()
+    public Button Reset { get; } = EditorStrings.Button("Reset");
+
+    public InspectorAppearance(bool compact = false)
     {
         Spacing = 6;
-        var title = EditorStrings.Title("Transform", 13);
-        var reset = EditorStrings.Button("Reset");
-        reset.MinHeight = 26;
-        reset.Padding = new Thickness(8, 1);
-        reset.FontSize = 11;
-        reset.Click += (_, _) =>
+        Reset.MinHeight = compact ? 44 : 26;
+        Reset.Padding = new Thickness(8, 1);
+        Reset.FontSize = compact ? 12 : 11;
+        Reset.Click += (_, _) =>
         {
             Set(ClipAppearance.Default);
             Changed?.Invoke(ClipAppearance.Default);
         };
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { title, reset } };
-        Grid.SetColumn(reset, 1);
-        Children.Add(header);
+        if (!compact)
+        {
+            var title = EditorStrings.Title("Transform", 13);
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { title, Reset } };
+            Grid.SetColumn(Reset, 1);
+            Children.Add(header);
+        }
         sizes.Children.Add(Field("Scale X", scaleX));
         sizes.Children.Add(Field("Scale Y", scaleY));
         position.Children.Add(EditorStrings.Label("Position", 11));

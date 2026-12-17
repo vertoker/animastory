@@ -12,6 +12,7 @@ internal sealed class WorkspacePane : Grid
 {
     private readonly ContentControl body = new();
     private readonly TextBlock heading = EditorTheme.Title("", 18);
+    private readonly ContentControl headerTitle = new() { VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Button close = WorkspaceToolbar.DockButton("Close panel", EditorIcons.Create(EditorIcon.Close));
     private readonly Border panel;
     private readonly Border? scrim;
@@ -35,19 +36,19 @@ internal sealed class WorkspacePane : Grid
             Children.Add(scrim);
         }
 
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = inline ? 4 : 12 };
         close.Click += (_, _) => Closed?.Invoke();
         Grid.SetColumn(close, 1);
-        header.Children.Add(heading);
+        header.Children.Add(headerTitle);
         header.Children.Add(close);
 
         var content = new Grid { RowDefinitions = new RowDefinitions("Auto,1,*"), RowSpacing = inline ? 4 : 8 };
         var rule = new Border { Background = EditorTheme.Frame };
         Grid.SetRow(rule, 1);
         Grid.SetRow(body, 2);
-        content.Children.Add(new Border { Child = header, Padding = new Thickness(14, 4, 8, 2) });
+        content.Children.Add(new Border { Child = header, Padding = inline ? new Thickness(10, 0, 4, 0) : new Thickness(14, 4, 8, 2) });
         content.Children.Add(rule);
-        body.Margin = new Thickness(14, 2, 14, inline ? 7 : 12);
+        body.Margin = inline ? new Thickness(10, 0, 10, 6) : new Thickness(14, 2, 14, 12);
         content.Children.Add(body);
         panel = EditorTheme.Card(content, radius: compact ? 15 : 0);
         panel.BorderBrush = EditorTheme.Frame;
@@ -77,11 +78,12 @@ internal sealed class WorkspacePane : Grid
     public event Action? Closed;
     public bool IsOpen => IsVisible && IsHitTestVisible;
 
-    public void Show(string title, Control content)
+    public void Show(string title, Control content, Control? customTitle = null)
     {
         leave.Stop();
         headingTranslation?.Dispose();
-        headingTranslation = EditorStrings.Bind(heading, TextBlock.TextProperty, title);
+        headingTranslation = customTitle is null ? EditorStrings.Bind(heading, TextBlock.TextProperty, title) : null;
+        headerTitle.Content = customTitle ?? heading;
         body.Content = content;
         IsVisible = true;
         IsHitTestVisible = true;
@@ -110,6 +112,7 @@ internal sealed class WorkspacePane : Grid
         leave.Stop();
         IsVisible = false;
         body.Content = null;
+        headerTitle.Content = null;
         headingTranslation?.Dispose();
         headingTranslation = null;
     }

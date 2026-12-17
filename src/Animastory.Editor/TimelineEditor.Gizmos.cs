@@ -19,12 +19,12 @@ internal sealed partial class TimelineEditor
         handles.InvalidateVisual();
     }
 
-    private void BuildGizmos(bool compact)
+    private Grid BuildGizmos(bool compact)
     {
         handles = new TransformHandles(this, compact) { ZIndex = int.MaxValue, IsVisible = false, Focusable = true };
         Avalonia.Automation.AutomationProperties.SetName(handles, "Preview transform");
         picture.Children.Add(handles);
-        var tools = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 3 };
+        var tools = new Grid { ColumnDefinitions = new(compact ? "*,*,*,Auto" : "*,*,*"), ColumnSpacing = 4 };
         foreach (var (mode, icon, name) in new[]
         {
             (GizmoMode.Move, EditorIcon.Move, "Move (W)"), (GizmoMode.Rotate, EditorIcon.Rotate, "Rotate (E)"),
@@ -32,15 +32,25 @@ internal sealed partial class TimelineEditor
         })
         {
             var button = Tool(icon, name);
-            if (compact) button.MinHeight = 46;
+            if (compact) button.MinHeight = 44;
             button.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
-            button.Click += (_, _) => SetGizmo(mode);
+            button.Click += (_, _) =>
+            {
+                SetGizmo(mode);
+                if (compact) inspectorScroll.ScrollToHome();
+            };
             modes.Add(mode, button);
             Grid.SetColumn(button, (int)mode);
             tools.Children.Add(button);
         }
-        inspectorAppearance.Children.Insert(1, tools);
+        if (compact)
+        {
+            Grid.SetColumn(inspectorAppearance.Reset, 3);
+            tools.Children.Add(inspectorAppearance.Reset);
+        }
+        else inspectorAppearance.Children.Insert(1, tools);
         SetGizmo(GizmoMode.Move);
+        return tools;
     }
 
     internal void SetGizmo(GizmoMode mode)

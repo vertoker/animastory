@@ -419,7 +419,7 @@ public sealed partial class EditorView : UserControl
         {
             pane.Dismiss(immediate: true);
             SelectWorkspace(WorkspaceSection.Video);
-            compactInspector.Show(title, content);
+            compactInspector.Show(title, content, timeline.InspectorHeading);
             UpdateCompactInspectorLayout();
         }
         else

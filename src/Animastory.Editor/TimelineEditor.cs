@@ -55,7 +55,9 @@ internal sealed partial class TimelineEditor : IDisposable
         FontSize = 12, ShowButtonSpinner = false
     };
     private readonly StackPanel inspectedFields = new() { Spacing = 7 };
-    private readonly InspectorAppearance inspectorAppearance = new();
+    private readonly InspectorAppearance inspectorAppearance;
+    private readonly ScrollViewer inspectorScroll;
+    private readonly Grid gizmoTools;
     private readonly DispatcherTimer appearanceTimer = new() { Interval = TimeSpan.FromMilliseconds(240) };
     private readonly SemaphoreSlim appearanceWriter = new(1, 1);
     private readonly Dictionary<Guid, ClipAppearance> pendingAppearances = [];
@@ -104,6 +106,7 @@ internal sealed partial class TimelineEditor : IDisposable
     public TimelineEditor(IMediaBackend backend, bool compact)
     {
         this.backend = backend;
+        inspectorAppearance = new InspectorAppearance(compact);
         surface = new TimelineSurface { Previews = previews, TouchEditing = compact };
         Avalonia.Automation.AutomationProperties.SetName(surface, "Timeline ruler and media tracks");
         playhead = new TimelineSurface.PlayheadOverlay(surface) { IsHitTestVisible = false };
@@ -163,16 +166,29 @@ internal sealed partial class TimelineEditor : IDisposable
             appearanceTimer.Stop();
             await RunTimelineActionAsync(FlushAppearancesAsync);
         };
-        if (compact) clipAudio.MinWidth = clipAudio.MinHeight = 44;
+        if (compact)
+        {
+            clipAudio.MinWidth = clipAudio.MinHeight = 44;
+            inspectedName.TextWrapping = TextWrapping.NoWrap;
+            inspectedName.TextTrimming = TextTrimming.CharacterEllipsis;
+            inspectedName.VerticalAlignment = VerticalAlignment.Center;
+        }
         clipAudio.Click += async (_, _) => await ToggleSelectedClipAudioAsync();
         var inspectorHeader = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6,
             Children = { inspectedName, clipAudio } };
         Grid.SetColumn(clipAudio, 1);
-        Inspector = EditorTheme.DialogScroll(new StackPanel
+        var inspectorBody = new StackPanel
         {
-            Spacing = 11, Margin = new Thickness(0, 7, 10, 2),
-            Children = { inspectorHeader, inspectedDetails, inspectorAppearance, inspectedFields }
-        });
+            Spacing = compact ? 6 : 11,
+            Margin = compact ? new Thickness(0, 3, 7, 2) : new Thickness(0, 7, 10, 2)
+        };
+        if (!compact) inspectorBody.Children.Add(inspectorHeader);
+        if (compact) inspectorBody.Children.Add(inspectorAppearance);
+        inspectorBody.Children.Add(inspectedDetails);
+        if (!compact) inspectorBody.Children.Add(inspectorAppearance);
+        inspectorBody.Children.Add(inspectedFields);
+        inspectorScroll = EditorTheme.DialogScroll(inspectorBody);
+        InspectorHeading = compact ? inspectorHeader : null;
         scroll.ScrollChanged += (_, _) =>
         {
             UpdateViewport();
@@ -215,7 +231,15 @@ internal sealed partial class TimelineEditor : IDisposable
         scrubPreview.Tick += (_, _) => DecodeScrubPosition();
 
         viewport.Children.Add(picture);
-        BuildGizmos(compact);
+        gizmoTools = BuildGizmos(compact);
+        if (compact)
+        {
+            gizmoTools.IsVisible = false;
+            Grid.SetRow(inspectorScroll, 1);
+            Inspector = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 3,
+                Children = { gizmoTools, inspectorScroll } };
+        }
+        else Inspector = inspectorScroll;
         viewport.Children.Add(emptyPreview);
         if (!backend.SupportsVideoComposition) nativeVideo = CreateLane(video: true);
         else
@@ -438,6 +462,7 @@ internal sealed partial class TimelineEditor : IDisposable
     public ContentControl ExportPanel { get; } = new();
     public Control Library { get; }
     public Control Inspector { get; }
+    public Control? InspectorHeading { get; }
     public bool HasSelectedClip => inspectedClip is not null;
     internal bool HasTimelineClips => document.Clips.Count > 0;
     public void FitDesktopTimeline(double height) => trackScroll.MaxHeight = Math.Clamp(height - 300, 125, 278);
@@ -1377,12 +1402,17 @@ internal sealed partial class TimelineEditor : IDisposable
         {
             var selectionChanged = inspectedClip?.Id != clip?.Id;
             var sourceChanged = !selectionChanged && inspectedClip?.Asset != clip?.Asset;
-            if (selectionChanged) CancelInspectorGesture();
+            if (selectionChanged)
+            {
+                CancelInspectorGesture();
+                inspectorScroll.ScrollToHome();
+            }
             inspectedClip = clip;
             inspectedFields.IsVisible = clip is not null;
             UpdateInspectorLabels(clip);
             UpdateClipAudioButton(clip);
             inspectorAppearance.IsVisible = backend.SupportsVideoComposition && clip?.Asset.Kind == MediaKind.Video;
+            gizmoTools.IsVisible = inspectorAppearance.IsVisible;
             if (inspectorAppearance.IsVisible && clip is not null) inspectorAppearance.Set(AppearanceFor(clip));
             stillDurationFields.IsVisible = clip?.Asset.IsStill == true;
             if (clip is not null)
@@ -1457,6 +1487,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private void UpdateInspectorLabels(TimelineClip? clip)
     {
         inspectedName.Text = clip?.Asset.Name ?? EditorStrings.Get("No clip selected");
+        if (surface.TouchEditing) ToolTip.SetTip(inspectedName, clip?.Asset.Name);
         inspectedDetails.Text = clip is null ? EditorStrings.Get("Select a clip on the timeline.") :
             $"{EditorStrings.Get(clip.Asset.Kind.ToString())} · {TimelineSurface.FormatTime(clip.LengthMs)}" +
             (surface.TouchEditing ? " · " : "\n") +

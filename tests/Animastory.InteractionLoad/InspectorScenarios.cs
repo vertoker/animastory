@@ -281,6 +281,18 @@ internal static partial class Scenarios
                 CheckReachable("Play", "Import", "Snap to clip edges", "Close panel");
                 if (compact)
                 {
+                    CheckReachable("Move (W)", "Rotate (E)", "Scale (R)", "Reset");
+                    var inspector = view.GetVisualDescendants().OfType<InspectorAppearance>().Single();
+                    var inspectorScroll = inspector.GetVisualAncestors().OfType<ScrollViewer>().First();
+                    inspectorScroll.ScrollToEnd();
+                    Harness.RunFor(50);
+                    Harness.Check(inspectorScroll.Offset.Y > 0, "The Inspector must leave detailed controls scrollable.");
+                    CheckReachable("Move (W)", "Rotate (E)", "Scale (R)", "Reset");
+                    Click(window, VisibleButton(view, "Rotate (E)"));
+                    Harness.RunFor(50);
+                    Harness.Check(inspectorScroll.Offset.Y == 0,
+                        "Picking a transform tool must bring its values back into view.");
+                    Click(window, VisibleButton(view, "Move (W)"));
                     var position = view.GetVisualDescendants().OfType<NumericUpDown>()
                         .Single(input => AutomationProperties.GetName(input) == "Position X");
                     var field = position.GetVisualDescendants().OfType<TextBox>().Single();
@@ -304,7 +316,8 @@ internal static partial class Scenarios
                 {
                     foreach (var label in labels)
                     {
-                        var button = VisibleButton(view, label);
+                        var button = view.GetVisualDescendants().OfType<Button>().First(button => button.IsEffectivelyVisible &&
+                            (AutomationProperties.GetName(button) == label || Equals(button.Content, label)));
                         var point = button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value;
                         var hit = window.InputHitTest(point) as Visual;
                         Harness.Check(hit == button || hit?.GetVisualAncestors().Contains(button) == true,
