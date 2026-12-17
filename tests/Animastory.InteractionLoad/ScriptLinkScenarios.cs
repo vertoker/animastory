@@ -11,6 +11,63 @@ using AvaloniaEdit;
 
 internal static partial class Scenarios
 {
+    public static void ReturnFromLinkedShot()
+    {
+        foreach (var compact in new[] { false, true })
+        {
+            var id = compact ? "linked-shot-mobile" : "linked-shot-desktop";
+            var open = ProjectConnection.OpenLocalAsync(id, Path.Combine(AppData.Root, "workspaces", id));
+            Harness.Wait(open);
+            var source = open.Result;
+            var before = string.Concat(Enumerable.Repeat("A line of the storyboard.\n\n", 48));
+            const string shot = "The rain has stopped.";
+            source.Project.Append(before + shot + "\n\n" + before);
+            var insert = source.Timeline!.EditAsync(document => document.Insert(
+                new MediaAsset("rain.png", "rain.png", MediaKind.Video, 5000, false, IsStill: true),
+                TimelineDocument.MainVideo.Id, 120_000)).AsTask();
+            Harness.Wait(insert);
+            source.Project.AttachClip(before.Length, shot.Length, insert.Result.Id, insert.Result.Asset.Name);
+            Harness.Wait(source.DisposeAsync().AsTask());
+
+            var editor = new EditorView(new FakeBackend(), compact);
+            var window = Harness.Show(editor, compact ? 320 : 1180, compact ? 580 : 760);
+            try
+            {
+                Harness.Wait(editor.OpenFromProjectsAsync(id));
+                editor.DesktopShowSection("Script");
+                Harness.Pump();
+                Click(window, Button("Expand panel"));
+                var script = editor.GetVisualDescendants().OfType<TextEditor>().Single();
+                script.CaretOffset = before.Length + 5;
+                script.ScrollToLine(script.Document.GetLineByOffset(script.CaretOffset).LineNumber);
+                Harness.Pump();
+                var offset = script.VerticalOffset;
+                Harness.Check(offset > 400, "The test must start in the middle of a long script.");
+
+                Click(window, Button("Linked to script rain.png"));
+                WaitUntil(() => editor.GetVisualDescendants().OfType<TimelineSurface>().Any(surface => surface.IsEffectivelyVisible));
+                var active = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+                Harness.Wait(active);
+                var state = System.Text.Json.JsonSerializer.SerializeToElement(active.Result);
+                Harness.Check(state.GetProperty("positionMs").GetInt64() == 120_000 &&
+                    state.GetProperty("workspace").GetString() == (compact ? "Video" : "Script"),
+                    "The linked shot must reveal the timeline and seek to its exact start.");
+
+                window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                WaitUntil(() => script.IsEffectivelyVisible && Math.Abs(script.VerticalOffset - offset) < 3 &&
+                    !editor.GetVisualDescendants().OfType<TimelineSurface>().Any(surface => surface.IsEffectivelyVisible));
+                Harness.Check(script.CaretOffset == before.Length + 5 && Button("Restore workspace").IsEffectivelyVisible,
+                    "Back must return to the same script caret, scroll position, and fullscreen view.");
+                Harness.Check(!editor.GetVisualDescendants().OfType<TimelineSurface>().Any(surface => surface.IsEffectivelyVisible),
+                    "Closing the linked shot must restore the writing layout.");
+
+                Button Button(string name) => editor.GetVisualDescendants().OfType<Button>()
+                    .Single(button => button.IsEffectivelyVisible && AutomationProperties.GetName(button) == name);
+            }
+            finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+        }
+    }
+
     public static void LinkClipFromScriptCaret()
     {
         const string text = "# Opening\n\nOne line of the shot\nfollowed by a second line.\n\nNext shot.";

@@ -223,6 +223,7 @@ public sealed partial class EditorView
     {
         if (switching) return Task.CompletedTask;
         CloseSourcePreview();
+        scriptLinkReturn = null;
         workspaceRoot.IsVisible = false;
         projects.ShowList();
         projects.Focus();

@@ -15,6 +15,8 @@ public sealed partial class EditorView
         HorizontalAlignment = HorizontalAlignment.Stretch, Height = 30 };
 
     private bool linkPointerDown;
+    private ScriptLinkReturn? scriptLinkReturn;
+    private sealed record ScriptLinkReturn(bool Expanded, double HorizontalOffset, double VerticalOffset);
 
     private Control BuildLinkedScriptBody()
     {
@@ -72,8 +74,7 @@ public sealed partial class EditorView
             button.Click += (_, _) =>
             {
                 if (link.TimelineClipId is not Guid id) return;
-                if (compact) SelectWorkspace(WorkspaceSection.Video);
-                timeline.JumpToLinkedClip(id);
+                timeline.JumpToLinkedClip(id, ShowLinkedClipTimeline);
             };
             var remove = EditorStrings.Button("Unlink", quiet: true);
             remove.Content = "×";
@@ -97,4 +98,32 @@ public sealed partial class EditorView
         linkStrip.IsVisible = true;
     }
 
+    private void ShowLinkedClipTimeline()
+    {
+        if (!compact && !panelExpanded) return;
+        var returnTo = new ScriptLinkReturn(panelExpanded, script.HorizontalOffset, script.VerticalOffset);
+        if (compact) SelectWorkspace(WorkspaceSection.Video);
+        else SetPanelExpanded(false, focusScript: false);
+        scriptLinkReturn = returnTo;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (scriptLinkReturn == returnTo) timeline.FocusLinkedClip();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private bool ReturnFromLinkedClip()
+    {
+        if (scriptLinkReturn is not { } returnTo) return false;
+        scriptLinkReturn = null;
+        if (section != WorkspaceSection.Script) SelectWorkspace(WorkspaceSection.Script);
+        SetPanelExpanded(returnTo.Expanded, focusScript: !compact);
+        var source = connection;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (connection != source || section != WorkspaceSection.Script) return;
+            script.ScrollToHorizontalOffset(returnTo.HorizontalOffset);
+            script.ScrollToVerticalOffset(returnTo.VerticalOffset);
+        }, DispatcherPriority.Loaded);
+        return true;
+    }
 }

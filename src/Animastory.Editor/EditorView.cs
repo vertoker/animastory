@@ -137,7 +137,10 @@ public sealed partial class EditorView : UserControl
         Avalonia.Automation.AutomationProperties.SetName(displayName, "Display name");
 
         scriptPanel = BuildScriptPanel();
-        expandScript.Click += (_, _) => SetPanelExpanded(!panelExpanded);
+        expandScript.Click += (_, _) =>
+        {
+            if (!ReturnFromLinkedClip()) SetPanelExpanded(!panelExpanded);
+        };
         timeline.ExpandLibrary.Click += (_, _) => SetPanelExpanded(!panelExpanded);
 
         mediaPanel = timeline.Library;
@@ -235,7 +238,11 @@ public sealed partial class EditorView : UserControl
             if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
             if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
             if (panelExpanded) { args.Handled = true; SetPanelExpanded(false); return; }
-            if (panelButton is null) return;
+            if (panelButton is null)
+            {
+                args.Handled = ReturnFromLinkedClip();
+                return;
+            }
             args.Handled = true;
             ClosePane();
         };
@@ -323,7 +330,7 @@ public sealed partial class EditorView : UserControl
     private bool panelExpanded;
     private GridLength previousPanelWidth;
 
-    private void SetPanelExpanded(bool expand)
+    private void SetPanelExpanded(bool expand, bool focusScript = true)
     {
         if (expand == panelExpanded || section is not (WorkspaceSection.Media or WorkspaceSection.Script)) return;
         if (expand) ClosePane(restoreFocus: false);
@@ -345,13 +352,18 @@ public sealed partial class EditorView : UserControl
             ToolTip.SetTip(b, EditorStrings.Get(title));
         }
         UpdatePreviewVisibility();
-        if (section == WorkspaceSection.Script && !script.IsReadOnly) script.TextArea.Focus();
+        if (focusScript && section == WorkspaceSection.Script && !script.IsReadOnly) script.TextArea.Focus();
     }
 
     private void SelectWorkspace(WorkspaceSection next)
     {
+        if (next != section && scriptLinkReturn is not null)
+        {
+            if (next == WorkspaceSection.Script && ReturnFromLinkedClip()) return;
+            scriptLinkReturn = null;
+        }
         CloseSourcePreview();
-        SetPanelExpanded(false);
+        SetPanelExpanded(false, focusScript: next == WorkspaceSection.Script);
         if (compact && next == WorkspaceSection.Export) return;
         if (compactInspector?.IsOpen == true && next != WorkspaceSection.Video) ClosePane(restoreFocus: false);
         if (section == WorkspaceSection.Media && desktop is not null)
@@ -507,7 +519,7 @@ public sealed partial class EditorView : UserControl
         args.Handled = true;
         if (panelExpanded) SetPanelExpanded(false);
         else if (panelButton is not null) ClosePane();
-        else await ShowProjectsAsync();
+        else if (!ReturnFromLinkedClip()) await ShowProjectsAsync();
     }
 
     private static Control Panel(string title, ListBox list)
@@ -978,6 +990,7 @@ public sealed partial class EditorView : UserControl
 
     private async Task ReleaseReplicaAsync()
     {
+        scriptLinkReturn = null;
         CloseSourcePreview();
         noticeTimer.Stop();
         actionNotice.IsVisible = false;
