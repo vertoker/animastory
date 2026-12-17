@@ -10,14 +10,15 @@ public sealed partial class EditorView
     private int folderChanged;
     private readonly Avalonia.Controls.TextBlock storageNotice = EditorTheme.Label("");
 
-    internal IReadOnlyList<(string Id, string? Folder)> LocalProjects()
+    internal IReadOnlyList<ProjectListEntry> LocalProjects()
     {
         if (!Directory.Exists(WorkspaceRoot)) return [];
         return Directory.EnumerateDirectories(WorkspaceRoot)
             .Select(path => (Path: path, Id: Path.GetFileName(path)))
             .Where(item => IsProjectId(item.Id))
-            .OrderBy(item => item.Id, StringComparer.CurrentCultureIgnoreCase)
-            .Select(item => (item.Id, WorkspaceFolders.ReadLink(item.Path)?.Label)).ToArray();
+            .Select(item => new ProjectListEntry(item.Id, WorkspaceFolders.ReadLink(item.Path)?.Label,
+                ProjectMetadataStore.Read(item.Path, item.Id), ProjectMetadataStore.ReadLastOpened(item.Path),
+                ProjectMetadataStore.ReadLastUpdated(item.Path))).ToArray();
     }
 
     private static bool IsProjectId(string id)
@@ -208,6 +209,7 @@ public sealed partial class EditorView
         ProjectConnection.ValidateProjectId(id);
         if (id == currentId && connection is not null && restore is null)
         {
+            ProjectMetadataStore.RecordOpen(Path.Combine(WorkspaceRoot, id));
             CloseProjects();
             return;
         }

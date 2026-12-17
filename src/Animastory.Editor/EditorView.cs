@@ -189,7 +189,10 @@ public sealed partial class EditorView : UserControl
         editorLayers = new Grid { Children = { workspaceRoot, BuildActionNotice(), projects } };
         var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { BuildProjectLoadingBar(), editorLayers } };
         Grid.SetRow(editorLayers, 1);
-        Content = compact
+        // Before Android 15 the activity already resizes the window around the IME.
+        // Edge-to-edge activities handle the keyboard overlap inside the view.
+        var resizeForInputPane = compact && (!OperatingSystem.IsAndroid() || OperatingSystem.IsAndroidVersionAtLeast(35));
+        Content = resizeForInputPane
             ? new InputPaneAwareDecorator { Behavior = InputPaneAwareBehavior.Resize, Child = layout }
             : layout;
         ApplyScriptDefaults();
@@ -551,6 +554,7 @@ public sealed partial class EditorView : UserControl
             if (!switching) await ReleasePreviousAsync();
             restoreFocusAfterOpen = initiatedFromProjects && projects.IsVisible && settingsScreen?.IsVisible != true;
             await UseReplicaAsync(replica, id);
+            if (connection == replica) ProjectMetadataStore.RecordOpen(directory);
             linkedAccessToken = linkServer ? accessToken : null;
             projectId.Text = id;
             ClosePane();

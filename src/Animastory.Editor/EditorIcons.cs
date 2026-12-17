@@ -9,13 +9,17 @@ internal enum EditorIcon
     Import, AddTrack, Magnet, Split, TrimLeft, TrimRight, Delete, Undo, Redo, Expand, Restore, Move, Rotate, Scale,
     Media, Script, Video, Export, Inspector, Projects, Settings, Play, Pause, Previous, Next,
     Edit, Source, Reading, Bold, Italic, Blocks, Table, Link, Clip, More,
-    Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout, Narrate, Hidden, Muted, SpeechCursor
+    Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout, Narrate, Hidden, Muted, SpeechCursor,
+    Filter, Sort, Refresh
 }
 
 internal static class EditorIcons
 {
     private static readonly IReadOnlyDictionary<EditorIcon, Geometry> Shapes = new Dictionary<EditorIcon, Geometry>
     {
+        [EditorIcon.Filter] = Shape("M2,4 H22 V6 L15,13 V19 L9,22 V13 L2,6 Z M5,6 L11,12 V18.8 L13,17.8 V12 L19,6 Z"),
+        [EditorIcon.Sort] = Shape("M3,5 H15 V7 H3 Z M3,11 H12 V13 H3 Z M3,17 H9 V19 H3 Z M17,5 H19 V16 L22,13 L23.4,14.4 L18,20 L12.6,14.4 L14,13 L17,16 Z"),
+        [EditorIcon.Refresh] = Shape("M20,3 V10 H13 L16.4,6.6 A6.5,6.5 0 1 0 18.3,14 H20.4 A8.5,8.5 0 1 1 17.8,5.2 Z"),
         [EditorIcon.Import] = Shape("M11,2 H13 V12 L17,8 L18.5,9.5 L12,16 L5.5,9.5 L7,8 L11,12 Z M3,14 H5 V19 H19 V14 H21 V21 H3 Z"),
         [EditorIcon.AddTrack] = Shape("M2,4 H22 V10 H2 Z M4,6 V8 H20 V6 Z M2,13 H11 V15 H4 V18 H11 V20 H2 Z M16,12 H18 V15 H22 V17 H18 V21 H16 V17 H12 V15 H16 Z"),
         [EditorIcon.Magnet] = Shape("M3,10 H9 V14 A3,3 0 0 0 15,14 V10 H21 V14 A9,9 0 0 1 3,14 Z M5,12 V14 A7,7 0 0 0 19,14 V12 H17 V14 A5,5 0 0 1 7,14 V12 Z M3,3 H9 V8 H3 Z M15,3 H21 V8 H15 Z"),

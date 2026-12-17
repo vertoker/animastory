@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Animastory;
@@ -8,10 +9,44 @@ public sealed record ProjectMetadata(string Name, string? Logo = null);
 public static class ProjectMetadataStore
 {
     public const string FileName = "metadata.json";
+    private const string LastOpenedFile = ".last-opened";
     public const int MaxLogoBytes = 2 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
         { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" };
+
+    internal static DateTimeOffset? ReadLastOpened(string directory)
+    {
+        try
+        {
+            var value = File.ReadAllText(Path.Combine(directory, LastOpenedFile));
+            return DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    internal static void RecordOpen(string directory)
+    {
+        try { File.WriteAllText(Path.Combine(directory, LastOpenedFile), DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    internal static DateTimeOffset? ReadLastUpdated(string directory)
+    {
+        DateTimeOffset? latest = null;
+        foreach (var path in new[] { Path.Combine(directory, FileName), Path.Combine(directory, "editing", "timeline.json") })
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists) continue;
+                var time = new DateTimeOffset(info.LastWriteTimeUtc);
+                if (latest is null || time > latest) latest = time;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return latest;
+    }
     public static ProjectMetadata Read(string directory, string fallback)
     {
         try

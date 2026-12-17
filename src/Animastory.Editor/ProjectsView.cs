@@ -10,7 +10,7 @@ using Avalonia.VisualTree;
 
 namespace Animastory;
 
-internal sealed class ProjectsView : UserControl
+internal sealed partial class ProjectsView : UserControl
 {
     private const string OpenActionClass = "project-open-action";
     private readonly EditorView editor;
@@ -143,17 +143,12 @@ internal sealed class ProjectsView : UserControl
         feedback.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetName(feedback, "Project feedback");
         feedback.Foreground = EditorTheme.DangerText;
-        var projectsHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 3, 0, 0) };
-        projectsHeader.Children.Add(EditorStrings.Title("Your projects", 18));
-        var refresh = EditorStrings.Button("Refresh", quiet: true);
-        refresh.Click += (_, _) => Refresh();
-        Grid.SetColumn(refresh, 1); projectsHeader.Children.Add(refresh);
         var content = new StackPanel
         {
             Spacing = 14,
             Margin = compact ? new Thickness(16, 18, 16, 24) : new Thickness(30, 22, 30, 30),
             MaxWidth = 1050,
-            Children = { header, hero, createForm, editForm, feedback, projectsHeader, empty, recent }
+            Children = { header, hero, createForm, editForm, feedback, BuildListTools(), empty, noMatches, recent }
         };
         SizeChanged += (_, args) =>
         {
@@ -163,10 +158,21 @@ internal sealed class ProjectsView : UserControl
             var width = Math.Max(100, (available - recent.ItemSpacing * (columns - 1)) / columns);
             foreach (var card in recent.Children.OfType<Control>()) card.Width = width;
         };
-        Content = EditorTheme.DialogScroll(content);
+        var scroll = EditorTheme.DialogScroll(content);
+        scroll.SizeChanged += (_, args) =>
+        {
+            if (search.IsFocused && args.NewSize.Height < args.PreviousSize.Height)
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => search.BringIntoView(), Avalonia.Threading.DispatcherPriority.Loaded);
+        };
+        Content = scroll;
     }
 
-    public void Localize() => location.Text = pickedParent?.Name ?? EditorStrings.Get("On this device");
+    public void Localize()
+    {
+        location.Text = pickedParent?.Name ?? EditorStrings.Get("On this device");
+        projectCards.Clear();
+        RenderEntries();
+    }
 
     public void SetOpening(bool opening)
     {
@@ -179,28 +185,27 @@ internal sealed class ProjectsView : UserControl
         back.IsVisible = editor.HasOpenProject;
         feedback.Text = message;
         feedback.IsVisible = !string.IsNullOrEmpty(message);
-        recent.Children.Clear();
-        var entries = editor.LocalProjects();
-        empty.IsVisible = entries.Count == 0;
-        var available = Math.Max(100, Math.Min(1050, Bounds.Width - (compact ? 32 : 60)));
-        var columns = compact || available < 590 ? 1 : available < 870 ? 2 : 3;
-        var width = Math.Max(100, (available - recent.ItemSpacing * (columns - 1)) / columns);
-        foreach (var (id, folder) in entries)
-            recent.Children.Add(BuildProjectCard(id, folder, width));
+        entries = editor.LocalProjects();
+        projectCards.Clear();
+        RenderEntries();
     }
 
-    private Control BuildProjectCard(string id, string? folder, double width)
+    private Control BuildProjectCard(ProjectListEntry entry)
     {
-        var metadata = editor.ProjectDetails(id);
+        var (id, folder, metadata, lastOpened, lastUpdated) = entry;
         var title = EditorTheme.Title(metadata.Name, 14);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         var label = EditorTheme.Label(folder ?? "", 11);
         label.IsVisible = folder is not null && !string.Equals(folder, metadata.Name, StringComparison.Ordinal);
         label.TextTrimming = TextTrimming.CharacterEllipsis;
+        var opened = EditorTheme.Label(lastOpened is { } time
+            ? EditorStrings.Format("Opened {0:g}", time.ToLocalTime())
+            : EditorStrings.Get("No opening date recorded"), 11);
+        opened.TextTrimming = TextTrimming.CharacterEllipsis;
         var details = new StackPanel
         {
             Spacing = 3, VerticalAlignment = VerticalAlignment.Center,
-            Children = { title, label }
+            Children = { title, opened, label }
         };
 
         var projectGlyph = EditorIcons.Create(EditorIcon.Projects);
@@ -238,7 +243,9 @@ internal sealed class ProjectsView : UserControl
         body.Children.Add(details);
         button.Content = body;
         AutomationProperties.SetName(button, $"Open {metadata.Name}");
-        ToolTip.SetTip(button, metadata.Name);
+        ToolTip.SetTip(button, lastUpdated is { } updated
+            ? $"{metadata.Name}\n{opened.Text}\n{EditorStrings.Format("Project files updated {0:g}", updated.ToLocalTime())}"
+            : $"{metadata.Name}\n{opened.Text}");
         button.Click += async (_, _) => await RunAsync(() => editor.OpenFromProjectsAsync(id));
 
         var more = EditorStrings.IconButton("Project actions", quiet: true);
@@ -264,7 +271,7 @@ internal sealed class ProjectsView : UserControl
         grid.Children.Add(more);
         return new Border
         {
-            Width = width, Background = EditorTheme.Panel, BorderBrush = EditorTheme.Frame,
+            Background = EditorTheme.Panel, BorderBrush = EditorTheme.Frame,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
             ClipToBounds = true, Child = grid
         };
