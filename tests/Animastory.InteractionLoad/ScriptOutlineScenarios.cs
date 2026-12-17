@@ -30,6 +30,12 @@ internal static partial class Scenarios
                 var script = view.GetVisualDescendants().OfType<TextEditor>().Single();
                 script.CaretOffset = 0;
                 var outline = VisibleButton(view, "Script outline");
+                if (compact)
+                {
+                    outline.BringIntoView();
+                    Harness.Pump();
+                    window.UpdateLayout();
+                }
                 Click(window, outline);
                 Harness.RunFor(120);
                 var popup = window.OpenedPopups.Single();

@@ -71,21 +71,30 @@ public sealed partial class EditorView
         var callouts = WorkspaceToolbar.DockButton("Insert callout", EditorIcons.Create(EditorIcon.Callout));
         callouts.Flyout = Menu(new[] { "Note", "Tip", "Attention", "Success", "Summary", "Question", "Example", "Important", "Warning", "Danger", "Quote" }
             .Select(kind => ActionItem(kind, () => InsertCallout(kind.ToLowerInvariant()))).ToArray());
-        scriptTools = [bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts];
+        scriptTools = [bold, italic, highlight, blocks, strike, code, codeBlock, table, callouts];
+        var outline = BuildScriptOutline();
+        var speech = BuildSpeechButton();
+        var zoomControls = BuildScriptZoom();
+        var separator = new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame };
         var bar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, BuildScriptOutline(), scriptSearch, narrate, BuildSpeechButton(),
-                new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame }, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts }
         };
-        if (!compact)
+        if (compact)
         {
+            bar.Children.AddRange(scriptTools);
+            bar.Children.AddRange([separator, outline, speech, zoomControls]);
+        }
+        else
+        {
+            bar.Children.AddRange([modeButton, outline, scriptSearch, narrate, speech, separator]);
+            bar.Children.AddRange(scriptTools);
             foreach (var button in bar.Children.OfType<Button>()) button.MinWidth = button.MinHeight = 38;
         }
         var edge = new Border
         {
-            Padding = new Thickness(5, 1),
+            Padding = new Thickness(compact ? 1 : 5, 1),
             BorderBrush = EditorTheme.Frame,
             BorderThickness = new Thickness(0, 0, 0, 1),
         };
@@ -104,13 +113,17 @@ public sealed partial class EditorView
                 args.Handled = true;
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        var zoomControls = BuildScriptZoom();
-        zoomControls.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetColumn(scriptClipButton, 1);
-        Grid.SetColumn(zoomControls, 2);
-        Grid.SetColumn(expandScript, 3);
-        var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
-            Children = { scrollTools, scriptClipButton, zoomControls, expandScript } };
+        var toolLayout = new DockPanel();
+        if (compact) toolLayout.Children.AddRange([modeButton, scriptSearch]);
+        DockPanel.SetDock(expandScript, Dock.Right);
+        DockPanel.SetDock(scriptClipButton, Dock.Right);
+        toolLayout.Children.Add(expandScript);
+        if (!compact)
+        {
+            DockPanel.SetDock(zoomControls, Dock.Right);
+            toolLayout.Children.Add(zoomControls);
+        }
+        toolLayout.Children.AddRange([scriptClipButton, scrollTools]);
         edge.Child = toolLayout;
         var findRow = BuildScriptSearchRow();
         var scriptBody = BuildLinkedScriptBody();
