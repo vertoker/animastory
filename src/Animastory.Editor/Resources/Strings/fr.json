@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Couper le son du clip",
+  "Unmute clip audio": "Rétablir le son du clip",
+  "Muted clip audio": "Son du clip coupé",
+  "Unmuted clip audio": "Son du clip rétabli",
   "Replace source": "Remplacer le média source",
   "Replaced clip source": "Média source du clip remplacé",
   "Import media long enough to cover this clip.": "Importez un média suffisamment long pour couvrir tout le clip.",

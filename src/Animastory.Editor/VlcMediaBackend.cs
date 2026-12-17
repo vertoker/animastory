@@ -133,6 +133,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
         private CancellationTokenSource? stillCancellation;
         private long generation;
         private bool exactMode;
+        private bool muted;
         private (string Path, long InMs)? cut;
         private Bitmap? cutFrame;
         private CancellationTokenSource? cutRequest;
@@ -243,7 +244,7 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
                     else
                     {
                         current.SetPause(!wantsPlayback);
-                        current.Mute = !wantsPlayback;
+                        current.Mute = muted || !wantsPlayback;
                     }
                 });
                 current.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
@@ -429,8 +430,15 @@ public abstract class VlcMediaBackend(int maxPreviewDimension) : IMediaBackend, 
             if (ready && player is not null)
             {
                 player.SetPause(!playing);
-                player.Mute = !playing;
+                player.Mute = muted || !playing;
             }
+        }
+
+        public void SetMuted(bool value)
+        {
+            if (muted == value) return;
+            muted = value;
+            if (ready && player is { } current) current.Mute = muted || !wantsPlayback;
         }
 
         public void Clear() => Clear(preserveFrame: false);

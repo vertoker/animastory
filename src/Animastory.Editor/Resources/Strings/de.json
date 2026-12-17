@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Clipton stummschalten",
+  "Unmute clip audio": "Clipton wieder einschalten",
+  "Muted clip audio": "Clipton stummgeschaltet",
+  "Unmuted clip audio": "Clipton eingeschaltet",
   "Replace source": "Quelldatei ersetzen",
   "Replaced clip source": "Clipquelle ersetzt",
   "Import media long enough to cover this clip.": "Importiere eine Mediendatei, die den gesamten Clip abdeckt.",

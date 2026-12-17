@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "클립 오디오 음소거",
+  "Unmute clip audio": "클립 오디오 음소거 해제",
+  "Muted clip audio": "클립 오디오를 음소거함",
+  "Unmuted clip audio": "클립 오디오 음소거를 해제함",
   "Replace source": "원본 교체",
   "Replaced clip source": "클립 원본을 교체함",
   "Import media long enough to cover this clip.": "클립 전체 길이를 채울 수 있는 미디어를 가져오세요.",

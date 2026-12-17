@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Silenciar el audio del clip",
+  "Unmute clip audio": "Reactivar el audio del clip",
+  "Muted clip audio": "Audio del clip silenciado",
+  "Unmuted clip audio": "Audio del clip reactivado",
   "Replace source": "Sustituir archivo de origen",
   "Replaced clip source": "Se sustituyó el origen del clip",
   "Import media long enough to cover this clip.": "Importa un archivo con la duración suficiente para cubrir este clip.",

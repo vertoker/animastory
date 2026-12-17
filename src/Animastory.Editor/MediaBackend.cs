@@ -39,5 +39,6 @@ public interface IMediaTransport : IDisposable
     void Open(string path, long positionMs, bool playing);
     void Seek(long positionMs);
     void SetPlaying(bool playing);
+    void SetMuted(bool muted) { }
     void Clear();
 }

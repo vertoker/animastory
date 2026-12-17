@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "ปิดเสียงคลิป",
+  "Unmute clip audio": "เปิดเสียงคลิป",
+  "Muted clip audio": "ปิดเสียงคลิปแล้ว",
+  "Unmuted clip audio": "เปิดเสียงคลิปแล้ว",
   "Replace source": "แทนที่สื่อต้นฉบับ",
   "Replaced clip source": "แทนที่สื่อต้นฉบับของคลิปแล้ว",
   "Import media long enough to cover this clip.": "นำเข้าสื่อที่มีความยาวเพียงพอสำหรับคลิปนี้",

@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Klibin sesini kapat",
+  "Unmute clip audio": "Klibin sesini aç",
+  "Muted clip audio": "Klibin sesi kapatıldı",
+  "Unmuted clip audio": "Klibin sesi açıldı",
   "Replace source": "Kaynağı değiştir",
   "Replaced clip source": "Klibin kaynağı değiştirildi",
   "Import media long enough to cover this clip.": "Klibin tamamını kaplayacak uzunlukta medya içe aktar.",

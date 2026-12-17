@@ -1,10 +1,69 @@
 using Animastory;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Avalonia.Automation;
 
 internal static partial class Scenarios
 {
+    public static void ClipAudioCanBeMutedDuringPlayback()
+    {
+        const string project = "clip-audio";
+        var open = ProjectConnection.OpenLocalAsync(project, Path.Combine(AppData.Root, "workspaces", project));
+        Harness.Wait(open);
+        var workspace = open.Result.Timeline!;
+        var video = new MediaAsset("clip.mp4", "Clip with sound", MediaKind.Video, 6000, true);
+        var audio = new MediaAsset("voice.wav", "Narration", MediaKind.Audio, 6000, true);
+        Directory.CreateDirectory(Path.GetDirectoryName(workspace.AssetPath(video))!);
+        File.WriteAllBytes(workspace.AssetPath(video), [1]);
+        File.WriteAllBytes(workspace.AssetPath(audio), [2]);
+        var create = workspace.EditAsync(doc =>
+        {
+            var clip = doc.Append(video);
+            doc.Split(clip.Id, 3000);
+            doc.Append(audio);
+            return clip.Id;
+        }).AsTask();
+        Harness.Wait(create);
+        Harness.Wait(open.Result.DisposeAsync().AsTask());
+
+        var backend = new RecordingSeekBackend();
+        var editor = new EditorView(backend);
+        var window = Harness.Show(editor, 1180, 780);
+        try
+        {
+            Harness.Wait(editor.OpenFromProjectsAsync(project));
+            editor.DesktopShowSection("Video");
+            Harness.Pump();
+            var surface = editor.GetVisualDescendants().OfType<TimelineSurface>().Single();
+            ClickAt(window, surface, new Point(80, TimelineSurface.RulerHeight + 11));
+            Click(window, Visible("Inspector"));
+            Harness.Wait(editor.RunAutomationAsync(new EditorCommand("playback", Project: project, Playing: true), CancellationToken.None));
+            var originalVideo = backend.Video!;
+            var narration = backend.Audio!;
+            var opens = originalVideo.Opens;
+            Click(window, Visible("Mute clip audio"));
+            WaitUntil(() => surface.Document.FindClip(create.Result)?.AudioMuted == true && originalVideo.Muted);
+            Harness.Check(originalVideo.Playing && originalVideo.Opens == opens && narration.Playing && !narration.Muted,
+                "Muting a clip must continue playback and preserve the picture and separate narration.");
+            Harness.Check(Visible("Unmute clip audio").IsEnabled, "The inspector must show that sound can be restored.");
+
+            Seek(4200);
+            Harness.Check(!originalVideo.Muted && originalVideo.Opens == opens, "Another clip of the same file must keep its sound.");
+            editor.DesktopUndo();
+            WaitUntil(() => surface.Document.FindClip(create.Result)?.AudioMuted == false);
+            editor.DesktopRedo();
+            WaitUntil(() => surface.Document.FindClip(create.Result)?.AudioMuted == true);
+            Seek(1000);
+            Harness.Check(originalVideo.Muted && !narration.Muted, "Redo must restore mute for only the original clip.");
+
+            Button Visible(string name) => editor.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.IsEffectivelyVisible && AutomationProperties.GetName(button) == name);
+            void Seek(long time) => Harness.Wait(editor.RunAutomationAsync(new EditorCommand("seek", Project: project, TimeMs: time), CancellationToken.None));
+        }
+        finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+    }
+
     public static void TrackOutputControls()
     {
         var open = ProjectConnection.OpenLocalAsync("outputs", Path.Combine(Harness.Directory, "outputs"));
@@ -122,9 +181,11 @@ internal sealed class RecordingSeekTransport : IMediaTransport
     public long LastSeek { get; private set; } = -1;
     public long LastOpenPosition { get; private set; } = -1;
     public bool Playing { get; private set; }
+    public bool Muted { get; private set; }
     public void Open(string path, long positionMs, bool playing) { Opens++; LastOpenPosition = positionMs; Playing = playing; }
     public void Seek(long positionMs) { Seeks++; LastSeek = positionMs; }
     public void SetPlaying(bool playing) => Playing = playing;
+    public void SetMuted(bool muted) => Muted = muted;
     public void Clear() => Clears++;
     public void Dispose() { }
 }

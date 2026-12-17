@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Wycisz dźwięk klipu",
+  "Unmute clip audio": "Przywróć dźwięk klipu",
+  "Muted clip audio": "Wyciszono dźwięk klipu",
+  "Unmuted clip audio": "Przywrócono dźwięk klipu",
   "Replace source": "Zastąp źródło",
   "Replaced clip source": "Zastąpiono źródło klipu",
   "Import media long enough to cover this clip.": "Zaimportuj materiał, który wystarczy na całą długość klipu.",

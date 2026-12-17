@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "クリップの音声をミュート",
+  "Unmute clip audio": "クリップの音声のミュートを解除",
+  "Muted clip audio": "クリップの音声をミュートしました",
+  "Unmuted clip audio": "クリップの音声のミュートを解除しました",
   "Replace source": "素材を差し替え",
   "Replaced clip source": "クリップの素材を差し替えました",
   "Import media long enough to cover this clip.": "クリップ全体をカバーできる長さの素材を読み込んでください。",

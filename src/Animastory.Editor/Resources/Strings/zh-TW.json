@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "將片段靜音",
+  "Unmute clip audio": "取消片段靜音",
+  "Muted clip audio": "已將片段靜音",
+  "Unmuted clip audio": "已取消片段靜音",
   "Replace source": "替換素材",
   "Replaced clip source": "已替換片段素材",
   "Import media long enough to cover this clip.": "請匯入長度足以涵蓋整個片段的素材。",

@@ -26,9 +26,9 @@ internal static class TimelineExport
         var tracks = document.Tracks.Where(t => !t.Disabled && (trackId is null || t.Id == trackId)).ToArray();
         var selected = document.Clips.Where(c => tracks.Any(t => t.Id == document.TrackFor(c)) && kind switch
         {
-            ExportKind.Movie => c.Asset.Kind == MediaKind.Video || c.Asset.HasAudio,
+            ExportKind.Movie => c.Asset.Kind == MediaKind.Video || c.Audible,
             ExportKind.SilentVideo => c.Asset.Kind == MediaKind.Video,
-            ExportKind.Audio => c.Asset.HasAudio,
+            ExportKind.Audio => c.Audible,
             ExportKind.Interchange => true,
             _ => false
         }).ToArray();
@@ -49,7 +49,7 @@ internal static class TimelineExport
                 var inputs = selected.Where(c => kind switch
                 {
                     ExportKind.SilentVideo => c.Asset.Kind == MediaKind.Video,
-                    ExportKind.Audio => c.Asset.HasAudio,
+                    ExportKind.Audio => c.Audible,
                     _ => true
                 }).OrderBy(c => c.StartMs).ToArray();
                 if (inputs.Length > BatchSize)
@@ -123,7 +123,7 @@ internal static class TimelineExport
         var audio = kind is ExportKind.Movie or ExportKind.Audio;
         var ordered = tracks.OrderBy(t => t.Order).ThenBy(t => t.Id)
             .SelectMany(t => clips.Where(c => (c.TrackId == Guid.Empty ? (c.Asset.Kind == MediaKind.Video ? TimelineDocument.MainVideo.Id : TimelineDocument.MainAudio.Id) : c.TrackId) == t.Id).OrderBy(c => c.StartMs)).ToArray();
-        var inputs = ordered.Where(c => (video && c.Asset.Kind == MediaKind.Video) || (audio && c.Asset.HasAudio)).ToArray();
+        var inputs = ordered.Where(c => (video && c.Asset.Kind == MediaKind.Video) || (audio && c.Audible)).ToArray();
         var psi = new ProcessStartInfo("ffmpeg") { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
         void Add(params string[] args) { foreach (var arg in args) psi.ArgumentList.Add(arg); }
         Add("-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "1");
@@ -158,7 +158,7 @@ internal static class TimelineExport
             var labels = new List<string>();
             for (var i = 0; i < inputs.Length; i++)
             {
-                var c = inputs[i]; if (!c.Asset.HasAudio) continue;
+                var c = inputs[i]; if (!c.Audible) continue;
                 filters.Add($"[{i}:a]atrim=start={Seconds(c.InMs)}:duration={Seconds(c.LengthMs)},asetpts=PTS-STARTPTS,aresample=48000,adelay={c.StartMs}:all=1[a{i}]");
                 labels.Add($"[a{i}]");
             }
@@ -199,7 +199,8 @@ internal static class TimelineExport
         static long Frame(long ms) => (long)Math.Round(ms * 30d / 1000, MidpointRounding.AwayFromZero);
         static XElement Rate() => new("rate", new XElement("timebase", 30), new XElement("ntsc", "FALSE"));
         XElement MakeTrack(TimelineTrack track, bool embedded = false) => new("track",
-            clips.Where(c => document.TrackFor(c) == track.Id && (!embedded || c.Asset.HasAudio)).OrderBy(c => c.StartMs).Select(c =>
+            clips.Where(c => document.TrackFor(c) == track.Id && (track.Kind == MediaKind.Video && !embedded || c.Audible))
+                .OrderBy(c => c.StartMs).Select(c =>
                 new XElement("clipitem", new XAttribute("id", "clip-" + c.Id.ToString("N") + (embedded ? "-audio" : "")),
                     new XElement("name", c.Asset.Name), Rate(), new XElement("duration", Frame(c.Asset.DurationMs)),
                     new XElement("start", Frame(c.StartMs)), new XElement("end", Frame(c.EndMs)),

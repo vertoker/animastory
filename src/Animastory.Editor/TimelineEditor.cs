@@ -48,6 +48,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private readonly TextBlock durationLabel = EditorTheme.Label("", 12);
     private readonly TextBlock inspectedName = EditorTheme.Title("", 15);
     private readonly TextBlock inspectedDetails = EditorTheme.Label("");
+    private readonly Button clipAudio = Tool(EditorIcon.Narrate, "Mute clip audio");
     private readonly NumericUpDown inspectedStart = new()
     {
         Minimum = 0, Maximum = 604800, Increment = 0.1m, FormatString = "0.###", Height = 31, MinHeight = 31,
@@ -162,10 +163,15 @@ internal sealed partial class TimelineEditor : IDisposable
             appearanceTimer.Stop();
             await RunTimelineActionAsync(FlushAppearancesAsync);
         };
+        if (compact) clipAudio.MinWidth = clipAudio.MinHeight = 44;
+        clipAudio.Click += async (_, _) => await ToggleSelectedClipAudioAsync();
+        var inspectorHeader = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6,
+            Children = { inspectedName, clipAudio } };
+        Grid.SetColumn(clipAudio, 1);
         Inspector = EditorTheme.DialogScroll(new StackPanel
         {
             Spacing = 11, Margin = new Thickness(0, 7, 10, 2),
-            Children = { inspectedName, inspectedDetails, inspectorAppearance, inspectedFields }
+            Children = { inspectorHeader, inspectedDetails, inspectorAppearance, inspectedFields }
         });
         scroll.ScrollChanged += (_, _) =>
         {
@@ -940,7 +946,7 @@ internal sealed partial class TimelineEditor : IDisposable
             var track = document.Tracks[index];
             var clip = document.At(track.Id, time);
             // Hiding a video layer leaves its embedded soundtrack audible.
-            if (track.Disabled && (track.Kind == MediaKind.Audio || clip?.Asset.HasAudio != true)) clip = null;
+            if (track.Disabled && (track.Kind == MediaKind.Audio || clip?.Audible != true)) clip = null;
             var composited = nativeVideo is null && track.Kind == MediaKind.Video;
             if (!composited && (clip?.Id == nativeVideo?.Clip?.Id || clip?.Asset.HasAudio != true)) clip = null;
             if (!lanes.TryGetValue(track.Id, out var lane))
@@ -1173,6 +1179,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private void UpdateTransport(PlaybackLane lane, TimelineClip? next, long time, bool seek)
     {
         var current = lane.Clip;
+        if (next is not null && current?.AudioMuted != next.AudioMuted) lane.Transport.SetMuted(next.AudioMuted);
         if (current == next || (current is not null && next is not null && current.SharesTiming(next)))
         {
             lane.Clip = next;
@@ -1274,7 +1281,7 @@ internal sealed partial class TimelineEditor : IDisposable
         if (linked.Count == 0) return null;
         foreach (var track in document.Tracks)
             if (!track.Disabled && track.Kind == MediaKind.Audio && lanes.TryGetValue(track.Id, out var lane) &&
-                lane.Unavailable is null && lane.Clip is { } clip && clip.StartMs <= position && position < clip.EndMs &&
+                lane.Unavailable is null && lane.Clip is { Audible: true } clip && clip.StartMs <= position && position < clip.EndMs &&
                 linked.ContainsKey(clip.Id)) return clip;
         return null;
     }
@@ -1374,6 +1381,7 @@ internal sealed partial class TimelineEditor : IDisposable
             inspectedClip = clip;
             inspectedFields.IsVisible = clip is not null;
             UpdateInspectorLabels(clip);
+            UpdateClipAudioButton(clip);
             inspectorAppearance.IsVisible = backend.SupportsVideoComposition && clip?.Asset.Kind == MediaKind.Video;
             if (inspectorAppearance.IsVisible && clip is not null) inspectorAppearance.Set(AppearanceFor(clip));
             stillDurationFields.IsVisible = clip?.Asset.IsStill == true;
@@ -1412,9 +1420,33 @@ internal sealed partial class TimelineEditor : IDisposable
         RefreshPlayhead();
     }
 
+    private void UpdateClipAudioButton(TimelineClip? clip)
+    {
+        clipAudio.IsVisible = clip?.Asset.HasAudio == true;
+        var muted = clip?.AudioMuted == true;
+        var command = muted ? "Unmute clip audio" : "Mute clip audio";
+        SetGlyph(clipAudio, EditorIcons.Data(muted ? EditorIcon.Muted : EditorIcon.Narrate), command);
+        WorkspaceToolbar.SetActive(clipAudio, muted);
+    }
+
+    private async Task ToggleSelectedClipAudioAsync()
+    {
+        if (workspace is not { } source || inspectedClip is not { Asset.HasAudio: true } clip) return;
+        var cancellation = workspaceLifetime.Token;
+        var muted = !clip.AudioMuted;
+        await RunTimelineActionAsync(async () =>
+        {
+            await source.EditAsync(model => model.SetAudioMuted(clip.Id, muted), cancellation,
+                muted ? "Muted clip audio" : "Unmuted clip audio", clip.Asset.Name);
+            cancellation.ThrowIfCancellationRequested();
+            RefreshWorkspace(assetsChanged: false);
+        });
+    }
+
     internal void Localize()
     {
         UpdateInspectorLabels(inspectedClip);
+        UpdateClipAudioButton(inspectedClip);
         UpdateEmptyPreview(position);
         ToolTip.SetTip(play, EditorStrings.Get(clock.IsRunning ? "Pause" : "Play"));
         RefreshHeadings();

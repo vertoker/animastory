@@ -36,6 +36,44 @@ public sealed class TimelineExportTests
     }
 
     [Fact]
+    public async Task MutedClipKeepsVideoAndExcludesOnlyItsOwnAudio()
+    {
+        var directory = Directory.CreateTempSubdirectory("animastory-audio-mute-");
+        string FilePath(string name) => Path.Combine(directory.FullName, name);
+        try
+        {
+            await Run("-f", "lavfi", "-i", "color=red:s=320x240:r=30:d=2",
+                "-f", "lavfi", "-i", "sine=frequency=660:duration=2", "-c:v", "libx264",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", FilePath("shot.mp4"));
+            await Run("-f", "lavfi", "-i", "sine=frequency=220:duration=1", FilePath("voice.wav"));
+            var doc = new TimelineDocument();
+            var shot = doc.Append(new MediaAsset("shot.mp4", "Shot", MediaKind.Video, 2000, true));
+            doc.Insert(new MediaAsset("voice.wav", "Narration", MediaKind.Audio, 1000, true), TimelineDocument.MainAudio.Id, 1000);
+            Assert.True(doc.SetAudioMuted(shot.Id, true));
+            doc.Save(FilePath("timeline.json"));
+            doc = TimelineDocument.Load(FilePath("timeline.json"));
+            Assert.True(doc.FindClip(shot.Id)!.AudioMuted);
+
+            var movie = FilePath("muted.mp4");
+            await TimelineExport.WriteAsync(doc, asset => FilePath(asset.FileName), movie, ExportKind.Movie, null, null, default);
+            var picture = await Run("-ss", "0.4", "-i", movie, "-vf", "scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1");
+            Assert.True(picture[0] > 150 && picture[1] < 10 && picture[2] < 10);
+            var silence = await Run("-ss", "0.4", "-i", movie, "-t", "0.2", "-f", "s16le", "pipe:1");
+            var narration = await Run("-ss", "1.4", "-i", movie, "-t", "0.2", "-f", "s16le", "pipe:1");
+            Assert.NotEmpty(silence);
+            Assert.DoesNotContain(silence, value => value != 0);
+            Assert.Contains(narration, value => value != 0);
+
+            var xml = FilePath("muted.xml");
+            await TimelineExport.WriteAsync(doc, asset => FilePath(asset.FileName), xml, ExportKind.Interchange, null, null, default);
+            var media = XDocument.Load(xml).Root!.Element("sequence")!.Element("media")!;
+            Assert.Equal("Shot", (string?)media.Element("video")!.Descendants("clipitem").Single().Element("name"));
+            Assert.Equal("Narration", (string?)media.Element("audio")!.Descendants("clipitem").Single().Element("name"));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task RenderCutsLayersAudioAndInterchange()
     {
         var dir = Path.Combine(Path.GetTempPath(), "animastory export ü " + Guid.NewGuid());

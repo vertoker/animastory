@@ -16,6 +16,8 @@ internal sealed class TimelineSurface : Control
     private static readonly IBrush ClipLabelBackground = Brush.Parse("#D9161616");
     private static readonly Pen GridLine = new(EditorTheme.Surface);
     private static readonly Pen Wave = new(EditorTheme.Muted);
+    private static readonly Pen MutedWave = new(Brush.Parse("#69727B"));
+    private static readonly Geometry MutedClipGlyph = EditorIcons.Data(EditorIcon.Muted);
     private static readonly Pen Selected = new(EditorTheme.Accent, 2);
     private static readonly Pen Hovered = new(Brush.Parse("#708A98A4"));
     private static readonly Pen InvalidDrop = new(Brush.Parse("#E58A8A"), 2);
@@ -200,6 +202,7 @@ internal sealed class TimelineSurface : Control
             var width = Math.Max(1, clip.LengthMs * PixelsPerMs - 1);
             if (x + width < left || x > right) continue;
             var video = clip.Asset.Kind == MediaKind.Video;
+            var muted = clip.Asset.HasAudio && clip.AudioMuted;
             var top = RulerHeight + row * TrackHeight + 3;
             const int height = TrackHeight - 6;
             var rect = new Rect(x, top, width, height);
@@ -236,7 +239,7 @@ internal sealed class TimelineSurface : Control
                             var peak = 0f;
                             for (var bin = first; bin <= last; bin++) peak = Math.Max(peak, preview.Peaks[bin]);
                             var bar = MathF.Sqrt(peak) * amplitude;
-                            context.DrawLine(Wave, new Point(x + pixel, center - bar), new Point(x + pixel, center + bar));
+                            context.DrawLine(muted ? MutedWave : Wave, new Point(x + pixel, center - bar), new Point(x + pixel, center + bar));
                         }
                     }
                 }
@@ -256,8 +259,14 @@ internal sealed class TimelineSurface : Control
                     {
                         using var labelClip = context.PushClip(new Rect(labelX, top + 2, labelWidth, 17));
                         var text = CreateText(clip.Asset.Name, Brushes.White);
-                        context.FillRectangle(ClipLabelBackground, new Rect(labelX, top + 2, Math.Min(labelWidth, text.Width + 6), 17), 3);
-                        context.DrawText(text, new Point(labelX + 3, top + 3));
+                        var inset = muted ? 16 : 0;
+                        context.FillRectangle(ClipLabelBackground, new Rect(labelX, top + 2, Math.Min(labelWidth, text.Width + inset + 6), 17), 3);
+                        context.DrawText(text, new Point(labelX + inset + 3, top + 3));
+                        if (muted)
+                        {
+                            using var glyphTransform = context.PushTransform(Matrix.CreateScale(.55, .55) * Matrix.CreateTranslation(labelX + 3, top + 4));
+                            context.DrawGeometry(EditorTheme.DangerText, null, MutedClipGlyph);
+                        }
                     }
                 }
             }

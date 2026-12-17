@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Ztlumit zvuk klipu",
+  "Unmute clip audio": "Zapnout zvuk klipu",
+  "Muted clip audio": "Zvuk klipu ztlumen",
+  "Unmuted clip audio": "Zvuk klipu zapnut",
   "Replace source": "Nahradit zdroj",
   "Replaced clip source": "Zdroj klipu nahrazen",
   "Import media long enough to cover this clip.": "Importujte médium s dostatečnou délkou pro tento klip.",

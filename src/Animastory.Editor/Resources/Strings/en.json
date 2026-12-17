@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Mute clip audio",
+  "Unmute clip audio": "Unmute clip audio",
+  "Muted clip audio": "Muted clip audio",
+  "Unmuted clip audio": "Unmuted clip audio",
   "Replace source": "Replace source",
   "Replaced clip source": "Replaced clip source",
   "Import media long enough to cover this clip.": "Import media long enough to cover this clip.",

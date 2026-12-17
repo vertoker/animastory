@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Вимкнути звук кліпу",
+  "Unmute clip audio": "Увімкнути звук кліпу",
+  "Muted clip audio": "Звук кліпу вимкнено",
+  "Unmuted clip audio": "Звук кліпу ввімкнено",
   "Replace source": "Замінити джерело",
   "Replaced clip source": "Джерело кліпу замінено",
   "Import media long enough to cover this clip.": "Імпортуйте матеріал достатньої тривалості для всього кліпу.",

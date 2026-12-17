@@ -26,12 +26,15 @@ public readonly record struct ClipAppearance(double Scale, double X, double Y, d
 }
 
 public sealed record TimelineClip(Guid Id, MediaAsset Asset, long StartMs, long InMs, long LengthMs, Guid TrackId = default,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ClipAppearance? Appearance = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ClipAppearance? Appearance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AudioMuted = false)
 {
     [JsonIgnore]
     public long EndMs => StartMs + LengthMs;
     [JsonIgnore]
     public ClipAppearance Visual => Appearance ?? ClipAppearance.Default;
+    [JsonIgnore]
+    public bool Audible => Asset.HasAudio && !AudioMuted;
     public long SourceTime(long timeMs) => InMs + timeMs - StartMs;
 
     internal bool SharesTiming(TimelineClip other) => Id == other.Id && Asset == other.Asset && TrackId == other.TrackId &&
@@ -370,6 +373,15 @@ public sealed class TimelineDocument
         clips[at] = replacement;
         index = null;
         return replacement;
+    }
+
+    internal bool SetAudioMuted(Guid id, bool muted)
+    {
+        var at = clips.FindIndex(clip => clip.Id == id && clip.Asset.HasAudio && clip.AudioMuted != muted);
+        if (at < 0) return false;
+        clips[at] = clips[at] with { AudioMuted = muted };
+        index = null;
+        return true;
     }
 
     private ClipIndex Index => index ??= BuildIndex();

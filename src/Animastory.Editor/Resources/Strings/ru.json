@@ -1,4 +1,8 @@
 {
+  "Mute clip audio": "Выключить звук клипа",
+  "Unmute clip audio": "Включить звук клипа",
+  "Muted clip audio": "Звук клипа выключен",
+  "Unmuted clip audio": "Звук клипа включён",
   "Replace source": "Заменить исходник",
   "Replaced clip source": "Заменён исходник клипа",
   "Import media long enough to cover this clip.": "Импортируйте материал, которого хватит на всю длину клипа.",
