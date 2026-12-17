@@ -676,7 +676,7 @@ public sealed partial class EditorView : UserControl
         timeline.SetWorkspace(replica.Timeline);
         currentId = id;
         UpdateProjectName(id);
-        projects.IsVisible = false;
+        projects.HideList(id);
         workspaceRoot.IsVisible = true;
         UpdatePreviewVisibility();
         previousScriptInput = previousScriptAction = default;

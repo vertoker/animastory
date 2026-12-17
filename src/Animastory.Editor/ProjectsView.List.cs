@@ -16,6 +16,9 @@ internal sealed partial class ProjectsView
 {
     private enum ProjectLocation { All, Device, Linked }
     private enum ProjectActivity { All, Week, Month, Unrecorded }
+    private readonly record struct ListPosition(double Offset, string? FirstVisibleId, double RelativeY);
+    private ListPosition savedPosition;
+    private ListPosition? pendingPosition;
 
     private IReadOnlyList<ProjectListEntry> entries = [];
     private readonly Dictionary<string, Control> projectCards = new(StringComparer.Ordinal);
@@ -40,7 +43,7 @@ internal sealed partial class ProjectsView
         search.TextChanged += (_, _) =>
         {
             clearSearch.IsVisible = !string.IsNullOrEmpty(search.Text);
-            RenderEntries();
+            ApplyListCriteria();
         };
         search.KeyDown += (_, args) =>
         {
@@ -90,11 +93,12 @@ internal sealed partial class ProjectsView
         };
         void SetFilter(ProjectLocation projectLocation, ProjectActivity projectActivity)
         {
+            flyout.Hide();
+            if (storage == projectLocation && activity == projectActivity) return;
             storage = projectLocation;
             activity = projectActivity;
             WorkspaceToolbar.SetActive(filter, storage != ProjectLocation.All || activity != ProjectActivity.All);
-            flyout.Hide();
-            RenderEntries();
+            ApplyListCriteria();
         }
         apply.Click += (_, _) => SetFilter((ProjectLocation)Math.Max(0, location.SelectedIndex),
             (ProjectActivity)Math.Max(0, opened.SelectedIndex));
@@ -126,10 +130,11 @@ internal sealed partial class ProjectsView
             item.GroupName = "project-sort";
             item.Click += (_, _) =>
             {
+                if (settings.ProjectSort == choice) return;
                 settings.ProjectSort = choice;
                 settings.Save();
                 WorkspaceToolbar.SetActive(sort, choice != ProjectSort.Recent);
-                RenderEntries();
+                ApplyListCriteria();
             };
             return item;
         }
@@ -161,6 +166,56 @@ internal sealed partial class ProjectsView
         var available = Math.Max(100, Math.Min(1050, viewWidth - 2 * (compact ? CompactPadding : DesktopPadding)));
         var columns = compact || available < 590 ? 1 : available < 870 ? 2 : 3;
         return Math.Max(100, (available - recent.ItemSpacing * (columns - 1)) / columns);
+    }
+
+    public void ShowList()
+    {
+        if (!IsVisible) pendingPosition = savedPosition;
+        IsVisible = true;
+        Refresh();
+    }
+
+    public void HideList(string? openedProject = null)
+    {
+        if (!IsVisible) return;
+        savedPosition = pendingPosition ?? CaptureListPosition(openedProject);
+        pendingPosition = null;
+        IsVisible = false;
+    }
+
+    private ListPosition CaptureListPosition(string? openedProject = null)
+    {
+        var offset = listScroll.Offset.Y;
+        if (offset > 0)
+        {
+            foreach (var card in recent.Children)
+            {
+                if (card.Tag is not string id || id == openedProject ||
+                    card.TranslatePoint(default, listContent) is not { } origin ||
+                    origin.Y + card.Bounds.Height <= offset || origin.Y >= offset + listScroll.Viewport.Height)
+                    continue;
+                return new(offset, id, origin.Y - offset);
+            }
+        }
+        return new(offset, null, 0);
+    }
+
+    private void RestoreListPosition()
+    {
+        if (!IsVisible || pendingPosition is not { } position || listScroll.Viewport.Height <= 0) return;
+        // A refresh can reorder cards before the scroll extent has been measured again.
+        pendingPosition = null;
+        var offset = position.Offset;
+        if (position.FirstVisibleId is { } id && projectCards.TryGetValue(id, out var card) &&
+            card.Parent == recent && card.TranslatePoint(default, listContent) is { } origin)
+            offset = origin.Y - position.RelativeY;
+        listScroll.Offset = new Vector(0, Math.Clamp(offset, 0, Math.Max(0, listScroll.Extent.Height - listScroll.Viewport.Height)));
+    }
+
+    private void ApplyListCriteria()
+    {
+        pendingPosition = default(ListPosition);
+        RenderEntries();
     }
 
     private void RenderEntries()

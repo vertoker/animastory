@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -27,7 +28,11 @@ internal sealed partial class ProjectsView : UserControl
     private readonly TextBlock feedback = EditorTheme.Label("");
     private readonly TextBlock empty = EditorStrings.Label("Your projects will appear here.");
     private readonly Button back;
+    private readonly StackPanel projectHeader;
+    private readonly StackPanel listContent;
+    private readonly ScrollViewer listScroll;
     private readonly bool compact;
+    private IInputPane? inputPane;
     private IStorageFolder? pickedParent;
     private bool busy;
 
@@ -36,6 +41,7 @@ internal sealed partial class ProjectsView : UserControl
         this.editor = editor;
         this.compact = compact;
         this.settings = settings;
+        Focusable = true;
         Background = EditorTheme.Canvas;
         EditorStrings.Bind(name, TextBox.PlaceholderTextProperty, "Project name");
         EditorStrings.Bind(editName, TextBox.PlaceholderTextProperty, "Project name");
@@ -67,11 +73,6 @@ internal sealed partial class ProjectsView : UserControl
         create.Padding = new Thickness(8, 4);
         EditorStrings.Bind(create, AutomationProperties.NameProperty, "Create project");
         create.HorizontalAlignment = HorizontalAlignment.Stretch;
-        create.Click += (_, _) =>
-        {
-            createForm.IsVisible = !createForm.IsVisible;
-            if (createForm.IsVisible) name.Focus();
-        };
         var openFolder = EditorStrings.Button("Open project");
         openFolder.Classes.Add(OpenActionClass);
         openFolder.MinHeight = create.MinHeight;
@@ -149,30 +150,75 @@ internal sealed partial class ProjectsView : UserControl
         feedback.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetName(feedback, "Project feedback");
         feedback.Foreground = EditorTheme.DangerText;
-        var content = new StackPanel
+        var padding = compact ? CompactPadding : DesktopPadding;
+        projectHeader = new StackPanel { Spacing = compact ? 6 : 8, Children = { header, hero } };
+        var tools = new StackPanel
         {
-            Spacing = compact ? 8 : 10,
-            Margin = compact ? new Thickness(CompactPadding, 10, CompactPadding, 16) : new Thickness(DesktopPadding, 16, DesktopPadding, 22),
-            MaxWidth = 1050,
-            Children = { header, hero, createForm, editForm, feedback, BuildListTools(), empty, noMatches, recent }
+            Spacing = 8, MaxWidth = 1050,
+            Margin = new Thickness(padding, compact ? 10 : 16, padding, 8),
+            Children = { projectHeader, BuildListTools() }
         };
+        listContent = new StackPanel
+        {
+            Spacing = compact ? 8 : 10, MaxWidth = 1050,
+            Margin = new Thickness(padding, 0, padding, compact ? 16 : 22),
+            Children = { createForm, editForm, feedback, empty, noMatches, recent }
+        };
+        listScroll = EditorTheme.DialogScroll(listContent);
+        listScroll.LayoutUpdated += (_, _) => RestoreListPosition();
+        create.Click += (_, _) =>
+        {
+            createForm.IsVisible = !createForm.IsVisible;
+            if (!createForm.IsVisible) return;
+            editForm.IsVisible = false;
+            listScroll.Offset = default;
+            name.Focus();
+        };
+        Grid.SetRow(listScroll, 1);
+        Content = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Children = { tools, listScroll } };
         SizeChanged += (_, args) =>
         {
             var width = CardWidth(args.NewSize.Width);
             foreach (var card in recent.Children.OfType<Control>()) card.Width = width;
         };
-        var scroll = EditorTheme.DialogScroll(content);
-        scroll.SizeChanged += (_, args) =>
+        search.GotFocus += (_, _) => UpdateSearchLayout();
+        name.GotFocus += (_, _) => UpdateSearchLayout();
+        editName.GotFocus += (_, _) => UpdateSearchLayout();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs args)
+    {
+        base.OnAttachedToVisualTree(args);
+        if (compact && TopLevel.GetTopLevel(this)?.InputPane is { } pane)
         {
-            if (search.IsFocused && args.NewSize.Height < args.PreviousSize.Height)
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => search.BringIntoView(), Avalonia.Threading.DispatcherPriority.Loaded);
-        };
-        Content = scroll;
+            inputPane = pane;
+            pane.StateChanged += OnInputPaneChanged;
+            UpdateSearchLayout();
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs args)
+    {
+        if (inputPane is not null) inputPane.StateChanged -= OnInputPaneChanged;
+        inputPane = null;
+        base.OnDetachedFromVisualTree(args);
+    }
+
+    private void OnInputPaneChanged(object? sender, InputPaneStateEventArgs args) =>
+        UpdateSearchLayout(args.NewState);
+
+    private void UpdateSearchLayout(InputPaneState? state = null)
+    {
+        if ((state ?? inputPane?.State) != InputPaneState.Open || name.IsFocused || editName.IsFocused)
+            projectHeader.IsVisible = true;
+        else if (search.IsFocused)
+            projectHeader.IsVisible = false;
     }
 
     public void Localize()
     {
         location.Text = pickedParent?.Name ?? EditorStrings.Get("On this device");
+        if (IsVisible) pendingPosition ??= CaptureListPosition();
         projectCards.Clear();
         RenderEntries();
     }
@@ -185,6 +231,7 @@ internal sealed partial class ProjectsView : UserControl
 
     public void Refresh(string? message = null)
     {
+        if (IsVisible) pendingPosition ??= CaptureListPosition();
         back.IsVisible = editor.HasOpenProject;
         feedback.Text = message;
         feedback.IsVisible = !string.IsNullOrEmpty(message);
@@ -265,7 +312,15 @@ internal sealed partial class ProjectsView : UserControl
         var projectSettings = EditorStrings.Menu("Project settings");
         openProject.Click += async (_, _) => await RunAsync(() => editor.OpenFromProjectsAsync(id));
         openLocation.Click += async (_, _) => await RunAsync(() => editor.ShowProjectFolderAsync(id));
-        projectSettings.Click += (_, _) => { editingId = id; editName.Text = metadata.Name; editForm.IsVisible = true; createForm.IsVisible = false; editName.Focus(); };
+        projectSettings.Click += (_, _) =>
+        {
+            editingId = id;
+            editName.Text = metadata.Name;
+            createForm.IsVisible = false;
+            editForm.IsVisible = true;
+            listScroll.Offset = default;
+            editName.Focus();
+        };
         var actions = new MenuFlyout { ItemsSource = new[] { openProject, openLocation, projectSettings } };
         actions.Opening += (_, _) => openProject.IsEnabled = !editor.IsOpeningProject;
         more.Flyout = actions;
@@ -275,6 +330,7 @@ internal sealed partial class ProjectsView : UserControl
         grid.Children.Add(more);
         return new Border
         {
+            Tag = id,
             Background = EditorTheme.Panel, BorderBrush = EditorTheme.Frame,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
             ClipToBounds = true, Child = grid

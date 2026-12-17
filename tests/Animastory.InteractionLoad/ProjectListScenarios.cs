@@ -180,4 +180,89 @@ internal static partial class Scenarios
             Harness.Check(names.SequenceEqual(expected), $"Expected {string.Join(", ", expected)}. Found {string.Join(", ", names)}.");
         }
     }
+
+    public static void ProjectListReturn()
+    {
+        VerifyReturn(compact: false);
+        VerifyReturn(compact: true);
+
+        static void VerifyReturn(bool compact)
+        {
+            var prefix = compact ? "return-touch-" : "return-desktop-";
+            var root = Path.Combine(AppData.Root, "workspaces");
+            string Id(int index) => prefix + index.ToString("00");
+            for (var index = 0; index < 24; index++)
+            {
+                var path = Path.Combine(root, Id(index));
+                ProjectMetadataStore.Write(path, new(Id(index)));
+                if (index == 23) WorkspaceFolders.Remember(path, new("fixture", null, "Linked fixture"));
+            }
+
+            var settingsPath = Path.Combine(Harness.Directory, prefix + "settings.json");
+            var editor = new EditorView(new FakeBackend(), AppSettings.Load(settingsPath), compact);
+            var window = Harness.Show(editor, compact ? 320 : 730, 510);
+            try
+            {
+                var projects = editor.GetVisualDescendants().OfType<ProjectsView>().Single();
+                var scroll = projects.GetVisualDescendants().OfType<ScrollViewer>()
+                    .Single(viewer => viewer.Content is StackPanel);
+                var search = projects.GetVisualDescendants().OfType<TextBox>()
+                    .Single(box => AutomationProperties.GetName(box) == "Search projects");
+                var filter = projects.GetVisualDescendants().OfType<Button>()
+                    .Single(button => AutomationProperties.GetName(button) == "Filters");
+                var panel = (StackPanel)((Flyout)filter.Flyout!).Content!;
+                panel.Children.OfType<ComboBox>().First().SelectedIndex = 1;
+                var apply = panel.Children.OfType<StackPanel>().Single().Children.OfType<Button>()
+                    .Single(button => Equals(button.Content, "Apply filters"));
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                search.Text = prefix;
+                window.UpdateLayout();
+                Harness.Pump();
+                var select = Card(9);
+                var anchor = Card(10);
+                var initialSearch = Position(search);
+                scroll.Offset = new Vector(0, Position(select).Y - Position(scroll).Y - 5);
+                window.UpdateLayout();
+                Harness.Pump();
+                var initialAnchor = Position(anchor);
+                Harness.Check(scroll.Offset.Y > 0 && Position(search) == initialSearch,
+                    "The toolbar must stay visible while scrolling projects.");
+                Click(window, select);
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                while (projects.IsVisible && DateTime.UtcNow < deadline) Harness.RunFor(20);
+                Harness.Check(!projects.IsVisible, "Open a project from a scrolled list.");
+                Harness.Wait(editor.DesktopShowProjectsAsync());
+                window.UpdateLayout();
+                Harness.RunFor(80);
+                Harness.Check(search.Text == prefix && !ProjectButtons().Any(button =>
+                    AutomationProperties.GetName(button) == "Open " + Id(23)) && ProjectButtons().Count() == 23,
+                    "The query and the device-only filter must survive the round trip, including the updated card.");
+                Harness.Check(!search.IsFocused && Math.Abs(Position(Card(10)).Y - initialAnchor.Y) <= 3,
+                    $"The same project must be at the same viewport position after recent ordering changes. Before {initialAnchor}, after {Position(Card(10))}.");
+
+                editor.CloseProjects();
+                Harness.Wait(editor.DesktopShowProjectsAsync());
+                window.UpdateLayout();
+                Harness.RunFor(80);
+                Harness.Check(Math.Abs(Position(Card(10)).Y - initialAnchor.Y) <= 3,
+                    "Closing and reopening Projects must keep the list position.");
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Harness.Pump();
+                Harness.Check(Math.Abs(Position(Card(10)).Y - initialAnchor.Y) <= 3,
+                    "Confirming an unchanged filter must keep the list position.");
+                search.Text = Id(22);
+                window.UpdateLayout();
+                Harness.RunFor(60);
+                Harness.Check(scroll.Offset.Y == 0 && ReferenceEquals(ProjectButtons().Single(), Card(22)),
+                    "A new search starts at the top of its results.");
+
+                Button Card(int index) => ProjectButtons().Single(button => AutomationProperties.GetName(button) == "Open " + Id(index));
+                IEnumerable<Button> ProjectButtons() => scroll.GetVisualDescendants().OfType<Button>()
+                    .Where(button => AutomationProperties.GetName(button)?.StartsWith("Open ", StringComparison.Ordinal) == true);
+                Point Position(Control control) => control.TranslatePoint(default, window) ?? throw new InvalidOperationException();
+            }
+            finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+        }
+    }
 }

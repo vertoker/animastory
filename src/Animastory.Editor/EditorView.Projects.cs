@@ -210,7 +210,7 @@ public sealed partial class EditorView
         if (id == currentId && connection is not null && restore is null)
         {
             ProjectMetadataStore.RecordOpen(Path.Combine(WorkspaceRoot, id));
-            CloseProjects();
+            CloseProjects(id);
             return;
         }
         if (!await OpenWorkspaceAsync(linkServer: false, restore, link, requestedId: id, cancellation: cancellation))
@@ -221,9 +221,7 @@ public sealed partial class EditorView
     {
         if (switching) return Task.CompletedTask;
         workspaceRoot.IsVisible = false;
-        projects.IsVisible = true;
-        projects.Refresh();
-        projects.Focusable = true;
+        projects.ShowList();
         projects.Focus();
         UpdatePreviewVisibility();
         return Task.CompletedTask;
@@ -231,10 +229,10 @@ public sealed partial class EditorView
 
     internal bool HasOpenProject => connection is not null && currentId is not null;
 
-    internal void CloseProjects()
+    internal void CloseProjects(string? openedProject = null)
     {
         if (!HasOpenProject) return;
-        projects.IsVisible = false;
+        projects.HideList(openedProject);
         workspaceRoot.IsVisible = true;
         UpdatePreviewVisibility();
         RestoreWorkspaceFocus();
