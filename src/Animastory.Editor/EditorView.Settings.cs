@@ -289,7 +289,7 @@ public sealed partial class EditorView
             var value = modeValues[mode.SelectedIndex];
             settings.DefaultScriptMode = value; settings.Save(); SetScriptMode(value);
         };
-        var zoom = new NumericUpDown { Minimum = 60, Maximum = 180, Increment = 10, Value = settings.ScriptZoom,
+        var zoom = new EditorNumberBox { Minimum = 60, Maximum = 180, Increment = 10, Value = settings.ScriptZoom,
             FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
         Avalonia.Automation.AutomationProperties.SetName(zoom, L("Default text size"));
         Avalonia.Automation.AutomationProperties.SetName(mode, L("Default script view"));
@@ -308,7 +308,7 @@ public sealed partial class EditorView
 
         string[] saveModes = ["Timed", "Manual", "After each action"];
         var saveMode = new ComboBox { ItemsSource = saveModes.Select(L).ToArray(), SelectedIndex = Array.IndexOf(saveModes, settings.AutosaveMode), HorizontalAlignment = HorizontalAlignment.Stretch };
-        var saveMinutes = new NumericUpDown { Minimum = 1, Maximum = 1440, Value = settings.AutosaveMinutes, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var saveMinutes = new EditorNumberBox { Minimum = 1, Maximum = 1440, Value = settings.AutosaveMinutes, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
         saveMinutes.IsEnabled = settings.AutosaveMode == "Timed";
         saveMode.SelectionChanged += (_, _) =>
         {
@@ -319,7 +319,7 @@ public sealed partial class EditorView
         };
         saveMinutes.ValueChanged += (_, e) => { if (e.NewValue is decimal value) { settings.AutosaveMinutes = (int)value; settings.Save(); } };
         var backups = new CheckBox { IsChecked = settings.BackupsEnabled };
-        var backupLimit = new NumericUpDown { Minimum = 0, Maximum = 1000, Value = settings.BackupLimit, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var backupLimit = new EditorNumberBox { Minimum = 0, Maximum = 1000, Value = settings.BackupLimit, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
         backupLimit.IsEnabled = settings.BackupsEnabled;
         backups.IsCheckedChanged += (_, _) =>
         {

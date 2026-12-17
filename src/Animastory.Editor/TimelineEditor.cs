@@ -49,7 +49,7 @@ internal sealed partial class TimelineEditor : IDisposable
     private readonly TextBlock inspectedName = EditorTheme.Title("", 15);
     private readonly TextBlock inspectedDetails = EditorTheme.Label("");
     private readonly Button clipAudio = Tool(EditorIcon.Narrate, "Mute clip audio");
-    private readonly NumericUpDown inspectedStart = new()
+    private readonly EditorNumberBox inspectedStart = new()
     {
         Minimum = 0, Maximum = 604800, Increment = 0.1m, FormatString = "0.###", Height = 31, MinHeight = 31,
         FontSize = 12, ShowButtonSpinner = false
@@ -135,6 +135,7 @@ internal sealed partial class TimelineEditor : IDisposable
                 inspectedStart.Value = current.StartMs / 1000m;
         }
         applyStart.Click += async (_, _) => await CommitStartAsync();
+        inspectedStart.Submitted += () => _ = CommitStartAsync();
         inspectedName.TextWrapping = inspectedDetails.TextWrapping = TextWrapping.Wrap;
         var timing = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6,
             Children = { inspectedStart, applyStart } };
@@ -467,11 +468,11 @@ internal sealed partial class TimelineEditor : IDisposable
     internal bool HasTimelineClips => document.Clips.Count > 0;
     public void FitDesktopTimeline(double height) => trackScroll.MaxHeight = Math.Clamp(height - 300, 125, 278);
 
-    public void FitCompactTimeline(double height, bool inspectorOpen)
+    public void FitCompactTimeline(double height, bool inspectorOpen, bool prioritizeField)
     {
         var minimumLanes = TimelineSurface.RulerHeight + TimelineSurface.TrackHeight;
         var twoLanes = minimumLanes + TimelineSurface.TrackHeight;
-        trackViewport.IsVisible = !inspectorOpen || height >= MinHeightWithInspectorAndTracks;
+        trackViewport.IsVisible = !inspectorOpen || (!prioritizeField && height >= MinHeightWithInspectorAndTracks);
         trackScroll.MaxHeight = inspectorOpen ? Math.Clamp(height / 5, minimumLanes, twoLanes) : 223;
         Preview.MinHeight = inspectorOpen ? Math.Clamp(height / 4, 56, 112) : 112;
     }

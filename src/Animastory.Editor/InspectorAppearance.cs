@@ -231,7 +231,7 @@ internal sealed class InspectorAppearance : StackPanel
 
     private static NumericUpDown Number(string name, decimal minimum, decimal maximum, decimal value)
     {
-        var number = new NumericUpDown
+        var number = new EditorNumberBox
         {
             MinWidth = 0, Width = 62, Height = 32, MinHeight = 32, Padding = new Thickness(4, 1),
             Minimum = minimum, Maximum = maximum, Value = value, FormatString = "0",

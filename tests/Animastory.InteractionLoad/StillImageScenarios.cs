@@ -1,6 +1,9 @@
 using Animastory;
 using Avalonia.Controls;
 using Avalonia.Automation;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -38,6 +41,26 @@ internal static partial class Scenarios
             set.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitUntil(() => workspace.Snapshot().FindClip(clip.Id)?.LengthMs == 12500);
             Harness.Check(workspace.Snapshot().FindClip(clip.Id)?.LengthMs == 12500, "Image duration must be extendable in the inspector.");
+            var input = duration.GetVisualDescendants().OfType<TextBox>().Single();
+            Harness.Check(TextInputOptions.GetContentType(input) == TextInputContentType.Number &&
+                TextInputOptions.GetReturnKeyType(input) == TextInputReturnKeyType.Done,
+                "The duration field must have a signed decimal keypad and a Done key.");
+            void TypeDuration(string value)
+            {
+                input.Focus();
+                Harness.Pump();
+                input.SelectAll();
+                window.KeyTextInput(value);
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                Harness.Pump();
+            }
+            TypeDuration("12,25");
+            WaitUntil(() => workspace.Snapshot().FindClip(clip.Id)?.LengthMs == 12250);
+            TypeDuration("12.5");
+            WaitUntil(() => workspace.Snapshot().FindClip(clip.Id)?.LengthMs == 12500);
+            TypeDuration("1,2.3");
+            Harness.Check(workspace.Snapshot().FindClip(clip.Id)?.LengthMs == 12500,
+                "An ambiguous numeric entry must not become a different duration on Enter.");
             editor.Seek(9000);
             WaitUntil(() => editor.Preview.GetVisualDescendants().OfType<Image>().Any(image => image.IsVisible && image.Source is not null));
             var shown = editor.Preview.GetVisualDescendants().OfType<Image>().Single(image => image.IsVisible && image.Source is not null);

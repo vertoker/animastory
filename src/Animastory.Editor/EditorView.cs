@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Platform;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -154,12 +155,10 @@ public sealed partial class EditorView : UserControl
             compactInspector = new WorkspacePane(compact: true, inline: true);
             compactInspector.Closed += ClosePane;
             timeline.ClipSelectionChanged += UpdateCompactInspectorLayout;
-            edit.SizeChanged += (_, args) =>
+            edit.SizeChanged += (_, _) =>
             {
                 UpdateCompactInspectorLayout();
-                if (args.NewSize.Height >= args.PreviousSize.Height || !compactInspector.IsOpen ||
-                    TopLevel.GetTopLevel(edit)?.FocusManager?.GetFocusedElement() is not TextBox field ||
-                    !field.GetVisualAncestors().Contains(timeline.Inspector)) return;
+                if (FocusedInspectorField() is not { } field) return;
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (field.IsFocused) field.BringIntoView();
@@ -437,15 +436,22 @@ public sealed partial class EditorView : UserControl
 
     private void ClosePane() => ClosePane(restoreFocus: true);
 
+    private TextBox? FocusedInspectorField() =>
+        compactInspector?.IsOpen == true && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox field &&
+        field.GetVisualAncestors().Contains(timeline.Inspector) ? field : null;
+
     private void UpdateCompactInspectorLayout()
     {
         if (compactInspector is null || videoPanel is not Grid editorLayout) return;
         var open = compactInspector.IsOpen;
         var height = editorLayout.Bounds.Height;
-        var inspectorWeight = height < TimelineEditor.MinHeightWithInspectorAndTracks ? 2 : 1;
+        var inputPane = TopLevel.GetTopLevel(this)?.InputPane;
+        var editingWithLimitedSpace = FocusedInspectorField() is not null &&
+            (inputPane is null ? height < TimelineEditor.MinHeightWithInspectorAndTracks + 80 : inputPane.State == InputPaneState.Open);
+        var inspectorWeight = editingWithLimitedSpace || height < TimelineEditor.MinHeightWithInspectorAndTracks ? 2 : 1;
         editorLayout.RowDefinitions[1].Height = open && timeline.HasSelectedClip
             ? new GridLength(inspectorWeight, GridUnitType.Star) : GridLength.Auto;
-        timeline.FitCompactTimeline(height, open);
+        timeline.FitCompactTimeline(height, open, editingWithLimitedSpace);
     }
 
     private void ClosePane(bool restoreFocus)

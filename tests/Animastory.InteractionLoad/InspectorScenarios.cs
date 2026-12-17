@@ -293,11 +293,13 @@ internal static partial class Scenarios
                     Harness.Check(inspectorScroll.Offset.Y == 0,
                         "Picking a transform tool must bring its values back into view.");
                     Click(window, VisibleButton(view, "Move (W)"));
-                    var position = view.GetVisualDescendants().OfType<NumericUpDown>()
-                        .Single(input => AutomationProperties.GetName(input) == "Position X");
-                    var field = position.GetVisualDescendants().OfType<TextBox>().Single();
+                    inspectorScroll.ScrollToEnd();
+                    Harness.RunFor(50);
+                    var timing = view.GetVisualDescendants().OfType<NumericUpDown>()
+                        .Single(input => AutomationProperties.GetName(input) == "Timeline start seconds");
+                    var field = timing.GetVisualDescendants().OfType<TextBox>().Single();
                     field.Focus();
-                    window.Height = 325;
+                    window.Height = 407;
                     window.UpdateLayout();
                     Harness.RunFor(80);
                     CheckReachable("Play", "Clip actions", "Close panel");
@@ -310,6 +312,10 @@ internal static partial class Scenarios
                     Harness.RunFor(60);
                     Harness.Check(surface.IsEffectivelyVisible && surface.Selection is not null,
                         "Timeline lanes must return to the same selection when the keyboard space is released.");
+                    point = field.TranslatePoint(new Rect(field.Bounds.Size).Center, window)!.Value;
+                    hit = window.InputHitTest(point) as Visual;
+                    Harness.Check(hit == field || hit?.GetVisualAncestors().Contains(field) == true,
+                        "The active timing field must remain readable when the keyboard closes.");
                 }
 
                 void CheckReachable(params string[] labels)

@@ -6,7 +6,7 @@ namespace Animastory;
 
 internal sealed partial class TimelineEditor
 {
-    private readonly NumericUpDown stillDuration = new()
+    private readonly EditorNumberBox stillDuration = new()
     {
         Minimum = 0.001m, Maximum = 604800, Increment = 0.1m, FormatString = "0.###",
         Height = 31, MinHeight = 31, FontSize = 12, ShowButtonSpinner = false
@@ -37,6 +37,7 @@ internal sealed partial class TimelineEditor
             if (inspectedClip is { } current && current.Id == clip.Id) stillDuration.Value = current.LengthMs / 1000m;
         }
         apply.Click += async (_, _) => await CommitAsync();
+        stillDuration.Submitted += () => _ = CommitAsync();
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6, Children = { stillDuration, apply } };
         Grid.SetColumn(apply, 1);
         var adjusting = false;

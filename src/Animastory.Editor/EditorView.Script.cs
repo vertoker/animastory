@@ -126,7 +126,7 @@ public sealed partial class EditorView
         var up = Tool("Larger script text", EditorIcon.Add, () => ChangeScriptZoom(10));
         down.MinWidth = up.MinWidth = compact ? 44 : 38;
         down.MinHeight = up.MinHeight = compact ? 44 : 38;
-        scriptZoom = new NumericUpDown
+        scriptZoom = new EditorNumberBox
         {
             Value = 100, Minimum = 60, Maximum = 180, Increment = 10, FormatString = "0", ShowButtonSpinner = false,
             MinWidth = 0, MinHeight = 0, Width = 59, Height = 38, FontSize = 14, Padding = new Thickness(3),
