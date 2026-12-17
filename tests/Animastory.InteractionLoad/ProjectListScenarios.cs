@@ -2,11 +2,51 @@ using Avalonia;
 using Animastory;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 
 internal static partial class Scenarios
 {
+    public static void StartNewProjectInScript()
+    {
+        foreach (var compact in new[] { false, true })
+        {
+            var settings = AppSettings.Load(Path.Combine(Harness.Directory, $"new-project-{compact}.json"));
+            var editor = new EditorView(new FakeBackend(), settings, compact);
+            var window = Harness.Show(editor, compact ? 320 : 1000, 700);
+            try
+            {
+                var projects = editor.GetVisualDescendants().OfType<ProjectsView>().Single();
+                var create = projects.GetVisualDescendants().OfType<Button>()
+                    .Single(button => AutomationProperties.GetName(button) == "Create project");
+                Click(window, create);
+                var name = projects.GetVisualDescendants().OfType<TextBox>()
+                    .Single(box => box.IsEffectivelyVisible && AutomationProperties.GetName(box) == "Project name");
+                var confirm = projects.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Create"));
+                Harness.Check(!confirm.IsEnabled, "An empty project name must not enable Create.");
+                name.Text = compact ? "First draft mobile" : "First draft desktop";
+                Harness.Pump();
+                if (compact) Click(window, confirm);
+                else window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+                WaitUntil(() => editor.HasOpenProject && !projects.IsVisible);
+                var placeholder = editor.GetVisualDescendants().OfType<TextBlock>()
+                    .Single(label => label.IsEffectivelyVisible && label.Text == "Start writing…");
+                var script = editor.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().Single();
+                if (!compact)
+                    WaitUntil(() => window.FocusManager!.GetFocusedElement() == script.TextArea);
+                else
+                    Click(window, script);
+                window.KeyTextInput("# First scene");
+                Harness.Pump();
+                Harness.Check(script.Text == "# First scene" && !placeholder.IsVisible,
+                    "Writing the first line should replace the placeholder and enter the project script.");
+            }
+            finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
+        }
+    }
+
     public static void ProjectListDiscovery()
     {
         var root = Path.Combine(AppData.Root, "workspaces");

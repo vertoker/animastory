@@ -22,7 +22,21 @@ public sealed partial class EditorView
         script.TextArea.TextView.PointerPressed += (_, _) => linkPointerDown = true;
         script.TextArea.TextView.PointerReleased += (_, _) => linkPointerDown = false;
         script.TextArea.TextView.PointerCaptureLost += (_, _) => linkPointerDown = false;
-        return script;
+        EditorStrings.Bind(script.TextArea, AutomationProperties.NameProperty, "Script");
+        var placeholder = EditorStrings.Label("Start writing…", script.FontSize);
+        placeholder.Margin = script.Padding;
+        placeholder.VerticalAlignment = VerticalAlignment.Top;
+        placeholder.IsHitTestVisible = false;
+        placeholder.IsVisible = false;
+        script.TextChanged += (_, _) => UpdatePlaceholder();
+        script.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == AvaloniaEdit.TextEditor.FontSizeProperty) placeholder.FontSize = script.FontSize;
+            if (args.Property == AvaloniaEdit.TextEditor.IsReadOnlyProperty) UpdatePlaceholder();
+        };
+        return new Grid { Children = { script, placeholder } };
+
+        void UpdatePlaceholder() => placeholder.IsVisible = !script.IsReadOnly && script.Document.TextLength == 0;
     }
 
     private void HideLinkStrip() => linkStrip.IsVisible = false;

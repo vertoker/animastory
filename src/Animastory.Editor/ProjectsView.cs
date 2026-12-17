@@ -21,6 +21,7 @@ internal sealed partial class ProjectsView : UserControl
     private readonly WrapPanel recent = new() { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 7 };
     private readonly StackPanel createForm = new() { IsVisible = false };
     private readonly TextBox name = new() { PlaceholderText = "Project name", MaxLength = 120 };
+    private readonly Button confirm = EditorStrings.Button("Create", primary: true);
     private readonly StackPanel editForm = new() { IsVisible = false };
     private readonly TextBox editName = new() { PlaceholderText = "Project name", MaxLength = 120 };
     private string? editingId;
@@ -91,8 +92,8 @@ internal sealed partial class ProjectsView : UserControl
         var choose = EditorStrings.Button("Choose folder");
         var clear = EditorStrings.Button("Use device");
         clear.IsVisible = false;
-        var confirm = EditorStrings.Button("Create", primary: true);
-        confirm.Classes.Add(OpenActionClass);
+        confirm.IsEnabled = false;
+        name.TextChanged += (_, _) => confirm.IsEnabled = !string.IsNullOrWhiteSpace(name.Text) && !editor.IsOpeningProject;
         choose.Click += async (_, _) => await RunAsync(async () =>
         {
             var parent = await editor.PickProjectFolderAsync("Choose a parent folder");
@@ -109,7 +110,14 @@ internal sealed partial class ProjectsView : UserControl
             Localize();
             clear.IsVisible = false;
         };
-        confirm.Click += async (_, _) => await RunAsync(async () =>
+        confirm.Click += async (_, _) => await ConfirmCreateAsync();
+        name.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None || !confirm.IsEnabled) return;
+            e.Handled = true;
+            await ConfirmCreateAsync();
+        };
+        Task ConfirmCreateAsync() => RunAsync(async () =>
         {
             await editor.CreateProjectAsync(name.Text?.Trim() ?? "", pickedParent);
             name.Clear();
@@ -123,7 +131,7 @@ internal sealed partial class ProjectsView : UserControl
         var createBody = new StackPanel { Spacing = 9, Children =
         {
             EditorStrings.Title("New project", 15),
-            EditorStrings.Label("Project name", 12), name, location,
+            name, location,
             new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 7, LineSpacing = 6, Children = { choose, clear, confirm } }
         } };
         createForm.Children.Add(EditorTheme.Card(createBody, new Thickness(16), radius: 12));
@@ -225,6 +233,7 @@ internal sealed partial class ProjectsView : UserControl
 
     public void SetOpening(bool opening)
     {
+        confirm.IsEnabled = !opening && !string.IsNullOrWhiteSpace(name.Text);
         foreach (var button in this.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains(OpenActionClass)))
             button.IsEnabled = !opening;
     }

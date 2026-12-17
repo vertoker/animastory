@@ -98,19 +98,20 @@ public sealed partial class EditorView
         var id = ProjectMetadataStore.NewId(name, candidate => Directory.Exists(Path.Combine(WorkspaceRoot, candidate)));
         ProjectConnection.ValidateProjectId(id);
         if (Directory.Exists(Path.Combine(WorkspaceRoot, id))) throw new IOException("A project with this ID already exists on this device.");
-        if (parent is null)
-        {
-            await OpenFromProjectsAsync(id);
-            ProjectMetadataStore.Write(Path.Combine(WorkspaceRoot, id), new(name));
-            UpdateProjectName(id);
-            return;
-        }
-        var link = await WorkspaceFolders.LocateAsync(parent, id);
-        using var folder = await CreateChildAsync(parent, id);
+        var link = parent is null ? null : await WorkspaceFolders.LocateAsync(parent, id);
+        using var folder = parent is null ? null : await CreateChildAsync(parent, id);
         await OpenFromProjectsAsync(id);
         ProjectMetadataStore.Write(Path.Combine(WorkspaceRoot, id), new(name));
         UpdateProjectName(id);
-        await SetFolderAsync(folder, link);
+        if (folder is not null && link is not null) await SetFolderAsync(folder, link);
+        if (scriptMode == ScriptMode.Reading) SetScriptMode("Live Preview");
+        SelectWorkspace(WorkspaceSection.Script);
+        if (!compact)
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (currentId == id && section == WorkspaceSection.Script && settingsScreen?.IsVisible != true)
+                    RestoreWorkspaceFocus();
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
     internal ProjectMetadata ProjectDetails(string id) => ProjectMetadataStore.Read(Path.Combine(WorkspaceRoot, id), id);
