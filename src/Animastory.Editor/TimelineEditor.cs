@@ -41,7 +41,6 @@ internal sealed partial class TimelineEditor : IDisposable
     private readonly Button add = Tool(EditorIcon.Import, "Import");
     private readonly Button libraryImport = EditorStrings.Button("Import");
     private readonly Button tracksMenu = Tool(EditorIcon.AddTrack, "+ Track");
-    private readonly Button? selectedClipActions;
     private readonly TextBlock positionLabel = EditorTheme.Label("", 12);
     private readonly TextBlock durationLabel = EditorTheme.Label("", 12);
     private readonly TextBlock inspectedName = EditorTheme.Title("", 15);
@@ -280,6 +279,11 @@ internal sealed partial class TimelineEditor : IDisposable
                 (move, "Move start to playhead", AppCommand.MoveClip), (moveTrack, "Move to track", AppCommand.MoveTrack),
                 (remove, "Remove clip", AppCommand.RemoveClip) })
             {
+                if (compact)
+                {
+                    item.MinHeight = 44;
+                    continue;
+                }
                 var hint = ShortcutLabel?.Invoke(command);
                 var header = new Grid { Width = 260, ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
                 header.Children.Add(new TextBlock { Text = EditorStrings.Get(label), TextTrimming = TextTrimming.CharacterEllipsis,
@@ -312,42 +316,14 @@ internal sealed partial class TimelineEditor : IDisposable
         libraryImport.Click += PickFiles;
         var videoTrack = EditorStrings.Menu("Video track");
         var audioTrack = EditorStrings.Menu("Audio track");
+        if (compact) videoTrack.MinHeight = audioTrack.MinHeight = 44;
         tracksMenu.Flyout = new MenuFlyout { ItemsSource = new[] { videoTrack, audioTrack } };
         videoTrack.Click += async (_, _) => await AddTrackFromUiAsync(MediaKind.Video);
         audioTrack.Click += async (_, _) => await AddTrackFromUiAsync(MediaKind.Audio);
         play.Click += (_, _) => { Activated?.Invoke(); TogglePlayback(); };
         timer.Tick += (_, _) => Tick();
 
-        var zoomOut = EditorTheme.Button("−");
-        var zoomIn = EditorTheme.Button("+");
-        Avalonia.Automation.AutomationProperties.SetName(zoomOut, "Zoom out");
-        Avalonia.Automation.AutomationProperties.SetName(zoomIn, "Zoom in");
-        EditorStrings.Bind(zoomOut, ToolTip.TipProperty, "Zoom out timeline");
-        EditorStrings.Bind(zoomIn, ToolTip.TipProperty, "Zoom in timeline");
-        zoomOut.Click += (_, _) => Zoom(0.5);
-        zoomIn.Click += (_, _) => Zoom(2);
-        var tools = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 2 };
-        Place(tools, BuildTools(compact), 0);
-        if (compact)
-        {
-            Place(tools, zoomOut, 2);
-            Place(tools, zoomIn, 3);
-            selectedClipActions = WorkspaceToolbar.DockButton("Clip actions", EditorIcons.Create(EditorIcon.More));
-            selectedClipActions.HorizontalAlignment = HorizontalAlignment.Right;
-            selectedClipActions.IsVisible = false;
-            selectedClipActions.Click += (_, _) =>
-            {
-                clipMenu.Placement = PlacementMode.Top;
-                clipMenu.ShowAt(selectedClipActions);
-            };
-            Place(tools, selectedClipActions, 1);
-            foreach (var button in new[] { add, tracksMenu, zoomOut, zoomIn })
-            {
-                button.MinWidth = 34;
-                button.Padding = new Thickness(6, 0);
-                button.FontSize = 11;
-            }
-        }
+        var tools = BuildTools(compact);
 
         var headingWidth = compact ? 64 : 78;
         var lanes = new Grid { ColumnDefinitions = new ColumnDefinitions { new(headingWidth, GridUnitType.Pixel), new(1, GridUnitType.Star) },
@@ -406,7 +382,7 @@ internal sealed partial class TimelineEditor : IDisposable
             surface.InvalidateVisual();
         };
         var tracksBody = new StackPanel { Spacing = compact ? 3 : 0 };
-        tools.Margin = new Thickness(4, 3);
+        tools.Margin = new Thickness(compact ? 0 : 4, 3);
         if (!compact) tracksBody.Children.Add(tools);
         tracksBody.Children.Add(trackViewport);
         if (compact) tracksBody.Children.Add(tools);
@@ -425,6 +401,7 @@ internal sealed partial class TimelineEditor : IDisposable
     public Control Library { get; }
     public Control Inspector { get; }
     public bool HasSelectedClip => inspectedClip is not null;
+    internal bool HasTimelineClips => document.Clips.Count > 0;
     public void FitDesktopTimeline(double height) => trackScroll.MaxHeight = Math.Clamp(height - 300, 125, 278);
     public event Action? Activated;
     public event Action? ClipSelectionChanged;
@@ -452,6 +429,8 @@ internal sealed partial class TimelineEditor : IDisposable
         previews.Clear();
         requestedPreviews.Clear();
         workspace = next;
+        copiedClip = null;
+        copiedFrom = null;
         exportStatus.Text = "";
         document = new TimelineDocument();
         selected = null;
@@ -1325,7 +1304,6 @@ internal sealed partial class TimelineEditor : IDisposable
         move.IsEnabled = !clipChangeInFlight && clip is not null && clip.StartMs != position;
         moveTrack.IsEnabled = clip is not null && document.Tracks.Any(track =>
             track.Kind == clip.Asset.Kind && track.Id != document.TrackFor(clip));
-        if (selectedClipActions is not null) selectedClipActions.IsVisible = clip is not null;
         add.IsEnabled = libraryImport.IsEnabled = workspace is not null && !loading;
         tracksMenu.IsEnabled = workspace is not null;
         play.IsEnabled = document.DurationMs > 0;

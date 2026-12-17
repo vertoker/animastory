@@ -2,8 +2,10 @@ using Animastory;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using System.Reflection;
 
@@ -34,6 +36,114 @@ internal static partial class Scenarios
             }
             finally { window.Close(); editor.Dispose(); }
         }
+    }
+
+    public static void MobileTimelineToolsFromProjects()
+    {
+        const string id = "qa-mobile-tools";
+        SeedWorkspace(id, "Tool fixture", 2000);
+        var fixture = ProjectConnection.OpenLocalAsync(id, Path.Combine(AppData.Root, "workspaces", id));
+        Harness.Wait(fixture);
+        var place = fixture.Result.Timeline!.EditAsync(doc =>
+        {
+            var source = doc.Clips.Single();
+            return doc.InsertCopy(source, doc.TrackFor(source), 6000);
+        }).AsTask();
+        Harness.Wait(place);
+        Harness.Wait(fixture.Result.DisposeAsync().AsTask());
+        var editor = new EditorView(new FakeBackend(), AppSettings.Load(Path.Combine(Harness.Directory, id + ".json")), compact: true);
+        var window = Harness.Show(editor, 320, 620);
+        try
+        {
+            Harness.Wait(editor.DesktopShowProjectsAsync());
+            var search = editor.GetVisualDescendants().OfType<TextBox>()
+                .Single(box => AutomationProperties.GetName(box) == "Search projects");
+            search.Text = id;
+            Harness.Pump();
+            window.UpdateLayout();
+            Click(window, ProjectCardInView(window, editor, id));
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!editor.DesktopHasProject && DateTime.UtcNow < deadline) Harness.RunFor(20);
+            window.UpdateLayout();
+            Harness.RunFor(50);
+            var surface = editor.GetVisualDescendants().OfType<TimelineSurface>().Single();
+            Harness.Check(surface.IsEffectivelyVisible, "A populated project should open directly on its mobile timeline.");
+            var tape = surface.Document.Clips.Single(clip => clip.StartMs == 0);
+            var video = surface.Document.TrackFor(tape);
+            var audio = surface.Rows.Single(row => row.Kind == MediaKind.Audio).Id;
+            Tap(video, 900);
+            Harness.Check(surface.Selection == tape.Id, "Select a clip by touch.");
+            var split = VisibleButton(editor, "Split at playhead");
+            var zoomIn = VisibleButton(editor, "Zoom in timeline");
+            var tools = new[] { "Import", "+ Track", "Snap to clip edges", "Split at playhead",
+                "Clip actions", "Zoom out timeline", "Zoom in timeline" }.Select(name => VisibleButton(editor, name));
+            foreach (var button in tools)
+            {
+                var position = button.TranslatePoint(default, window)!.Value;
+                Harness.Check(button.Bounds.Width >= 44 && button.Bounds.Height >= 44 &&
+                    position.X >= 0 && position.X + button.Bounds.Width <= window.Bounds.Width,
+                    $"The mobile toolbar must expose an unclipped touch target for {AutomationProperties.GetName(button)}.");
+            }
+            window.Width = 300;
+            window.UpdateLayout();
+            Harness.RunFor(50);
+            Harness.Check(!HasButton("Split at playhead") && HasButton("Clip actions") && HasButton("Zoom in timeline"),
+                "A narrower viewport keeps the clip menu and zoom available.");
+            window.Width = 320;
+            window.UpdateLayout();
+            Harness.RunFor(50);
+
+            var scale = surface.PixelsPerMs;
+            Click(window, zoomIn);
+            Harness.Check(surface.PixelsPerMs > scale, "Timeline zoom must remain directly accessible.");
+            Click(window, VisibleButton(editor, "Zoom out timeline"));
+            Click(window, split);
+            Harness.RunFor(80);
+            Harness.Check(surface.Document.Clips.Count == 3, "The compact toolbar can split the selected clip.");
+            Click(window, VisibleButton(editor, "Undo"));
+            Harness.RunFor(80);
+            Harness.Check(surface.Document.Clips.Count == 2, "Undo remains available after using a touch tool.");
+
+            Tap(video, 900);
+            if (surface.Selection is null) Tap(video, 900);
+            Click(window, VisibleButton(editor, "Clip actions"));
+            var popup = window.OpenedPopups.Single();
+            var menu = (MenuFlyoutPresenter)popup.Child!;
+            var copy = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Copy"));
+            Harness.Check(copy.IsEnabled, "Copy must be available in the selected clip menu.");
+            Harness.Check(menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Split at playhead")),
+                "The clip menu keeps Split available when space is too narrow for its button.");
+            copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            popup.SetCurrentValue(Popup.IsOpenProperty, false);
+            Tap(audio, 2400);
+            Harness.Check(surface.Selection is null && !HasButton("Paste"), "Paste must stay hidden on an incompatible lane.");
+            Tap(video, 2400);
+            Harness.Check(surface.Selection is null && !HasButton("Clip actions") && HasButton("Paste"),
+                "An empty compatible lane must offer paste directly.");
+            Click(window, VisibleButton(editor, "Paste"));
+            Harness.RunFor(80);
+            Harness.Check(surface.Document.Clips.Count == 3 &&
+                surface.Document.Clips.Any(clip => Math.Abs(clip.StartMs - 2400) <= 16 && surface.Document.TrackFor(clip) == video),
+                "Paste must insert on the chosen lane at the playhead.");
+
+            Harness.Wait(editor.DesktopShowProjectsAsync());
+            editor.CloseProjects();
+            Harness.Check(surface.IsEffectivelyVisible && surface.Document.Clips.Count == 3,
+                "Returning through Projects must keep the active timeline and edits.");
+
+            bool HasButton(string name) => editor.GetVisualDescendants().OfType<Button>()
+                .Any(button => button.IsEffectivelyVisible && AutomationProperties.GetName(button) == name);
+            void Tap(Guid track, long ms)
+            {
+                var row = surface.Rows.ToList().FindIndex(entry => entry.Id == track);
+                var point = surface.TranslatePoint(new Point(ms * surface.PixelsPerMs,
+                    TimelineSurface.RulerHeight + (row + .5) * TimelineSurface.TrackHeight), window)!.Value;
+                using var touch = window.TouchBegin(point, RawInputModifiers.None);
+                window.TouchEnd(touch, point, RawInputModifiers.None);
+                Harness.Pump();
+            }
+        }
+        finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
     }
 
     public static void ShortClipGrips()

@@ -14,6 +14,9 @@ internal sealed partial class TimelineEditor
     private readonly Button head = Tool(EditorIcon.TrimLeft, "Trim start to playhead");
     private readonly Button tail = Tool(EditorIcon.TrimRight, "Trim end to playhead");
     private readonly Button trash = Tool(EditorIcon.Delete, "Remove clip");
+    private readonly Button selectedClipActions = Tool(EditorIcon.More, "Clip actions");
+    private readonly Button touchPaste = Tool(EditorIcon.Paste, "Paste");
+    private StackPanel? touchClipTools;
     internal event Action<bool>? SnapChanged;
     private Action? cancelTiming;
     internal readonly Button ExpandLibrary = Tool(EditorIcon.Expand, "Expand panel");
@@ -49,13 +52,13 @@ internal sealed partial class TimelineEditor
         head.Click += (_, _) => Edit(AppCommand.TrimStart);
         tail.Click += (_, _) => Edit(AppCommand.TrimEnd);
         trash.Click += (_, _) => Edit(AppCommand.RemoveClip);
+        if (compact) return BuildTouchTools();
+
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2,
             Children = { add, tracksMenu, magnet, blade, head, tail, trash }
         };
-        if (compact)
-            foreach (var b in row.Children) b.MinHeight = b.MinWidth = 42;
         var strip = new ScrollViewer
         {
             Content = row, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -70,9 +73,50 @@ internal sealed partial class TimelineEditor
         return strip;
     }
 
+    private Control BuildTouchTools()
+    {
+        const int touchSize = 44;
+        var zoomOut = Tool(EditorIcon.Minus, "Zoom out timeline");
+        var zoomIn = Tool(EditorIcon.Add, "Zoom in timeline");
+        zoomOut.Click += (_, _) => Zoom(0.5);
+        zoomIn.Click += (_, _) => Zoom(2);
+        selectedClipActions.Click += (_, _) =>
+        {
+            clipActions.Placement = PlacementMode.Top;
+            clipActions.ShowAt(selectedClipActions);
+        };
+        touchPaste.Click += (_, _) => PasteSelectedClip();
+        foreach (var button in new[] { add, tracksMenu, magnet, blade, selectedClipActions, touchPaste, zoomOut, zoomIn })
+        {
+            button.MinWidth = button.MinHeight = touchSize;
+            button.Padding = new Thickness(3);
+        }
+
+        touchClipTools = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, IsVisible = false,
+            Children = { blade, selectedClipActions }
+        };
+        var tools = new Grid { ColumnDefinitions = new("Auto,Auto,Auto,Auto,*,Auto,Auto") };
+        Place(tools, add, 0);
+        Place(tools, tracksMenu, 1);
+        Place(tools, magnet, 2);
+        Place(tools, touchClipTools, 3);
+        Place(tools, touchPaste, 3);
+        Place(tools, zoomOut, 5);
+        Place(tools, zoomIn, 6);
+        tools.SizeChanged += (_, args) => blade.IsVisible = args.NewSize.Width >= 7 * touchSize;
+        return tools;
+    }
+
     private void RefreshTools(bool inside, bool hasClip)
     {
         blade.IsEnabled = head.IsEnabled = tail.IsEnabled = inside;
         trash.IsEnabled = hasClip && !clipChangeInFlight;
+        if (touchClipTools is not null)
+        {
+            touchClipTools.IsVisible = hasClip;
+            touchPaste.IsVisible = !hasClip && CanPasteClip();
+        }
     }
 }

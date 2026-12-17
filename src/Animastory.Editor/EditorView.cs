@@ -554,7 +554,12 @@ public sealed partial class EditorView : UserControl
             if (!switching) await ReleasePreviousAsync();
             restoreFocusAfterOpen = initiatedFromProjects && projects.IsVisible && settingsScreen?.IsVisible != true;
             await UseReplicaAsync(replica, id);
-            if (connection == replica) ProjectMetadataStore.RecordOpen(directory);
+            if (connection == replica)
+            {
+                ProjectMetadataStore.RecordOpen(directory);
+                if (compact && previousId is null && section == WorkspaceSection.Media && timeline.HasTimelineClips)
+                    SelectWorkspace(WorkspaceSection.Video);
+            }
             linkedAccessToken = linkServer ? accessToken : null;
             projectId.Text = id;
             ClosePane();
