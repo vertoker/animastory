@@ -190,6 +190,43 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
         var cancellation = operation.Token;
+        var asset = await ReadImportedAssetAsync(input, name, probe, cancellation);
+        var appended = await EditAsync(timeline =>
+        {
+            if (freeAudioTrack && start is long time)
+            {
+                if (asset.Kind != MediaKind.Audio || time < 0 || time > TimelineDocument.MaxTimeMs - asset.DurationMs)
+                    throw new InvalidDataException("Invalid narration duration or position.");
+                var lane = timeline.Tracks.FirstOrDefault(row => row.Kind == MediaKind.Audio && !row.Disabled &&
+                    timeline.TrackRange(row.Id, time, time + asset.DurationMs).IsEmpty)
+                    ?? timeline.AddTrack(MediaKind.Audio);
+                return timeline.Insert(asset, lane.Id, time);
+            }
+            return start is long at && track is Guid id ? timeline.Overwrite(asset, id, at) : timeline.Append(asset, track);
+        }, cancellation, "Imported media", name);
+        await shared.FlushAsync();
+        return appended;
+    }
+
+    internal async Task ImportAssetAsync(Stream input, string name, Func<string, CancellationToken, Task<MediaInfo>> probe,
+        CancellationToken cancel)
+    {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancel, lifetime.Token);
+        var asset = await ReadImportedAssetAsync(input, name, probe, operation.Token);
+        var added = await InvokeAsync(shared, () =>
+        {
+            using var transaction = shared.Crdt.BeginTransaction();
+            if (!RegisterAsset(assets, asset)) return false;
+            session.Record("Imported media", name);
+            return true;
+        }, operation.Token);
+        if (added) await shared.FlushAsync();
+        else Changed?.Invoke();
+    }
+
+    private async Task<MediaAsset> ReadImportedAssetAsync(Stream input, string name,
+        Func<string, CancellationToken, Task<MediaInfo>> probe, CancellationToken cancellation)
+    {
         var media = Path.Combine(directory, "media");
         Directory.CreateDirectory(media);
         var extension = Path.GetExtension(name);
@@ -205,28 +242,14 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
             cancellation.ThrowIfCancellationRequested();
             var author = session.LocalActor;
             var asset = new MediaAsset(hash, name, info.Kind, info.DurationMs, info.HasAudio, hash, author.Name, author.Device, info.IsStill);
+            if (!TimelineDocument.IsValid(asset)) throw new InvalidDataException("Invalid media.");
             var target = AssetPath(asset);
             if (!File.Exists(target))
             {
                 try { File.Move(path, target); }
                 catch (IOException) when (File.Exists(target)) { }
             }
-            var appended = await EditAsync(timeline =>
-            {
-                if (freeAudioTrack && start is long time)
-                {
-                    if (asset.Kind != MediaKind.Audio || time < 0 || time > TimelineDocument.MaxTimeMs - asset.DurationMs)
-                        throw new InvalidDataException("Invalid narration duration or position.");
-                    var lane = timeline.Tracks.FirstOrDefault(row => row.Kind == MediaKind.Audio && !row.Disabled &&
-                        timeline.TrackRange(row.Id, time, time + asset.DurationMs).IsEmpty)
-                        ?? timeline.AddTrack(MediaKind.Audio);
-                    return timeline.Insert(asset, lane.Id, time);
-                }
-                return start is long at && track is Guid id ? timeline.Overwrite(asset, id, at) : timeline.Append(asset, track);
-            },
-                cancellation, "Imported media", name);
-            await shared.FlushAsync();
-            return appended;
+            return asset;
         }
         finally { File.Delete(path); }
     }
@@ -367,10 +390,11 @@ public sealed class WorkspaceTimeline : IAsyncDisposable
         return ValueTask.FromResult(operation());
     }
     private static string Serialize(TimelineClip clip) => JsonSerializer.Serialize(clip, TimelineDocument.Json);
-    private static void RegisterAsset(BcrdtMap catalog, MediaAsset asset)
+    private static bool RegisterAsset(BcrdtMap catalog, MediaAsset asset)
     {
-        if (asset.Sha256 is { } hash && !catalog.ContainsKey(hash))
-            catalog.Set(hash, JsonSerializer.Serialize(asset, TimelineDocument.Json));
+        if (asset.Sha256 is not { } hash || catalog.ContainsKey(hash)) return false;
+        catalog.Set(hash, JsonSerializer.Serialize(asset, TimelineDocument.Json));
+        return true;
     }
 
     private static async Task CopyMediaAsync(string source, string destination, CancellationToken cancel)

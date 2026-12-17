@@ -76,23 +76,17 @@ internal sealed partial class TimelineEditor
         });
         DragDrop.AddDropHandler(card, async (_, e) =>
         {
-            var files = e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().ToArray() ?? [];
             e.Handled = true;
-            if (workspace is null || loading || files.Length == 0) return;
+            if (workspace is not { } source || loading || !e.DataTransfer.Contains(DataFormat.File)) return;
+            var files = e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().ToArray() ?? [];
+            if (files.Length == 0) return;
             var cancellation = workspaceLifetime.Token;
             loading = true;
             RefreshControls();
             string? failure = null;
             try
             {
-                SetMessage("Importing media…");
-                foreach (var file in files)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    try { await using var input = await file.OpenReadAsync(); await ImportAsync(input, file.Name, null, null); }
-                    catch (Exception error) when (!cancellation.IsCancellationRequested)
-                    { failure = $"Could not import {file.Name}. {error.Message}"; }
-                }
+                failure = await ImportFilesAsync(source, ImportFiles(files), placeOnTimeline: false, cancellation);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (Exception error) { failure = error.Message; }

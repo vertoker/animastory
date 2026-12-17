@@ -69,6 +69,30 @@ internal static partial class Scenarios
             Harness.Check(source.Opens == 2 && State().GetProperty("clips").GetArrayLength() == 2,
                 "Escape must close the picker without editing the project.");
 
+            Harness.Wait(editor.RunAutomationAsync(new EditorCommand("seek", Project: project, TimeMs: 2500), CancellationToken.None));
+            editor.DesktopShowSection("Media");
+            source.IncludeExtraImage = true;
+            picker = OpenPicker();
+            files = Files(picker);
+            WaitUntil(() => files.ItemCount == 4);
+            search = picker.GetVisualDescendants().OfType<TextBox>()
+                .Single(input => AutomationProperties.GetName(input) == "Search media");
+            search.Text = "Gamma";
+            WaitUntil(() => files.ItemCount == 1);
+            files.SelectedIndex = 0;
+            Click(window, PickerButton(picker, "Import (1)"));
+            WaitUntil(() => State().GetProperty("media").GetArrayLength() == 2);
+            var imported = State();
+            Harness.Check(imported.GetProperty("clips").GetArrayLength() == 2 &&
+                imported.GetProperty("positionMs").GetInt64() == 2500 &&
+                imported.GetProperty("workspace").GetString() == "Media" && source.Opens == 3,
+                "A library import must keep clips, the playhead, and the current workspace intact.");
+            Harness.Wait(editor.OpenFromProjectsAsync(project + "-other"));
+            Harness.Wait(editor.OpenFromProjectsAsync(project));
+            Harness.Check(State().GetProperty("media").EnumerateArray().Any(asset =>
+                asset.GetProperty("Name").GetString() == "Gamma.png" && asset.GetProperty("available").GetBoolean()),
+                "An unplaced source and its file must survive closing the workspace.");
+
             MediaPickerView OpenPicker()
             {
                 window.UpdateLayout();
@@ -98,10 +122,12 @@ internal static partial class Scenarios
     private sealed class FixtureDeviceMedia : IDeviceMediaSource
     {
         private static readonly byte[] Image = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAGElEQVR4nGP8z0AaYCJRPcOoBmIAyaEEAMeRAREzvAXuAAAAAElFTkSuQmCC");
+        private static readonly byte[] ExtraImage = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAABAAAAAKCAIAAAAy3EnLAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAGklEQVR4nGNkYPjHQApgIUk1w6gG4gDtgxUACZgBJEVOKb0AAAAASUVORK5CYII=");
         private bool allowed;
         public int Opens { get; private set; }
 
         public int Requests { get; private set; }
+        public bool IncludeExtraImage { get; set; }
 
         public Task RequestAccessAsync(CancellationToken cancellation)
         {
@@ -115,16 +141,24 @@ internal static partial class Scenarios
             return Task.CompletedTask;
         }
 
-        public Task<DeviceMediaCatalog> LoadAsync(CancellationToken cancellation) => Task.FromResult(new DeviceMediaCatalog(
-            allowed ? [Entry("Alpha.png", DeviceMediaKind.Images, "Pictures/First"),
-                Entry("Beta.png", DeviceMediaKind.Images, "Pictures/Second"), Entry("Unused.wav", DeviceMediaKind.Audio, "Music")] : [],
-            !allowed && Requests < 2, !allowed && Requests == 2));
+        public Task<DeviceMediaCatalog> LoadAsync(CancellationToken cancellation)
+        {
+            var files = new List<DeviceMediaFile>();
+            if (allowed)
+            {
+                files.Add(Entry("Alpha.png", DeviceMediaKind.Images, "Pictures/First"));
+                files.Add(Entry("Beta.png", DeviceMediaKind.Images, "Pictures/Second"));
+                files.Add(Entry("Unused.wav", DeviceMediaKind.Audio, "Music"));
+                if (IncludeExtraImage) files.Add(Entry("Gamma.png", DeviceMediaKind.Images, "Pictures/Third", ExtraImage));
+            }
+            return Task.FromResult(new DeviceMediaCatalog(files, !allowed && Requests < 2, !allowed && Requests == 2));
+        }
 
-        private DeviceMediaFile Entry(string name, DeviceMediaKind kind, string folder) =>
+        private DeviceMediaFile Entry(string name, DeviceMediaKind kind, string folder, byte[]? bytes = null) =>
             new(name, new MediaImportFile(name, _ =>
             {
                 Opens++;
-                return Task.FromResult<Stream>(new MemoryStream(Image));
+                return Task.FromResult<Stream>(new MemoryStream(bytes ?? Image));
             }), kind, folder);
     }
 }

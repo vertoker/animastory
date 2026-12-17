@@ -68,8 +68,16 @@ internal static partial class Scenarios
             Harness.Check(over.DragEffects == DragDropEffects.Copy, "The media library must accept file drops.");
             var drop = new DragEventArgs(DragDrop.DropEvent, transfer, editor.Library, new Point(4, 4), KeyModifiers.None);
             editor.Library.RaiseEvent(drop);
-            WaitUntil(() => connection.Timeline!.Snapshot().Clips.Count == 2);
-            Harness.Check(connection.Timeline!.Snapshot().Clips.All(clip => clip.Asset.IsStill), "Every dropped image must be imported.");
+            var timeline = connection.Timeline!;
+            var list = editor.Library.GetVisualDescendants().OfType<ListBox>().Single();
+            WaitUntil(() => list.ItemCount == 1);
+            var asset = timeline.Assets().Single();
+            Harness.Check(asset.IsStill && timeline.HasAsset(asset), "Identical dropped files must share one source in the catalog.");
+            Harness.Check(timeline.Snapshot().Clips.Count == 0 && editor.Position == 0,
+                "Dropping files into the library must not place them on the timeline.");
+            Harness.Wait(editor.PlaceAssetAsync(asset, TimelineDocument.MainVideo.Id, 1000));
+            Harness.Check(timeline.Snapshot().Clips.Single().StartMs == 1000,
+                "A catalog-only import must remain available for explicit placement.");
         }
         finally { window.Close(); editor.Dispose(); Harness.Wait(connection.DisposeAsync().AsTask()); }
     }

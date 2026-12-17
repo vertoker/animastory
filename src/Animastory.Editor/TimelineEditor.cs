@@ -671,7 +671,7 @@ internal sealed partial class TimelineEditor : IDisposable
 
     private async void PickFiles(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (workspace is null || loading || sender is not Control origin) return;
+        if (workspace is not { } source || loading || sender is not Control origin) return;
         var picker = TopLevel.GetTopLevel(origin)?.StorageProvider;
         if (SelectDeviceMediaAsync is null && picker?.CanOpen != true) return;
         var cancellation = workspaceLifetime.Token;
@@ -693,24 +693,9 @@ internal sealed partial class TimelineEditor : IDisposable
                     FileTypeFilter = [new FilePickerFileType(EditorStrings.Get("Video, audio and images"))
                     { MimeTypes = ["video/*", "audio/*", "image/png", "image/jpeg"], Patterns = ["*.png", "*.jpg", "*.jpeg", "*.mp4", "*.webm", "*.mov", "*.mkv", "*.wav", "*.mp3", "*.m4a", "*.flac", "*.ogg", "*.aac", "*.avi", "*.opus", "*.m4v", "*.3gp"] }]
                 });
-                files = nativeFiles.Select(file => new MediaImportFile(file.Name, _ => file.OpenReadAsync())).ToArray();
+                files = ImportFiles(nativeFiles);
             }
-            cancellation.ThrowIfCancellationRequested();
-            if (files.Count > 0) SetMessage("Importing media…");
-            foreach (var file in files)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                try
-                {
-                    await using var input = await file.OpenRead(cancellation);
-                    cancellation.ThrowIfCancellationRequested();
-                    await ImportAsync(input, file.Name, null, null);
-                }
-                catch (Exception error) when (!cancellation.IsCancellationRequested)
-                {
-                    failure = $"Could not import {file.Name}. {error.Message}";
-                }
-            }
+            failure = await ImportFilesAsync(source, files, placeOnTimeline: origin != libraryImport, cancellation);
         }
         catch (Exception error)
         {
@@ -726,6 +711,33 @@ internal sealed partial class TimelineEditor : IDisposable
                 RefreshControls();
             }
         }
+    }
+
+    private static MediaImportFile[] ImportFiles(IEnumerable<IStorageFile> files) =>
+        files.Select(file => new MediaImportFile(file.Name, _ => file.OpenReadAsync())).ToArray();
+
+    private async Task<string?> ImportFilesAsync(WorkspaceTimeline source, IReadOnlyList<MediaImportFile> files,
+        bool placeOnTimeline, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (files.Count > 0) SetMessage("Importing media…");
+        string? failure = null;
+        foreach (var file in files)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            try
+            {
+                await using var input = await file.OpenRead(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                if (placeOnTimeline) await ImportAsync(input, file.Name, null, null);
+                else await source.ImportAssetAsync(input, file.Name, backend.ProbeAsync, cancellation);
+            }
+            catch (Exception error) when (!cancellation.IsCancellationRequested)
+            {
+                failure = $"Could not import {file.Name}. {error.Message}";
+            }
+        }
+        return failure;
     }
 
     private async Task LoadPreviewsAsync(WorkspaceTimeline source, IReadOnlyList<MediaAsset> assets, CancellationToken workspaceToken)
