@@ -10,7 +10,7 @@ internal enum EditorIcon
     Media, Script, Video, Export, Inspector, Projects, Settings, Play, Pause, Previous, Next,
     Edit, Source, Reading, Bold, Italic, Blocks, Table, Link, Clip, More,
     Home, Add, Search, Close, Back, Folder, Minus, Highlight, Strikethrough, Code, CodeBlock, Callout, Narrate, Hidden, Muted, SpeechCursor,
-    Filter, Sort, Refresh, Paste
+    Filter, Sort, Refresh, Paste, FitTimeline
 }
 
 internal static class EditorIcons
@@ -18,6 +18,7 @@ internal static class EditorIcons
     private static readonly IReadOnlyDictionary<EditorIcon, Geometry> Shapes = new Dictionary<EditorIcon, Geometry>
     {
         [EditorIcon.Filter] = Shape("M2,4 H22 V6 L15,13 V19 L9,22 V13 L2,6 Z M5,6 L11,12 V18.8 L13,17.8 V12 L19,6 Z"),
+        [EditorIcon.FitTimeline] = Shape("M2,4 H4 V20 H2 Z M20,4 H22 V20 H20 Z M6,12 L10,8 V11 H14 V8 L18,12 L14,16 V13 H10 V16 Z"),
         [EditorIcon.Sort] = Shape("M3,5 H15 V7 H3 Z M3,11 H12 V13 H3 Z M3,17 H9 V19 H3 Z M17,5 H19 V16 L22,13 L23.4,14.4 L18,20 L12.6,14.4 L14,13 L17,16 Z"),
         [EditorIcon.Refresh] = Shape("M20,3 V10 H13 L16.4,6.6 A6.5,6.5 0 1 0 18.3,14 H20.4 A8.5,8.5 0 1 1 17.8,5.2 Z"),
         [EditorIcon.Paste] = Shape("M8,3 H10 V1 H14 V3 H16 V5 H20 V22 H4 V5 H8 Z M8,7 H6 V20 H18 V7 H16 V9 H8 Z M10,5 V7 H14 V5 Z M8,12 H16 V14 H8 Z M8,16 H14 V18 H8 Z"),

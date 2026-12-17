@@ -16,6 +16,7 @@ internal sealed partial class TimelineEditor
     private readonly Button head = Tool(EditorIcon.TrimLeft, "Trim start to playhead");
     private readonly Button tail = Tool(EditorIcon.TrimRight, "Trim end to playhead");
     private readonly Button trash = Tool(EditorIcon.Delete, "Remove clip");
+    private readonly Button fitTimeline = Tool(EditorIcon.FitTimeline, "Fit timeline");
     private readonly Button selectedClipActions = Tool(EditorIcon.More, "Clip actions");
     private readonly Button touchPaste = Tool(EditorIcon.Paste, "Paste");
     private StackPanel? touchClipTools;
@@ -45,6 +46,7 @@ internal sealed partial class TimelineEditor
     {
         SnapEnabled = true;
         magnet.Click += (_, _) => { SnapEnabled = !SnapEnabled; SnapChanged?.Invoke(SnapEnabled); };
+        fitTimeline.Click += (_, _) => FitWholeTimeline();
         void Edit(AppCommand command)
         {
             surface.Focus();
@@ -59,7 +61,7 @@ internal sealed partial class TimelineEditor
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 2,
-            Children = { add, tracksMenu, magnet, blade, head, tail, trash }
+            Children = { add, tracksMenu, magnet, blade, head, tail, trash, fitTimeline }
         };
         var strip = new ScrollViewer
         {
@@ -190,6 +192,7 @@ internal sealed partial class TimelineEditor
 
     private void RefreshTools(bool inside, bool hasClip)
     {
+        fitTimeline.IsEnabled = document.DurationMs > 0;
         blade.IsEnabled = head.IsEnabled = tail.IsEnabled = inside;
         trash.IsEnabled = hasClip && !clipChangeInFlight;
         if (touchClipTools is not null)

@@ -260,7 +260,23 @@ internal sealed partial class TimelineEditor : IDisposable
             label.TextAlignment = TextAlignment.Right;
             label.TextTrimming = TextTrimming.CharacterEllipsis;
         }
-        Place(transport, timecodes, 4);
+        if (compact)
+        {
+            var fitIcon = (PathIcon)fitTimeline.Content!;
+            fitTimeline.Content = null;
+            fitIcon.Width = fitIcon.Height = 17;
+            fitIcon.VerticalAlignment = VerticalAlignment.Center;
+            var fitReadings = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 4,
+                Children = { fitIcon, timecodes } };
+            Grid.SetColumn(timecodes, 1);
+            fitTimeline.Content = fitReadings;
+            fitTimeline.MinHeight = fitTimeline.MinWidth = 44;
+            fitTimeline.Padding = new Thickness(0);
+            fitTimeline.HorizontalAlignment = HorizontalAlignment.Stretch;
+            fitTimeline.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            Place(transport, fitTimeline, 4);
+        }
+        else Place(transport, timecodes, 4);
         Avalonia.Automation.AutomationProperties.SetName(positionLabel, "Current time");
         Avalonia.Automation.AutomationProperties.SetName(durationLabel, "Total duration");
         var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
@@ -1413,7 +1429,7 @@ internal sealed partial class TimelineEditor : IDisposable
             playheadX >= 0 && playheadX <= width ? playheadX : width / 2;
         var anchorTime = (left + anchorX) / oldScale;
         var maxScale = TimelineScale(.640, document.DurationMs);
-        var minScale = Math.Min(.0025, maxScale / 16);
+        var minScale = Math.Min(Math.Min(.0025, maxScale / 16), WholeTimelineScale(width));
         var next = Math.Clamp(oldScale * factor, minScale, maxScale);
         if (next == oldScale) return;
         zoom = next;
@@ -1423,10 +1439,24 @@ internal sealed partial class TimelineEditor : IDisposable
         MoveViewport(anchorTime * surface.PixelsPerMs - anchorX);
     }
 
+    private const double TimelineEndPadding = 24;
+
+    private double WholeTimelineScale(double width) =>
+        Math.Min(.640, Math.Max(1, width - TimelineEndPadding) / Math.Max(1, document.DurationMs));
+
+    private void FitWholeTimeline()
+    {
+        if (document.DurationMs == 0 || scroll.Viewport.Width <= TimelineEndPadding) return;
+        zoom = WholeTimelineScale(scroll.Viewport.Width);
+        ResizeTimeline();
+        scroll.UpdateLayout();
+        MoveViewport(0);
+    }
+
     private void ResizeTimeline()
     {
         surface.PixelsPerMs = TimelineScale(zoom, document.DurationMs);
-        surface.Width = Math.Max(scroll.Viewport.Width, document.DurationMs * surface.PixelsPerMs + 24);
+        surface.Width = Math.Max(scroll.Viewport.Width, document.DurationMs * surface.PixelsPerMs + TimelineEndPadding);
         UpdateViewport();
     }
 

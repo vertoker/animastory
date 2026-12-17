@@ -22,7 +22,9 @@ internal static partial class Scenarios
                 var previous = editor.Preview.GetVisualDescendants().OfType<Button>()
                     .Single(button => AutomationProperties.GetName(button) == "Previous clip");
                 var row = (Grid)previous.Parent!;
-                var stacks = row.Children.OfType<StackPanel>().OrderBy(Grid.GetColumn).ToArray();
+                var stacks = row.GetVisualDescendants().OfType<StackPanel>()
+                    .Where(panel => panel.Children.Count is 2 or 3 && panel.Children.All(child => child is TextBlock))
+                    .OrderBy(panel => panel.TranslatePoint(default, row)!.Value.X).ToArray();
                 Harness.Check(row.RowDefinitions.Count <= 1 && stacks.Length == 2 &&
                     stacks[0].Children.Count == 3 && stacks[1].Children.Count == 2,
                     "Resolution, fps and aspect ratio must share the transport row with both timecode labels.");
@@ -31,10 +33,49 @@ internal static partial class Scenarios
                 {
                     var origin = stack.TranslatePoint(default, row)!.Value;
                     Harness.Check(origin.Y >= 0 && origin.Y + stack.Bounds.Height <= rowHeight + .5 && stack.Bounds.Width >= 55,
-                        "The metadata columns must fit beside the transport buttons.");
+                        $"Metadata must fit beside transport. Compact={compact}, stack={stack.Bounds}, row={row.Bounds}, controls={string.Join(", ", row.Children.Select(control => control.Bounds))}.");
                 }
             }
             finally { window.Close(); editor.Dispose(); }
+        }
+    }
+
+    public static void FitWholeTimelineFromEditor()
+    {
+        foreach (var compact in new[] { false, true })
+        {
+            var id = compact ? "fit-pocket" : "fit-desktop";
+            const long duration = 1200000;
+            const long time = 780000;
+            SeedWorkspace(id, "Overview fit fixture", duration);
+            var editor = new EditorView(new FakeBackend(), compact: compact);
+            var window = Harness.Show(editor, compact ? 320 : 1000, 700);
+            try
+            {
+                Harness.Wait(editor.OpenFromProjectsAsync(id));
+                Harness.Wait(editor.RunAutomationAsync(new EditorCommand("seek", Project: id, TimeMs: time), CancellationToken.None));
+                Harness.Pump();
+                var surface = editor.GetVisualDescendants().OfType<TimelineSurface>().Single(surface => surface.IsEffectivelyVisible);
+                WaitUntil(() => surface.ViewStart > 0);
+                var fit = VisibleButton(editor, "Fit timeline");
+                var anchor = fit.TranslatePoint(default, window)!.Value;
+                Harness.Check(anchor.X >= 0 && anchor.X + fit.Bounds.Width <= window.Bounds.Width &&
+                    (!compact || fit.Bounds.Height >= 44), "Fit must remain visible and tappable beside the mobile transport.");
+                Click(window, fit);
+                Harness.Check(surface.ViewStart == 0 && duration * surface.PixelsPerMs <= surface.ViewWidth,
+                    "Fit must show the whole timeline, even beyond the old minimum zoom.");
+                var fitted = surface.PixelsPerMs;
+                if (compact) Click(window, VisibleButton(editor, "Zoom in timeline"));
+                else window.MouseWheel(surface.TranslatePoint(new Point(150, 42), window)!.Value, new Vector(0, 1));
+                Harness.Check(surface.PixelsPerMs > fitted && surface.PixelsPerMs < fitted * 3,
+                    "Zooming in from Overview must stay gradual.");
+                var read = editor.RunAutomationAsync(new EditorCommand("state"), CancellationToken.None);
+                Harness.Wait(read);
+                var state = System.Text.Json.JsonSerializer.SerializeToElement(read.Result);
+                Harness.Check(state.GetProperty("positionMs").GetInt64() == time && !editor.HasUnsavedChanges,
+                    "Changing the viewport must leave the project and playhead intact.");
+            }
+            finally { Harness.Wait(editor.CloseProjectAsync()); window.Close(); }
         }
     }
 

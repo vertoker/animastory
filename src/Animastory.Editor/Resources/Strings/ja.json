@@ -284,6 +284,7 @@
   "PNG or JPEG": "PNGまたはJPEG",
   "Zoom out timeline": "タイムラインを縮小",
   "Zoom in timeline": "タイムラインを拡大",
+  "Fit timeline": "タイムライン全体を表示",
   "Set timeline start": "タイムラインの開始位置を設定",
   "Timeline start seconds": "タイムライン開始位置（秒）",
   "Timeline ruler and media tracks": "タイムラインのルーラーとメディアトラック",
