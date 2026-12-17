@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Runtime;
 using Android.Views;
@@ -26,8 +27,11 @@ public class AndroidHost(IntPtr handle, JniHandleOwnership ownership)
 public class MainActivity : AvaloniaMainActivity
 {
     private const int MediaPermissionsRequest = 720;
+    private const int MediaSettingsRequest = 721;
+    private const string MediaPermissionPreferences = "media-permissions";
     internal static MainActivity? Current { get; private set; }
     private TaskCompletionSource? mediaPermissions;
+    private TaskCompletionSource? mediaSettings;
 
     protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
     {
@@ -50,13 +54,57 @@ public class MainActivity : AvaloniaMainActivity
         return request.Task.WaitAsync(cancellation);
     }
 
+    internal bool CanAskForMediaPermission(string permission)
+    {
+        if (ShouldShowRequestPermissionRationale(permission)) return true;
+        using var preferences = GetSharedPreferences(MediaPermissionPreferences, FileCreationMode.Private);
+        return preferences?.GetBoolean(permission, false) != true;
+    }
+
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode != MediaPermissionsRequest) return;
+        using var preferences = GetSharedPreferences(MediaPermissionPreferences, FileCreationMode.Private);
+        using var edit = preferences?.Edit();
+        for (int i = 0; i < grantResults.Length && i < permissions.Length; i++)
+        {
+            if (grantResults[i] == Permission.Granted) edit?.Remove(permissions[i]);
+            else edit?.PutBoolean(permissions[i], true);
+        }
+        edit?.Apply();
         var completed = mediaPermissions;
         mediaPermissions = null;
         completed?.TrySetResult();
+    }
+
+    internal async Task OpenMediaSettingsAsync(CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        using var uri = global::Android.Net.Uri.Parse($"package:{PackageName}");
+        using var intent = new Intent(AndroidSettings.ActionApplicationDetailsSettings, uri);
+        var request = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        mediaSettings = request;
+        try
+        {
+            StartActivityForResult(intent, MediaSettingsRequest);
+            await request.Task.WaitAsync(cancellation);
+        }
+        finally { mediaSettings = null; }
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode != MediaSettingsRequest) return;
+        using var preferences = GetSharedPreferences(MediaPermissionPreferences, FileCreationMode.Private);
+        using var edit = preferences?.Edit();
+        foreach (var permission in preferences?.All?.Keys ?? [])
+        {
+            if (CheckSelfPermission(permission) == Permission.Granted) edit?.Remove(permission);
+        }
+        edit?.Apply();
+        mediaSettings?.TrySetResult();
     }
 
     protected override void OnDestroy()
@@ -64,6 +112,8 @@ public class MainActivity : AvaloniaMainActivity
         if (Current == this) Current = null;
         mediaPermissions?.TrySetCanceled();
         mediaPermissions = null;
+        mediaSettings?.TrySetCanceled();
+        mediaSettings = null;
         base.OnDestroy();
     }
 

@@ -21,6 +21,14 @@ internal static partial class Scenarios
             Harness.Check(!PickerButton(picker, "Import").IsEnabled && source.Opens == 0,
                 "Import must wait for a selection.");
             Click(window, PickerButton(picker, "Allow media access"));
+            WaitUntil(() => source.Requests == 1 && PickerButton(picker, "Allow media access").IsEnabled);
+            Harness.Check(Files(picker).ItemCount == 0 && !PickerButton(picker, "Import").IsEnabled,
+                "A denial must keep the picker open and allow another request.");
+            Click(window, PickerButton(picker, "Allow media access"));
+            WaitUntil(() => PickerButton(picker, "Settings").IsEffectivelyVisible);
+            Harness.Check(!PickerButton(picker, "Allow media access").IsEffectivelyVisible && source.Opens == 0,
+                "A permanently denied request must offer Settings without importing anything.");
+            Click(window, PickerButton(picker, "Settings"));
             WaitUntil(() => Files(picker).ItemCount == 3);
             Files(picker).SelectedIndex = 0;
             Harness.Check(PickerButton(picker, "Import (1)").IsEnabled && source.Opens == 0,
@@ -93,7 +101,15 @@ internal static partial class Scenarios
         private bool allowed;
         public int Opens { get; private set; }
 
+        public int Requests { get; private set; }
+
         public Task RequestAccessAsync(CancellationToken cancellation)
+        {
+            Requests++;
+            return Task.CompletedTask;
+        }
+
+        public Task OpenAccessSettingsAsync(CancellationToken cancellation)
         {
             allowed = true;
             return Task.CompletedTask;
@@ -102,7 +118,7 @@ internal static partial class Scenarios
         public Task<DeviceMediaCatalog> LoadAsync(CancellationToken cancellation) => Task.FromResult(new DeviceMediaCatalog(
             allowed ? [Entry("Alpha.png", DeviceMediaKind.Images, "Pictures/First"),
                 Entry("Beta.png", DeviceMediaKind.Images, "Pictures/Second"), Entry("Unused.wav", DeviceMediaKind.Audio, "Music")] : [],
-            !allowed));
+            !allowed && Requests < 2, !allowed && Requests == 2));
 
         private DeviceMediaFile Entry(string name, DeviceMediaKind kind, string folder) =>
             new(name, new MediaImportFile(name, _ =>

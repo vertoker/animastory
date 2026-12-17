@@ -13,16 +13,26 @@ internal sealed class AndroidDeviceMedia : IDeviceMediaSource
 
     public Task RequestAccessAsync(CancellationToken cancellation)
     {
-        var request = MissingPermissions().ToList();
+        var activity = GetActivity();
+        var request = MissingPermissions().Where(permission => CanRequest(activity, permission)).ToList();
         if (request.Count == 0) return Task.CompletedTask;
         if (OperatingSystem.IsAndroidVersionAtLeast(34) &&
             (request.Contains(Manifest.Permission.ReadMediaImages) || request.Contains(Manifest.Permission.ReadMediaVideo)))
             request.Add(SelectedPhotos);
-        var activity = MainActivity.Current ?? throw new InvalidOperationException(EditorStrings.Get("Media access is unavailable."));
         return activity.RequestMediaPermissionsAsync(request.ToArray(), cancellation);
     }
 
-    public Task<DeviceMediaCatalog> LoadAsync(CancellationToken cancellation) => Task.Run(() =>
+    public Task OpenAccessSettingsAsync(CancellationToken cancellation) => GetActivity().OpenMediaSettingsAsync(cancellation);
+
+    public Task<DeviceMediaCatalog> LoadAsync(CancellationToken cancellation)
+    {
+        var activity = GetActivity();
+        var missing = MissingPermissions();
+        var requestable = missing.Count(permission => CanRequest(activity, permission));
+        return ReadCatalogAsync(requestable > 0, requestable < missing.Length, cancellation);
+    }
+
+    private Task<DeviceMediaCatalog> ReadCatalogAsync(bool canRequestAccess, bool canOpenSettings, CancellationToken cancellation) => Task.Run(() =>
     {
         var resolver = context.ContentResolver ?? throw new InvalidOperationException(EditorStrings.Get("Media access is unavailable."));
         var entries = new List<(DeviceMediaFile File, long Modified)>();
@@ -32,7 +42,7 @@ internal sealed class AndroidDeviceMedia : IDeviceMediaSource
         return new DeviceMediaCatalog(entries.OrderByDescending(entry => entry.Modified)
             .ThenBy(entry => entry.File.File.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(entry => entry.File.Id, StringComparer.Ordinal).Select(entry => entry.File).ToArray(),
-            MissingPermissions().Length > 0);
+            canRequestAccess, canOpenSettings);
 
         void Read(AndroidUri? collection, DeviceMediaKind kind)
         {
@@ -67,6 +77,15 @@ internal sealed class AndroidDeviceMedia : IDeviceMediaSource
             }
         }
     }, cancellation);
+
+    private static MainActivity GetActivity() =>
+        MainActivity.Current ?? throw new InvalidOperationException(EditorStrings.Get("Media access is unavailable."));
+
+    private bool CanRequest(MainActivity activity, string permission) =>
+        activity.CanAskForMediaPermission(permission) ||
+        OperatingSystem.IsAndroidVersionAtLeast(34) &&
+        (permission == Manifest.Permission.ReadMediaImages || permission == Manifest.Permission.ReadMediaVideo) &&
+        context.CheckSelfPermission(SelectedPhotos) == Permission.Granted;
 
     private string[] MissingPermissions()
     {

@@ -12,12 +12,13 @@ internal enum DeviceMediaKind { Video, Audio, Images }
 
 internal sealed record MediaImportFile(string Name, Func<CancellationToken, Task<Stream>> OpenRead);
 internal sealed record DeviceMediaFile(string Id, MediaImportFile File, DeviceMediaKind Kind, string Folder);
-internal sealed record DeviceMediaCatalog(IReadOnlyList<DeviceMediaFile> Files, bool CanRequestAccess);
+internal sealed record DeviceMediaCatalog(IReadOnlyList<DeviceMediaFile> Files, bool CanRequestAccess, bool CanOpenSettings);
 
 internal interface IDeviceMediaSource
 {
     Task<DeviceMediaCatalog> LoadAsync(CancellationToken cancellation);
     Task RequestAccessAsync(CancellationToken cancellation);
+    Task OpenAccessSettingsAsync(CancellationToken cancellation);
 }
 
 internal sealed class MediaPickerView : Grid, IDisposable
@@ -35,6 +36,7 @@ internal sealed class MediaPickerView : Grid, IDisposable
     private readonly ListBox files = new() { SelectionMode = SelectionMode.Multiple | SelectionMode.Toggle, Background = Brushes.Transparent };
     private readonly TextBlock status = EditorTheme.Label("");
     private readonly Button access = EditorStrings.Button("Allow media access", quiet: true);
+    private readonly Button accessSettings = EditorStrings.Button("Settings", quiet: true);
     private readonly Button import = EditorStrings.Button("Import", primary: true);
     private bool rendering;
     private bool busy;
@@ -61,12 +63,13 @@ internal sealed class MediaPickerView : Grid, IDisposable
         var filters = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { search, kind } };
         SetColumn(kind, 1);
         var cancel = EditorStrings.Button("Cancel", quiet: true);
-        cancel.MinHeight = import.MinHeight = access.MinHeight = 44;
+        cancel.MinHeight = import.MinHeight = access.MinHeight = accessSettings.MinHeight = 44;
         cancel.HorizontalAlignment = import.HorizontalAlignment = HorizontalAlignment.Stretch;
         cancel.Click += (_, _) => Cancel();
         import.Click += (_, _) => result.TrySetResult(selected.Values.Select(entry => entry.File).ToArray());
-        access.Click += async (_, _) => await RefreshAsync(requestAccess: true);
-        access.IsVisible = false;
+        access.Click += async (_, _) => await RefreshAsync(source.RequestAccessAsync);
+        accessSettings.Click += async (_, _) => await RefreshAsync(source.OpenAccessSettingsAsync);
+        access.IsVisible = accessSettings.IsVisible = false;
         import.IsEnabled = false;
         files.Classes.Add("assets");
         files.ItemTemplate = new FuncDataTemplate<DeviceMediaFile>((entry, _) => entry is null ? null : BuildRow(entry));
@@ -84,7 +87,8 @@ internal sealed class MediaPickerView : Grid, IDisposable
             Spacing = 8, Margin = new Thickness(12, 12, 12, 0),
             Children = { EditorStrings.Title("Import media", 20), filters }
         });
-        var notice = new StackPanel { Margin = new Thickness(12, 4), Spacing = 4, Children = { status, access } };
+        var permissionActions = new WrapPanel { Children = { access, accessSettings } };
+        var notice = new StackPanel { Margin = new Thickness(12, 4), Spacing = 4, Children = { status, permissionActions } };
         SetRow(notice, 1);
         Children.Add(notice);
         files.Margin = new Thickness(10, 0);
@@ -99,7 +103,7 @@ internal sealed class MediaPickerView : Grid, IDisposable
 
     public Task<IReadOnlyList<MediaImportFile>> ChooseAsync()
     {
-        _ = RefreshAsync(requestAccess: false);
+        _ = RefreshAsync();
         return result.Task.WaitAsync(lifetime.Token);
     }
 
@@ -110,17 +114,17 @@ internal sealed class MediaPickerView : Grid, IDisposable
         lifetime.Dispose();
     }
 
-    private async Task RefreshAsync(bool requestAccess)
+    private async Task RefreshAsync(Func<CancellationToken, Task>? updateAccess = null)
     {
         if (busy) return;
         var cancellation = lifetime.Token;
         busy = true;
-        access.IsEnabled = false;
+        access.IsEnabled = accessSettings.IsEnabled = false;
         UpdateImport();
         status.Text = EditorStrings.Get("Loading media…");
         try
         {
-            if (requestAccess) await source.RequestAccessAsync(cancellation);
+            if (updateAccess is not null) await updateAccess(cancellation);
             var catalog = await source.LoadAsync(cancellation);
             cancellation.ThrowIfCancellationRequested();
             entries = catalog.Files;
@@ -128,6 +132,7 @@ internal sealed class MediaPickerView : Grid, IDisposable
             selected.Clear();
             foreach (var entry in retained) selected.Add(entry.Id, entry);
             access.IsVisible = catalog.CanRequestAccess;
+            accessSettings.IsVisible = catalog.CanOpenSettings;
             Render();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -139,7 +144,7 @@ internal sealed class MediaPickerView : Grid, IDisposable
         finally
         {
             busy = false;
-            access.IsEnabled = true;
+            access.IsEnabled = accessSettings.IsEnabled = true;
             UpdateImport();
         }
     }
@@ -159,7 +164,8 @@ internal sealed class MediaPickerView : Grid, IDisposable
             foreach (var entry in items.Where(entry => selected.ContainsKey(entry.Id))) files.SelectedItems!.Add(entry);
         }
         finally { rendering = false; }
-        status.Text = items.Length > 0 || entries.Count == 0 && access.IsVisible ? "" : EditorStrings.Get("No matching media");
+        status.Text = items.Length > 0 || entries.Count == 0 && (access.IsVisible || accessSettings.IsVisible)
+            ? "" : EditorStrings.Get("No matching media");
     }
 
     private void UpdateImport()
