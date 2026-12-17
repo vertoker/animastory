@@ -240,6 +240,7 @@ public sealed partial class EditorView : UserControl
             if (sourcePreview is { } preview) { args.Handled = true; preview.RequestClose(); return; }
             if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
             if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
+            if (section == WorkspaceSection.Script && CloseScriptSearch()) { args.Handled = true; return; }
             if (panelExpanded) { args.Handled = true; SetPanelExpanded(false); return; }
             if (panelButton is null)
             {
@@ -360,6 +361,7 @@ public sealed partial class EditorView : UserControl
 
     private void SelectWorkspace(WorkspaceSection next)
     {
+        if (section == WorkspaceSection.Script && next != section) CloseScriptSearch(restoreFocus: false);
         if (next != section && scriptLinkReturn is not null)
         {
             if (next == WorkspaceSection.Script && ReturnFromLinkedClip()) return;
@@ -544,6 +546,7 @@ public sealed partial class EditorView : UserControl
         if (sourcePreview is { } preview) { args.Handled = true; preview.RequestClose(); return; }
         if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
         if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
+        if (section == WorkspaceSection.Script && CloseScriptSearch()) { args.Handled = true; return; }
         if (!workspaceRoot.IsVisible) return;
         args.Handled = true;
         if (panelExpanded) SetPanelExpanded(false);
@@ -1020,6 +1023,8 @@ public sealed partial class EditorView : UserControl
     private async Task ReleaseReplicaAsync()
     {
         scriptLinkReturn = null;
+        CloseScriptSearch(restoreFocus: false);
+        scriptQuery.Clear();
         CloseSourcePreview();
         replacementPicker?.Cancel();
         noticeTimer.Stop();

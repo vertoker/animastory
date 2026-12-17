@@ -76,7 +76,7 @@ public sealed partial class EditorView
         {
             Orientation = Orientation.Horizontal,
             Spacing = compact ? 0 : 2,
-            Children = { modeButton, BuildScriptOutline(), narrate, BuildSpeechButton(),
+            Children = { modeButton, BuildScriptOutline(), scriptSearch, narrate, BuildSpeechButton(),
                 new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame }, bold, italic, highlight, strike, code, codeBlock, blocks, table, callouts }
         };
         if (!compact)
@@ -112,11 +112,14 @@ public sealed partial class EditorView
         var toolLayout = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
             Children = { scrollTools, scriptClipButton, zoomControls, expandScript } };
         edge.Child = toolLayout;
+        var findRow = BuildScriptSearchRow();
         var scriptBody = BuildLinkedScriptBody();
         var linkArea = linkStrip;
-        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), Children = { edge, linkArea, scriptBody } };
-        Grid.SetRow(linkArea, 1);
-        Grid.SetRow(scriptBody, 2);
+        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), Children = { edge, findRow, linkArea, scriptBody } };
+        Grid.SetRow(findRow, 1);
+        Grid.SetRow(linkArea, 2);
+        Grid.SetRow(scriptBody, 3);
+        body.AddHandler(KeyDownEvent, ScriptSearchKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         return body;
     }
@@ -294,6 +297,7 @@ public sealed partial class EditorView
     {
         toolbar.UpdateHistory(CanUndoEdit, CanRedoEdit);
         scriptOutline.IsEnabled = binding is not null && !switching;
+        scriptSearch.IsEnabled = scriptOutline.IsEnabled;
         if (narrationButton is { } narration) narration.IsEnabled = !narrationInProgress && !scriptDraftActive &&
             (scriptMode != ScriptMode.Source || ScriptLinksMarkdown.Read(script.Text ?? "").Valid);
         foreach (var tool in scriptTools) tool.IsEnabled = !script.IsReadOnly;
