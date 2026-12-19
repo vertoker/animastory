@@ -26,6 +26,8 @@ public sealed partial class EditorView
     private readonly MenuFlyout scriptClipMenu = new();
     private NumericUpDown? scriptZoom;
     private Button? scriptModeButton;
+    private Button? scriptMoreButton;
+    private Border? scriptExtraTools;
     private string? scriptSourceBaseline;
     private bool scriptDraftActive;
     private bool scriptDraftPersistenceFailed;
@@ -77,28 +79,51 @@ public sealed partial class EditorView
         var outline = BuildScriptOutline();
         var speech = BuildSpeechButton();
         var zoomControls = BuildScriptZoom();
-        var separator = new Border { Width = 1, Margin = new Thickness(4, 8), Background = EditorTheme.Frame };
-        var bar = new StackPanel
+        var edge = BuildScriptToolbar(modeButton, outline, bold, italic, narrate, speech, scriptClipButton, zoomControls);
+        var findRow = BuildScriptSearchRow();
+        var scriptBody = BuildLinkedScriptBody();
+        var linkArea = linkStrip;
+        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), Children = { edge, findRow, linkArea, scriptBody } };
+        Grid.SetRow(findRow, 1);
+        Grid.SetRow(linkArea, 2);
+        Grid.SetRow(scriptBody, 3);
+        body.AddHandler(KeyDownEvent, ScriptPanelKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        return body;
+    }
+
+    private Control BuildScriptToolbar(Button mode, Button outline, Button bold, Button italic,
+        Button narrate, Button speech, Button link, Control zoom)
+    {
+        var slot = compact ? 44 : 38;
+        var more = WorkspaceToolbar.DockButton("More script tools", EditorIcons.Create(EditorIcon.More));
+        scriptMoreButton = more;
+        foreach (var tool in scriptTools.OfType<Button>().Concat([mode, outline, scriptSearch, narrate, speech, link, more, expandScript]))
+            tool.MinWidth = tool.MinHeight = slot;
+        zoom.MinWidth = slot;
+
+        var primary = new WrapPanel { Orientation = Orientation.Horizontal };
+        var additional = new WrapPanel { Orientation = Orientation.Horizontal };
+        scriptExtraTools = new Border
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = compact ? 0 : 2,
+            Name = "ScriptExtraTools", Background = EditorTheme.Panel, BorderBrush = EditorTheme.Frame,
+            BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(2, 2),
+            IsVisible = false, Child = additional
         };
-        if (compact)
+        var narrowHost = new StackPanel { Children = { primary, scriptExtraTools } };
+        more.Click += (_, _) =>
         {
-            bar.Children.AddRange([scriptClipButton, modeButton, separator]);
-            bar.Children.AddRange(scriptTools.Skip(2));
-            bar.Children.AddRange([speech, zoomControls]);
-        }
-        else
-        {
-            bar.Children.AddRange([narrate, speech, separator]);
-            bar.Children.AddRange(scriptTools.Skip(2));
-            foreach (var button in bar.Children.OfType<Button>().Concat([modeButton, outline, scriptSearch, bold, italic]))
-                button.MinWidth = button.MinHeight = 38;
-        }
+            if (CloseScriptExtraTools()) return;
+            if (CloseScriptSearch()) more.Focus();
+            SetScriptExtraToolsExpanded(true);
+        };
+
+        var separator = new Border { Width = 1, Height = 24, Margin = new Thickness(2, 0),
+            VerticalAlignment = VerticalAlignment.Center, Background = EditorTheme.Frame };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         var edge = new Border
         {
-            Padding = new Thickness(compact ? 1 : 5, 1),
+            Padding = new Thickness(1, 1),
             BorderBrush = EditorTheme.Frame,
             BorderThickness = new Thickness(0, 0, 0, 1),
         };
@@ -107,7 +132,9 @@ public sealed partial class EditorView
             Content = bar, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        edge.AddHandler(PointerWheelChangedEvent, (_, args) =>
+        var wideRow = new DockPanel();
+        var wideHost = new StackPanel { Children = { wideRow, BuildScriptToolsScrollBar(scrollTools) } };
+        wideHost.AddHandler(PointerWheelChangedEvent, (_, args) =>
         {
             var delta = args.Delta.X != 0 ? args.Delta.X : args.Delta.Y;
             if (delta != 0 && scrollTools.Extent.Width > scrollTools.Viewport.Width)
@@ -118,41 +145,81 @@ public sealed partial class EditorView
                 args.Handled = true;
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        var toolLayout = new DockPanel();
-        if (!compact) toolLayout.Children.Add(modeButton);
-        toolLayout.Children.AddRange([outline, scriptSearch, bold, italic]);
-        DockPanel.SetDock(expandScript, Dock.Right);
-        toolLayout.Children.Add(expandScript);
-        if (!compact)
+        edge.Child = new StackPanel { Children = { narrowHost, wideHost } };
+        (bool Narrow, bool Link, bool Mode)? rendered = null;
+        edge.SizeChanged += (_, _) => ArrangeToolbar(edge.Bounds.Width);
+        ArrangeToolbar(compact ? 280 : 620);
+        return edge;
+
+        void ArrangeToolbar(double width)
         {
-            DockPanel.SetDock(zoomControls, Dock.Right);
-            toolLayout.Children.Add(zoomControls);
-            DockPanel.SetDock(scriptClipButton, Dock.Right);
-            toolLayout.Children.Add(scriptClipButton);
+            if (width <= 0) return;
+            var narrow = compact || width < 480;
+            var available = width - edge.Padding.Left - edge.Padding.Right;
+            var directLink = narrow && available >= 7 * slot;
+            var directMode = narrow && available >= 8 * slot;
+            var layout = (narrow, directLink, directMode);
+            if (rendered == layout) return;
+            rendered = layout;
+
+            primary.Children.Clear();
+            additional.Children.Clear();
+            bar.Children.Clear();
+            wideRow.Children.Clear();
+            narrowHost.IsVisible = narrow;
+            wideHost.IsVisible = !narrow;
+            if (narrow)
+            {
+                if (directMode) primary.Children.Add(mode);
+                primary.Children.AddRange([outline, scriptSearch, bold, italic]);
+                if (directLink) primary.Children.Add(link);
+                primary.Children.AddRange([more, expandScript]);
+
+                if (!directLink) additional.Children.Add(link);
+                if (!directMode) additional.Children.Add(mode);
+                if (narrate.IsVisible) additional.Children.Add(narrate);
+                additional.Children.AddRange([speech, zoom, separator]);
+                additional.Children.AddRange(scriptTools.Skip(2));
+            }
+            else
+            {
+                CloseScriptExtraTools();
+                wideRow.Children.AddRange([mode, outline, scriptSearch, bold, italic]);
+                foreach (var tool in new[] { (Control)expandScript, zoom, link })
+                {
+                    DockPanel.SetDock(tool, Dock.Right);
+                    wideRow.Children.Add(tool);
+                }
+                bar.Children.AddRange([narrate, speech, separator]);
+                bar.Children.AddRange(scriptTools.Skip(2));
+                wideRow.Children.Add(scrollTools);
+            }
         }
-        toolLayout.Children.Add(scrollTools);
-        edge.Child = new StackPanel { Children = { toolLayout, BuildScriptToolsScrollBar(scrollTools) } };
-        var findRow = BuildScriptSearchRow();
-        var scriptBody = BuildLinkedScriptBody();
-        var linkArea = linkStrip;
-        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), Children = { edge, findRow, linkArea, scriptBody } };
-        Grid.SetRow(findRow, 1);
-        Grid.SetRow(linkArea, 2);
-        Grid.SetRow(scriptBody, 3);
-        body.AddHandler(KeyDownEvent, ScriptSearchKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        return body;
     }
 
-    private ScrollBar BuildScriptToolsScrollBar(ScrollViewer tools)
+    private void SetScriptExtraToolsExpanded(bool expanded)
     {
-        // Keep the thumb clear of Android's system back gesture territory at both ends.
-        var sideInset = compact ? 24 : 3;
+        if (scriptExtraTools is not { } panel || scriptMoreButton is not { } button) return;
+        panel.IsVisible = expanded;
+        button.Content = EditorIcons.Create(expanded ? EditorIcon.Up : EditorIcon.More);
+        WorkspaceToolbar.SetActive(button, expanded);
+        ToolTip.SetTip(button, EditorStrings.Get(expanded ? "Hide script tools" : "More script tools"));
+    }
+
+    private bool CloseScriptExtraTools()
+    {
+        if (scriptExtraTools?.IsVisible != true) return false;
+        SetScriptExtraToolsExpanded(false);
+        return true;
+    }
+
+    private static ScrollBar BuildScriptToolsScrollBar(ScrollViewer tools)
+    {
         var scrollbar = new ScrollBar
         {
             Name = "ScriptToolsScrollBar",
             Orientation = Orientation.Horizontal, AllowAutoHide = false,
-            IsVisible = false, Height = 14, Margin = new Thickness(sideInset, 0, sideInset, 1),
+            IsVisible = false, Height = 14, Margin = new Thickness(3, 0, 3, 1),
             Template = (IControlTemplate)Application.Current!.FindResource("ScriptToolsScrollTemplate")!,
             SmallChange = 44
         };

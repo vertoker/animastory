@@ -241,6 +241,7 @@ public sealed partial class EditorView : UserControl
             if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
             if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
             if (section == WorkspaceSection.Script && CloseScriptSearch()) { args.Handled = true; return; }
+            if (section == WorkspaceSection.Script && CloseScriptExtraTools()) { args.Handled = true; return; }
             if (panelExpanded) { args.Handled = true; SetPanelExpanded(false); return; }
             if (panelButton is null)
             {
@@ -327,6 +328,8 @@ public sealed partial class EditorView : UserControl
         projects.Localize();
         if (scriptModeButton is not null)
             ToolTip.SetTip(scriptModeButton, EditorStrings.Get(scriptMode == ScriptMode.LivePreview ? "Live Preview" : scriptMode.ToString()));
+        if (scriptMoreButton is not null)
+            ToolTip.SetTip(scriptMoreButton, EditorStrings.Get(scriptExtraTools?.IsVisible == true ? "Hide script tools" : "More script tools"));
         UpdateProjectSaveStatus();
     }
 
@@ -361,7 +364,11 @@ public sealed partial class EditorView : UserControl
 
     private void SelectWorkspace(WorkspaceSection next)
     {
-        if (section == WorkspaceSection.Script && next != section) CloseScriptSearch(restoreFocus: false);
+        if (section == WorkspaceSection.Script && next != section)
+        {
+            CloseScriptSearch(restoreFocus: false);
+            CloseScriptExtraTools();
+        }
         if (next != section && scriptLinkReturn is not null)
         {
             if (next == WorkspaceSection.Script && ReturnFromLinkedClip()) return;
@@ -547,6 +554,7 @@ public sealed partial class EditorView : UserControl
         if (settingsScreen?.IsVisible == true) { args.Handled = true; CloseSettings(); return; }
         if (projects.IsVisible && HasOpenProject) { args.Handled = true; CloseProjects(); return; }
         if (section == WorkspaceSection.Script && CloseScriptSearch()) { args.Handled = true; return; }
+        if (section == WorkspaceSection.Script && CloseScriptExtraTools()) { args.Handled = true; return; }
         if (!workspaceRoot.IsVisible) return;
         args.Handled = true;
         if (panelExpanded) SetPanelExpanded(false);
@@ -1024,6 +1032,7 @@ public sealed partial class EditorView : UserControl
     {
         scriptLinkReturn = null;
         CloseScriptSearch(restoreFocus: false);
+        CloseScriptExtraTools();
         scriptQuery.Clear();
         CloseSourcePreview();
         replacementPicker?.Cancel();

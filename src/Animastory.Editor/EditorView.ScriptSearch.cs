@@ -147,6 +147,7 @@ public sealed partial class EditorView
     private void OpenScriptSearch(bool replace)
     {
         if (!scriptSearch.IsEnabled || script.SearchPanel is not { } panel) return;
+        CloseScriptExtraTools();
         scriptSearchRow.IsVisible = true;
         WorkspaceToolbar.SetActive(scriptSearch, true);
         panel.IsReplaceMode = replace;
@@ -178,9 +179,13 @@ public sealed partial class EditorView
         scriptQuery.Focus();
     }
 
-    private void ScriptSearchKeys(object? sender, KeyEventArgs args)
+    private void ScriptPanelKeys(object? sender, KeyEventArgs args)
     {
-        if (args.KeyModifiers == KeyModifiers.Control && args.PhysicalKey is PhysicalKey.F or PhysicalKey.H)
+        if (args.Key == Key.Escape && CloseScriptExtraTools())
+        {
+            args.Handled = true;
+        }
+        else if (args.KeyModifiers == KeyModifiers.Control && args.PhysicalKey is PhysicalKey.F or PhysicalKey.H)
         {
             OpenScriptSearch(replace: args.PhysicalKey == PhysicalKey.H);
             args.Handled = true;
