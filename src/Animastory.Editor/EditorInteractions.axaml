@@ -1,5 +1,32 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ControlTemplate x:Key="ScriptToolsScrollTemplate" TargetType="ScrollBar">
+      <Border Background="{DynamicResource EditorFrame}" CornerRadius="5">
+        <Track Name="PART_Track" Orientation="Horizontal"
+               Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+               Value="{TemplateBinding Value, Mode=TwoWay}" ViewportSize="{TemplateBinding ViewportSize}">
+          <Track.DecreaseButton>
+            <RepeatButton Name="PART_PageUpButton" Background="Transparent" Opacity="0" Focusable="False" />
+          </Track.DecreaseButton>
+          <Track.IncreaseButton>
+            <RepeatButton Name="PART_PageDownButton" Background="Transparent" Opacity="0" Focusable="False" />
+          </Track.IncreaseButton>
+          <Track.Thumb>
+            <Thumb Name="PART_Thumb" MinWidth="18" MinHeight="12">
+              <Thumb.Template>
+                <ControlTemplate>
+                  <Border Background="Transparent" Padding="2">
+                    <Border Background="{DynamicResource EditorMuted}" CornerRadius="4" />
+                  </Border>
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Track.Thumb>
+        </Track>
+      </Border>
+    </ControlTemplate>
+  </Styles.Resources>
   <!-- The track keeps a constant hit area. Only the thumb's inset animates. -->
   <Style Selector="ScrollBar">
     <Setter Property="ShowDelay" Value="0:0:0"/>

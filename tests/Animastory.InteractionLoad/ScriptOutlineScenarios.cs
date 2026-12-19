@@ -32,11 +32,11 @@ internal static partial class Scenarios
                 var outline = VisibleButton(view, "Script outline");
                 if (compact)
                 {
-                    outline.BringIntoView();
-                    Harness.Pump();
-                    window.UpdateLayout();
+                    var at = outline.TranslatePoint(new Rect(outline.Bounds.Size).Center, window)!.Value;
+                    using var touch = window.TouchBegin(at, RawInputModifiers.None);
+                    window.TouchEnd(touch, at, RawInputModifiers.None);
                 }
-                Click(window, outline);
+                else Click(window, outline);
                 Harness.RunFor(120);
                 var popup = window.OpenedPopups.Single();
                 var list = popup.Child!.GetVisualDescendants().OfType<ListBox>().Single();

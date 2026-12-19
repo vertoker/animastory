@@ -3,9 +3,11 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 
 namespace Animastory;
@@ -83,14 +85,16 @@ public sealed partial class EditorView
         };
         if (compact)
         {
-            bar.Children.AddRange(scriptTools);
-            bar.Children.AddRange([separator, outline, speech, zoomControls]);
+            bar.Children.AddRange([scriptClipButton, modeButton, separator]);
+            bar.Children.AddRange(scriptTools.Skip(2));
+            bar.Children.AddRange([speech, zoomControls]);
         }
         else
         {
-            bar.Children.AddRange([modeButton, outline, scriptSearch, narrate, speech, separator]);
-            bar.Children.AddRange(scriptTools);
-            foreach (var button in bar.Children.OfType<Button>()) button.MinWidth = button.MinHeight = 38;
+            bar.Children.AddRange([narrate, speech, separator]);
+            bar.Children.AddRange(scriptTools.Skip(2));
+            foreach (var button in bar.Children.OfType<Button>().Concat([modeButton, outline, scriptSearch, bold, italic]))
+                button.MinWidth = button.MinHeight = 38;
         }
         var edge = new Border
         {
@@ -100,31 +104,34 @@ public sealed partial class EditorView
         };
         var scrollTools = new ScrollViewer
         {
-                Content = bar, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            Content = bar, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        scrollTools.AddHandler(PointerWheelChangedEvent, (_, args) =>
+        edge.AddHandler(PointerWheelChangedEvent, (_, args) =>
         {
-            if (args.Delta.X == 0 && args.Delta.Y != 0 && scrollTools.Extent.Width > scrollTools.Viewport.Width)
+            var delta = args.Delta.X != 0 ? args.Delta.X : args.Delta.Y;
+            if (delta != 0 && scrollTools.Extent.Width > scrollTools.Viewport.Width)
             {
-                var next = Math.Clamp(scrollTools.Offset.X - args.Delta.Y * 52, 0,
+                var next = Math.Clamp(scrollTools.Offset.X - delta * 52, 0,
                     scrollTools.Extent.Width - scrollTools.Viewport.Width);
                 scrollTools.Offset = new Vector(next, 0);
                 args.Handled = true;
             }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var toolLayout = new DockPanel();
-        if (compact) toolLayout.Children.AddRange([modeButton, scriptSearch]);
+        if (!compact) toolLayout.Children.Add(modeButton);
+        toolLayout.Children.AddRange([outline, scriptSearch, bold, italic]);
         DockPanel.SetDock(expandScript, Dock.Right);
-        DockPanel.SetDock(scriptClipButton, Dock.Right);
         toolLayout.Children.Add(expandScript);
         if (!compact)
         {
             DockPanel.SetDock(zoomControls, Dock.Right);
             toolLayout.Children.Add(zoomControls);
+            DockPanel.SetDock(scriptClipButton, Dock.Right);
+            toolLayout.Children.Add(scriptClipButton);
         }
-        toolLayout.Children.AddRange([scriptClipButton, scrollTools]);
-        edge.Child = toolLayout;
+        toolLayout.Children.Add(scrollTools);
+        edge.Child = new StackPanel { Children = { toolLayout, BuildScriptToolsScrollBar(scrollTools) } };
         var findRow = BuildScriptSearchRow();
         var scriptBody = BuildLinkedScriptBody();
         var linkArea = linkStrip;
@@ -135,6 +142,49 @@ public sealed partial class EditorView
         body.AddHandler(KeyDownEvent, ScriptSearchKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         script.TextArea.AddHandler(KeyDownEvent, ScriptKeys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         return body;
+    }
+
+    private ScrollBar BuildScriptToolsScrollBar(ScrollViewer tools)
+    {
+        // Keep the thumb clear of Android's system back gesture territory at both ends.
+        var sideInset = compact ? 24 : 3;
+        var scrollbar = new ScrollBar
+        {
+            Name = "ScriptToolsScrollBar",
+            Orientation = Orientation.Horizontal, AllowAutoHide = false,
+            IsVisible = false, Height = 14, Margin = new Thickness(sideInset, 0, sideInset, 1),
+            Template = (IControlTemplate)Application.Current!.FindResource("ScriptToolsScrollTemplate")!,
+            SmallChange = 44
+        };
+        var updating = false;
+        tools.ScrollChanged += (_, _) =>
+        {
+            updating = true;
+            try
+            {
+                scrollbar.Maximum = Math.Max(0, tools.Extent.Width - tools.Viewport.Width);
+                scrollbar.ViewportSize = scrollbar.LargeChange = tools.Viewport.Width;
+                scrollbar.Value = tools.Offset.X;
+                scrollbar.IsVisible = scrollbar.Maximum > 0;
+            }
+            finally { updating = false; }
+        };
+        scrollbar.ValueChanged += (_, _) =>
+        {
+            if (!updating) tools.Offset = new Vector(scrollbar.Value, 0);
+        };
+        scrollbar.AddHandler(PointerPressedEvent, (_, args) =>
+        {
+            if (args.Pointer.Type == PointerType.Mouse && !args.GetCurrentPoint(scrollbar).Properties.IsLeftButtonPressed) return;
+            if (args.Source is Visual source && source.FindAncestorOfType<Thumb>(includeSelf: true) is not null) return;
+            if (scrollbar.GetVisualDescendants().OfType<Thumb>().FirstOrDefault() is not { } thumb) return;
+            var travel = scrollbar.Bounds.Width - thumb.Bounds.Width;
+            if (travel <= 0) return;
+            var position = args.GetPosition(scrollbar).X - thumb.Bounds.Width / 2;
+            scrollbar.Value = Math.Clamp(position / travel, 0, 1) * scrollbar.Maximum;
+            args.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        return scrollbar;
     }
 
     private Control BuildScriptZoom()
