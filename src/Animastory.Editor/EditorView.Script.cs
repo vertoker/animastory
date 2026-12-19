@@ -99,11 +99,15 @@ public sealed partial class EditorView
         var more = WorkspaceToolbar.DockButton("More script tools", EditorIcons.Create(EditorIcon.More));
         scriptMoreButton = more;
         foreach (var tool in scriptTools.OfType<Button>().Concat([mode, outline, scriptSearch, narrate, speech, link, more, expandScript]))
+        {
             tool.MinWidth = tool.MinHeight = slot;
+            tool.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
         zoom.MinWidth = slot;
+        zoom.HorizontalAlignment = HorizontalAlignment.Stretch;
 
-        var primary = new WrapPanel { Orientation = Orientation.Horizontal };
-        var additional = new WrapPanel { Orientation = Orientation.Horizontal };
+        var primary = new UniformGrid { HorizontalAlignment = HorizontalAlignment.Left };
+        var additional = new UniformGrid();
         scriptExtraTools = new Border
         {
             Name = "ScriptExtraTools", Background = EditorTheme.Panel, BorderBrush = EditorTheme.Frame,
@@ -159,7 +163,11 @@ public sealed partial class EditorView
             var directLink = narrow && available >= 7 * slot;
             var directMode = narrow && available >= 8 * slot;
             var layout = (narrow, directLink, directMode);
-            if (rendered == layout) return;
+            if (rendered == layout)
+            {
+                if (narrow) PackNarrowTools(available);
+                return;
+            }
             rendered = layout;
 
             primary.Children.Clear();
@@ -178,8 +186,9 @@ public sealed partial class EditorView
                 if (!directLink) additional.Children.Add(link);
                 if (!directMode) additional.Children.Add(mode);
                 if (narrate.IsVisible) additional.Children.Add(narrate);
-                additional.Children.AddRange([speech, zoom, separator]);
+                additional.Children.AddRange([speech, zoom]);
                 additional.Children.AddRange(scriptTools.Skip(2));
+                PackNarrowTools(available);
             }
             else
             {
@@ -194,6 +203,24 @@ public sealed partial class EditorView
                 bar.Children.AddRange(scriptTools.Skip(2));
                 wideRow.Children.Add(scrollTools);
             }
+        }
+
+        void PackNarrowTools(double width)
+        {
+            primary.Columns = BalancedColumns(primary.Children.Count, width);
+            primary.HorizontalAlignment = primary.Columns == primary.Children.Count
+                ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+            additional.Columns = BalancedColumns(additional.Children.Count,
+                width - scriptExtraTools.Padding.Left - scriptExtraTools.Padding.Right);
+        }
+
+        int BalancedColumns(int count, double width)
+        {
+            // Use the fewest rows that fit, then share the tools between those rows.
+            // A single trailing icon should not consume an entire toolbar row.
+            var capacity = Math.Max(1, (int)(width / slot));
+            var rows = (int)Math.Ceiling((double)count / capacity);
+            return (int)Math.Ceiling((double)count / rows);
         }
     }
 
@@ -274,6 +301,7 @@ public sealed partial class EditorView
         var scriptZoomCaption = EditorTheme.Label("100%", 12);
         zoomButton.Content = scriptZoomCaption;
         zoomButton.MinHeight = compact ? 44 : 38;
+        zoomButton.Padding = new Thickness(3);
         scriptZoom.ValueChanged += (_, args) =>
         {
             if (args.NewValue is decimal value)

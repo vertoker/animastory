@@ -72,7 +72,26 @@ internal static partial class Scenarios
                     }
                     if (!compact && OperatingSystem.IsWindows())
                         Harness.Check(Reachable(VisibleButton(view, "Narrate selected text")), "The narrow Windows editor must retain narration.");
+                    CheckPackedRows();
                     SaveWorkspaceFrame(window, $"script-extra-{width}");
+
+                    // Resize with the panel open across both the slot and row-count thresholds.
+                    if (width is 320 or 810)
+                    {
+                        var widths = compact ? new[] { 280, 300, 312, 320, 360, 390, 420, 480, width }
+                            : new[] { 860, 920, 950, width };
+                        foreach (var next in widths)
+                        {
+                            window.Width = next;
+                            window.UpdateLayout();
+                            Harness.RunFor(100);
+                            window.UpdateLayout();
+                            CheckPackedRows();
+                            Harness.Check(fixedButtons.All(Reachable) && Reachable(more) && script.CaretOffset == caret,
+                                "Resizing the open panel must preserve the main actions and script caret.");
+                            SaveWorkspaceFrame(window, $"script-packed-{next}");
+                        }
+                    }
 
                     script.Select(original.IndexOf("Opening", StringComparison.Ordinal), "Opening".Length);
                     Activate(VisibleButton(view, "Highlight"));
@@ -122,6 +141,19 @@ internal static partial class Scenarios
                         Activate(more);
                         Harness.Check(Reachable(VisibleButton(view, "Insert table")),
                             "Tools must remain usable after crossing the responsive layout threshold.");
+                        var divider = view.GetVisualDescendants().OfType<GridSplitter>()
+                            .Single(splitter => splitter.Classes.Contains("workspace-divider"));
+                        var dividerCenter = Center(divider);
+                        DragMouse(dividerCenter, new Point(242, dividerCenter.Y));
+                        Harness.Check(tray.Bounds.Width < 280, "The divider must be able to narrow the script column.");
+                        CheckPackedRows();
+                        SaveWorkspaceFrame(window, "script-packed-splitter");
+                        dividerCenter = Center(divider);
+                        DragMouse(dividerCenter, new Point(210, dividerCenter.Y));
+                        Harness.Check(tray.Bounds.Width < 230 && fixedButtons.All(Reachable) && Reachable(more),
+                            "A very narrow script column must still expose the main controls.");
+                        CheckPackedRows();
+                        SaveWorkspaceFrame(window, "script-packed-splitter-210");
                     }
                 }
                 else
@@ -150,6 +182,28 @@ internal static partial class Scenarios
                     Harness.Check(!rail.IsVisible, "The expanded desktop script must hide the track when all tools fit.");
                     Activate(VisibleButton(view, "Restore workspace"));
                     Harness.Check(rail.IsVisible, "Restoring the split workspace must bring the track back.");
+                }
+
+                void CheckPackedRows()
+                {
+                    Harness.Check(tray.IsEffectivelyVisible, "The tray must remain open during the resize.");
+                    var primary = (Panel)outline.Parent!;
+                    foreach (var panel in new[] { primary, (Panel)tray.Child! })
+                    {
+                        var slot = compact ? 44 : 38;
+                        var buttons = panel.Children.OfType<Button>().ToArray();
+                        var capacity = Math.Max(1, (int)Math.Floor(panel.Bounds.Width / slot));
+                        var rows = buttons.GroupBy(button => Math.Round(Center(button).Y)).Select(row => row.Count()).ToArray();
+                        Harness.Check(buttons.All(button => Reachable(button) &&
+                            button.Bounds.Width >= slot && button.Bounds.Height >= slot),
+                            $"All {buttons.Length} tools must fit at {panel.Bounds.Width}px.");
+                        Harness.Check(rows.Length == (int)Math.Ceiling((double)buttons.Length / capacity) &&
+                            rows.Max() - rows.Min() <= Math.Max(1, rows.Length - 1),
+                            $"The toolbar at {panel.Bounds.Width}px must use the fewest balanced rows, actual [{string.Join(", ", rows)}].");
+                        var cellWidth = panel.Bounds.Width / rows.Max();
+                        Harness.Check(buttons.All(button => Math.Abs(button.Bounds.Width - cellWidth) < 1.1),
+                            "Buttons must fill their equal-width cells so their full area is touchable.");
+                    }
                 }
 
                 bool Reachable(Button control)
